@@ -1,0 +1,16 @@
+[workspace]
+resolver = "2"
+members = [
+  "crates/craft-occt-sys",
+  "crates/craft-kernel",
+]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2021"
+publish = false
+
+[workspace.dependencies]
+cmake = "0.1"
+cxx = "1.0"
+cxx-build = "1.0"

@@ -1,0 +1,133 @@
+name: Windows release package
+
+on:
+  workflow_dispatch:
+    inputs:
+      previous_version:
+        description: Previous release version to upgrade in the test
+        required: true
+        default: '0.12.0'
+      previous_sha256:
+        description: SHA-256 of the previous Windows installer
+        required: true
+        default: '1a47c67ac95fedfb764d74773a231560b4fa852bb7a78b73de10034cb1fbdeb9'
+
+permissions:
+  contents: read
+
+jobs:
+  package:
+    runs-on: windows-latest
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v4
+        # the tags: a package built at its release tag shows the bare version, any other shows how far it is (docs/versioning.md)
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '26'
+          cache: npm
+      - name: Prepare Rust
+        run: rustup toolchain install stable --profile minimal
+      - run: rustup default stable
+      - run: npm ci
+      - name: Build Windows installer
+        run: npm run build -w @3db/desktop -- --ci
+      # after the build: tauri's context needs the web app's files (apps/web/dist)
+      - name: Test the desktop shell
+        run: cargo test --manifest-path apps/desktop/src-tauri/Cargo.toml
+      # installer.nsh must refuse such a folder with exit code 2, before it writes anything
+      - name: Refuse an installation folder that cannot be written to
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $version = (Get-Content -LiteralPath 'apps/desktop/src-tauri/tauri.conf.json' -Raw | ConvertFrom-Json).version
+          $installer = Get-Item -LiteralPath "apps/desktop/src-tauri/target/release/bundle/nsis/3D-Builder_${version}_x64-setup.exe"
+          $locked = (New-Item -ItemType Directory -Path (Join-Path $env:RUNNER_TEMP 'locked-install') -Force).FullName
+          icacls $locked /deny "$($env:USERNAME):(OI)(CI)(WD,AD)" | Out-Null
+          if ($LASTEXITCODE -ne 0) { throw 'icacls failed' }
+          $canWrite = $true
+          try { [IO.File]::WriteAllText((Join-Path $locked 'probe'), 'x') } catch { $canWrite = $false }
+          if ($canWrite) { throw 'The test folder is still writable, so this step would prove nothing' }
+          # /D must be the last argument and unquoted
+          $install = Start-Process -FilePath $installer.FullName -ArgumentList '/S', "/D=$locked" -WindowStyle Hidden -Wait -PassThru
+          if ($install.ExitCode -ne 2) { throw "Expected exit code 2, got $($install.ExitCode)" }
+          if (Get-ChildItem -LiteralPath $locked -Force) { throw 'The refused install left files behind' }
+      - name: Verify upgrade and installed MCP restart
+        shell: pwsh
+        env:
+          PREVIOUS_VERSION: ${{ inputs.previous_version }}
+          PREVIOUS_SHA256: ${{ inputs.previous_sha256 }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $version = (Get-Content -LiteralPath 'apps/desktop/src-tauri/tauri.conf.json' -Raw | ConvertFrom-Json).version
+          if ($env:PREVIOUS_VERSION -notmatch '^\d+\.\d+\.\d+$' -or $env:PREVIOUS_SHA256 -notmatch '^[a-fA-F0-9]{64}$') {
+            throw 'Invalid previous release version or checksum'
+          }
+          if ([version]$env:PREVIOUS_VERSION -ge [version]$version) { throw 'Previous release must be older' }
+          $installer = Get-Item -LiteralPath "apps/desktop/src-tauri/target/release/bundle/nsis/3D-Builder_${version}_x64-setup.exe"
+          $oldName = "3D-Builder_$($env:PREVIOUS_VERSION)_x64-setup.exe"
+          $oldInstaller = Join-Path $env:RUNNER_TEMP $oldName
+          $oldUrl = "https://github.com/$env:GITHUB_REPOSITORY/releases/download/v$($env:PREVIOUS_VERSION)/$oldName"
+          Invoke-WebRequest -Uri $oldUrl -OutFile $oldInstaller
+          if ((Get-FileHash -LiteralPath $oldInstaller -Algorithm SHA256).Hash -ne $env:PREVIOUS_SHA256) {
+            throw 'Previous installer SHA-256 mismatch'
+          }
+          function Install-Desktop($path, $expectedVersion) {
+            $install = Start-Process -FilePath $path -ArgumentList '/S' -WindowStyle Hidden -Wait -PassThru
+            if ($install.ExitCode -ne 0) { throw "Installer exit code: $($install.ExitCode)" }
+            $app = Get-Item -LiteralPath (Join-Path $env:LOCALAPPDATA '3D-Builder/desktop.exe')
+            if ($app.VersionInfo.ProductVersion -ne $expectedVersion) {
+              throw "Installed version $($app.VersionInfo.ProductVersion) does not match $expectedVersion"
+            }
+            Write-Output $app
+          }
+          $previousApp = Install-Desktop $oldInstaller $env:PREVIOUS_VERSION
+          $app = Install-Desktop $installer.FullName $version
+          if ($previousApp.FullName -ne $app.FullName) { throw 'Upgrade did not reuse the existing installation path' }
+          $launcher = Get-Item -LiteralPath (Join-Path $app.DirectoryName '3d-builder-mcp.exe')
+          New-Item -ItemType Directory -Path out/windows-release -Force | Out-Null
+          node scripts/verify-windows-release-mcp.mjs $launcher.FullName $version $env:PREVIOUS_VERSION
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          Copy-Item -LiteralPath $installer.FullName -Destination out/windows-release
+          (Get-FileHash -LiteralPath $installer.FullName -Algorithm SHA256).Hash.ToLowerInvariant() + '  ' + $installer.Name |
+            Set-Content -LiteralPath out/windows-release/SHA256SUMS.txt -Encoding utf8
+          $env:GITHUB_SHA | Set-Content -LiteralPath out/windows-release/SOURCE_COMMIT.txt -Encoding utf8
+      - name: Accept the installed MCP sidecar end to end
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $launcher = Join-Path $env:LOCALAPPDATA '3D-Builder/3d-builder-mcp.exe'
+          if (-not (Test-Path -LiteralPath $launcher)) { throw "Installed launcher missing: $launcher" }
+          $env:MCP_ACCEPTANCE_MODE = 'ci-clean-windows-runner'
+          $env:MCP_ACCEPTANCE_NOTE = 'Official installer installed silently on a clean ephemeral Windows runner; the sidecar runs outside the repository with an empty PATH and without a system Node.'
+          $env:MCP_ACCEPTANCE_LIMITATIONS = '["The runner is ephemeral: it proves the installer and the sidecar work on a clean Windows machine, not on the machine of the end user."]'
+          node scripts/verify-mcp-acceptance.mjs $launcher (Join-Path $env:RUNNER_TEMP 'mcp-acceptance') out/mcp-acceptance/report.json
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Compare the installed MCP payload with the staged one
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          node scripts/verify-installed-mcp-payload.mjs (Join-Path $env:LOCALAPPDATA '3D-Builder') 'apps/desktop/src-tauri/resources/mcp' out/mcp-acceptance/payload.json
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Uninstall and check the installation is gone
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $installDir = Join-Path $env:LOCALAPPDATA '3D-Builder'
+          $uninstaller = Get-ChildItem -LiteralPath $installDir -Filter '*uninstall*.exe' -File | Select-Object -First 1
+          if (-not $uninstaller) { throw "No uninstaller found in $installDir" }
+          $process = Start-Process -FilePath $uninstaller.FullName -ArgumentList '/S' -WindowStyle Hidden -Wait -PassThru
+          if ($process.ExitCode -ne 0) { throw "Uninstaller exit code: $($process.ExitCode)" }
+          foreach ($left in @('3d-builder-mcp.exe', 'mcp/node.exe', 'mcp/dist/server.mjs')) {
+            if (Test-Path -LiteralPath (Join-Path $installDir $left)) { throw "The uninstall left $left behind" }
+          }
+      - uses: actions/upload-artifact@v4
+        with:
+          name: windows-release-package
+          path: |
+            out/windows-release/
+            out/mcp-acceptance/
+          if-no-files-found: error
+          retention-days: 14

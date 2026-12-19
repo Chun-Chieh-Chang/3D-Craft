@@ -1,0 +1,33 @@
+{
+  "name": "@3db/web",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "vite",
+    "dev:auto": "vite --mode autoclose",
+    "build": "vite build",
+    "preview": "vite preview"
+  },
+  "dependencies": {
+    "@3db/autodraw": "*",
+    "@3db/assembly": "*",
+    "@3db/drawing": "*",
+    "@3db/i18n": "*",
+    "@3db/io": "*",
+    "@3db/kernel": "*",
+    "@3db/library": "*",
+    "@3db/model": "*",
+    "@3db/naming": "*",
+    "@3db/regen": "*",
+    "@3db/render": "*",
+    "@3db/sketch": "*",
+    "@salusoft89/planegcs": "^1.2.0",
+    "comlink": "^4.4.2",
+    "jpeg-js": "^0.4.4",
+    "libcascade": "3.0.2",
+    "pdfjs-dist": "^6.5.438",
+    "react": "^19.3.0",
+    "react-dom": "^19.3.0"
+  }
+}

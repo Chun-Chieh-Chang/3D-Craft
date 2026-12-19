@@ -1,0 +1,12 @@
+# Text files are stored with LF and checked out with LF on every computer, whatever that computer's core.autocrlf says (the project moves between computers
+# on a USB drive with its working tree: without this, a computer set to autocrlf=false would commit the CRLF files that another one left there, as whole-file diffs).
+# Git decides by looking at the content what is text; the lines below say what is not.
+* text=auto eol=lf
+# Binary fixtures and part files must reach the tests byte for byte.
+*.zip binary
+*.3dbx binary
+# ...but `git diff` can show what is inside, once `npm run setup:git` has told this clone how (the setting is per clone: Git does not carry it).
+*.3dbx diff=3dbx
+# STEP fixtures are compared by content hash: no line-ending conversion.
+*.step -text
+*.stp -text

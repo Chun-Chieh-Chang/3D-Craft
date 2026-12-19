@@ -1,0 +1,44 @@
+{
+  "$schema": "https://schema.tauri.app/config/2",
+  "productName": "3D-Craft",
+  "version": "0.12.0",
+  "identifier": "app.3dcraft.desktop",
+  "build": {
+    "frontendDist": "../../web/dist",
+    "devUrl": "http://127.0.0.1:5391",
+    "beforeDevCommand": "npm run dev -w @3db/web",
+    "beforeBuildCommand": "npm run prepare-bundle -w @3db/desktop"
+  },
+  "app": {
+    "windows": [
+      {
+        "label": "main",
+        "title": "3D-Craft",
+        "width": 1440,
+        "height": 900,
+        "minWidth": 1024,
+        "minHeight": 640
+      }
+    ],
+    "security": {
+      "csp": null
+    }
+  },
+  "bundle": {
+    "active": true,
+    "useLocalToolsDir": true,
+    "targets": ["nsis"],
+    "externalBin": ["binaries/3d-builder-mcp"],
+    "resources": {
+      "resources/mcp/": "mcp/"
+    },
+    "icon": ["icons/32x32.png", "icons/128x128.png", "icons/128x128@2x.png", "icons/icon.ico"],
+    "windows": {
+      "nsis": {
+        "installMode": "currentUser",
+        "installerHooks": "./installer.nsh",
+        "languages": ["TradChinese", "English"]
+      }
+    }
+  }
+}

@@ -1,0 +1,16 @@
+{
+  "name": "@3db/desktop",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "tauri": "tauri",
+    "dev": "tauri dev",
+    "stage-mcp": "node scripts/stage-mcp.mjs",
+    "prepare-bundle": "npm run build -w @3db/web && node scripts/stage-mcp.mjs",
+    "build": "tauri build"
+  },
+  "devDependencies": {
+    "@tauri-apps/cli": "^2"
+  }
+}

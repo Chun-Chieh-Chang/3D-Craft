@@ -1,0 +1,53 @@
+# 3D-Craft Headless OCCT V8_0_1 CMake Initial Cache Recipe
+# Ground-truth pinned to OCCT commit b8f597c677811d1f9f4d8a97f5ae2825c0353a42 (V8_0_1),
+# matching libcascade@3.0.2 WASM oracle while enabling 64-bit native TBB parallelism.
+
+set(CMAKE_BUILD_TYPE "Release" CACHE STRING "Build configuration (/MD dynamic Release CRT)" FORCE)
+set(CMAKE_TRY_COMPILE_CONFIGURATION "Release" CACHE STRING "Use Release for try_compile" FORCE)
+set(CMAKE_POLICY_DEFAULT_CMP0091 "NEW" CACHE STRING "" FORCE)
+set(CMAKE_POLICY_DEFAULT_CMP0141 "NEW" CACHE STRING "" FORCE)
+set(CMAKE_MSVC_RUNTIME_LIBRARY "MultiThreadedDLL" CACHE STRING "" FORCE)
+set(CMAKE_MSVC_DEBUG_INFORMATION_FORMAT "Embedded" CACHE STRING "Use /Z7 instead of mspdbsrv.exe /Zi" FORCE)
+set(BUILD_CPP_STANDARD "C++17" CACHE STRING "C++ standard" FORCE)
+set(BUILD_LIBRARY_TYPE "Shared" CACHE STRING "LGPL-compliant shared libraries" FORCE)
+set(BUILD_RELEASE_DISABLE_EXCEPTIONS OFF CACHE BOOL "Keep Standard_Failure checks active in Release builds" FORCE)
+set(BUILD_ENABLE_FPE_SIGNAL_HANDLER OFF CACHE BOOL "Do not install global FPE signal handler" FORCE)
+set(BUILD_USE_PCH ON CACHE BOOL "Accelerate C++ compilation with precompiled headers" FORCE)
+set(BUILD_USE_VCPKG OFF CACHE BOOL "Use pinned third-party archives directly" FORCE)
+
+# Flat, deterministic cross-platform SDK layout: <prefix>/{bin,lib,include/opencascade}
+set(INSTALL_DIR_LAYOUT "Unix" CACHE STRING "Flat Unix-style SDK layout" FORCE)
+set(INSTALL_DIR_WITH_VERSION OFF CACHE BOOL "Install headers under include/opencascade" FORCE)
+set(INSTALL_SAMPLES OFF CACHE BOOL "" FORCE)
+set(INSTALL_TEST_CASES OFF CACHE BOOL "" FORCE)
+set(BUILD_DOC_Overview OFF CACHE BOOL "" FORCE)
+set(BUILD_DOC_RefMan OFF CACHE BOOL "" FORCE)
+set(INSTALL_DOC_RefMan OFF CACHE BOOL "" FORCE)
+
+# Core CAD modeling modules + exact DataExchange/XCAF toolkits (transitive deps auto-resolved by OCCT)
+set(BUILD_MODULE_FoundationClasses ON CACHE BOOL "" FORCE)
+set(BUILD_MODULE_ModelingData ON CACHE BOOL "" FORCE)
+set(BUILD_MODULE_ModelingAlgorithms ON CACHE BOOL "" FORCE)
+set(BUILD_MODULE_Visualization OFF CACHE BOOL "" FORCE)
+set(BUILD_MODULE_ApplicationFramework OFF CACHE BOOL "" FORCE)
+set(BUILD_MODULE_DataExchange OFF CACHE BOOL "" FORCE)
+set(BUILD_MODULE_Draw OFF CACHE BOOL "" FORCE)
+set(BUILD_MODULE_DETools OFF CACHE BOOL "" FORCE)
+set(BUILD_ADDITIONAL_TOOLKITS "TKDESTEP TKDEIGES TKDESTL TKDECascade TKXCAF TKBin TKBinL TKBinXCAF" CACHE STRING "Additional DataExchange & XCAF toolkits" FORCE)
+
+# Third-party switches: enable oneTBB for parallel meshing/booleans/HLR; disable GUI/font/viewer deps
+set(USE_TBB ON CACHE BOOL "Enable oneTBB multi-threading" FORCE)
+set(INSTALL_TBB OFF CACHE BOOL "Bundled explicitly by setup-native-deps.mjs" FORCE)
+set(USE_FREETYPE OFF CACHE BOOL "Sketch text uses @3db/sketch/font vector outlines" FORCE)
+set(USE_FREEIMAGE OFF CACHE BOOL "" FORCE)
+set(USE_FFMPEG OFF CACHE BOOL "" FORCE)
+set(USE_OPENVR OFF CACHE BOOL "" FORCE)
+set(USE_OPENGL OFF CACHE BOOL "" FORCE)
+set(USE_GLES2 OFF CACHE BOOL "" FORCE)
+set(USE_D3D OFF CACHE BOOL "" FORCE)
+set(USE_VTK OFF CACHE BOOL "" FORCE)
+set(USE_TCL OFF CACHE BOOL "" FORCE)
+set(USE_TK OFF CACHE BOOL "" FORCE)
+set(USE_RAPIDJSON OFF CACHE BOOL "" FORCE)
+set(USE_DRACO OFF CACHE BOOL "" FORCE)
+set(USE_EIGEN OFF CACHE BOOL "" FORCE)

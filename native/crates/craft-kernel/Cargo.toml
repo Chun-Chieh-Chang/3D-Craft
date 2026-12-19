@@ -1,0 +1,10 @@
+[package]
+name = "craft-kernel"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+description = "Safe Rust geometry kernel over craft-occt-sys with RAII ShapeHandle and OS process memory telemetry"
+
+[dependencies]
+craft-occt-sys = { path = "../craft-occt-sys" }
+cxx.workspace = true

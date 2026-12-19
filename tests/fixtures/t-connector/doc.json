@@ -1,0 +1,1002 @@
+{
+  "appearances": [],
+  "blobs": [],
+  "bodies": {},
+  "displayUnits": {
+    "angle": "deg",
+    "length": "mm"
+  },
+  "features": [
+    {
+      "constraints": [
+        { "id": "c_b01", "type": "coincident", "a": "b11", "b": "@origin" },
+        { "id": "c_b02", "type": "horizontal", "a": "lab" },
+        { "id": "c_b03", "type": "vertical", "a": "lba" },
+        { "id": "c_b04", "type": "vertical", "a": "l9a" },
+        { "id": "c_b05", "type": "horizontal", "a": "l89" },
+        { "id": "c_b06", "type": "vertical", "a": "l56" },
+        { "id": "c_b07", "type": "horizontal", "a": "l23" },
+        { "id": "c_b08", "type": "collinear", "a": "bax", "b": "@axisH" },
+        { "id": "c_b09", "type": "distanceX", "a": "ba0", "b": "@origin", "value": "2" },
+        { "id": "c_b10", "type": "distanceX", "a": "@origin", "b": "ba1", "value": "31" },
+        { "id": "c_b11", "type": "distanceY", "a": "@origin", "b": "b0", "value": "1.988" },
+        { "id": "c_b12", "type": "distanceX", "a": "@origin", "b": "b1", "value": "8.2" },
+        { "id": "c_b13", "type": "distanceY", "a": "@origin", "b": "b1", "value": "2.234" },
+        { "id": "c_b14", "type": "distanceX", "a": "@origin", "b": "b2", "value": "9.51" },
+        { "id": "c_b15", "type": "distanceY", "a": "@origin", "b": "b2", "value": "2.67" },
+        { "id": "c_b16", "type": "distanceX", "a": "@origin", "b": "b3", "value": "10" },
+        { "id": "c_b17", "type": "distanceX", "a": "@origin", "b": "b4", "value": "11.27" },
+        { "id": "c_b18", "type": "distanceY", "a": "@origin", "b": "b4", "value": "2.5" },
+        { "id": "c_b19", "type": "distanceX", "a": "@origin", "b": "b5", "value": "12.51" },
+        { "id": "c_b20", "type": "distanceY", "a": "@origin", "b": "b5", "value": "2.45" },
+        { "id": "c_b21", "type": "distanceY", "a": "@origin", "b": "b6", "value": "3.1" },
+        { "id": "c_b22", "type": "distanceX", "a": "@origin", "b": "b7", "value": "27.41" },
+        { "id": "c_b23", "type": "distanceY", "a": "@origin", "b": "b9", "value": "3.2" },
+        { "id": "c_b24", "type": "distanceX", "a": "@origin", "b": "b10", "value": "28.51" }
+      ],
+      "entities": [
+        {
+          "id": "b0",
+          "type": "point",
+          "x": 0,
+          "y": 1.988
+        },
+        {
+          "id": "b1",
+          "type": "point",
+          "x": 8.2,
+          "y": 2.234
+        },
+        {
+          "id": "b2",
+          "type": "point",
+          "x": 9.51,
+          "y": 2.67
+        },
+        {
+          "id": "b3",
+          "type": "point",
+          "x": 10,
+          "y": 2.67
+        },
+        {
+          "id": "b4",
+          "type": "point",
+          "x": 11.27,
+          "y": 2.5
+        },
+        {
+          "id": "b5",
+          "type": "point",
+          "x": 12.51,
+          "y": 2.45
+        },
+        {
+          "id": "b6",
+          "type": "point",
+          "x": 12.51,
+          "y": 3.1
+        },
+        {
+          "id": "b7",
+          "type": "point",
+          "x": 27.41,
+          "y": 3.2
+        },
+        {
+          "id": "b9",
+          "type": "point",
+          "x": 28.51,
+          "y": 3.2
+        },
+        {
+          "id": "b10",
+          "type": "point",
+          "x": 28.51,
+          "y": 0
+        },
+        {
+          "id": "b11",
+          "type": "point",
+          "x": 0,
+          "y": 0
+        },
+        {
+          "construction": true,
+          "id": "ba0",
+          "type": "point",
+          "x": -2,
+          "y": 0
+        },
+        {
+          "construction": true,
+          "id": "ba1",
+          "type": "point",
+          "x": 31,
+          "y": 0
+        },
+        {
+          "id": "l01",
+          "p1": "b0",
+          "p2": "b1",
+          "type": "line"
+        },
+        {
+          "id": "l12",
+          "p1": "b1",
+          "p2": "b2",
+          "type": "line"
+        },
+        {
+          "id": "l23",
+          "p1": "b2",
+          "p2": "b3",
+          "type": "line"
+        },
+        {
+          "id": "l34",
+          "p1": "b3",
+          "p2": "b4",
+          "type": "line"
+        },
+        {
+          "id": "l45",
+          "p1": "b4",
+          "p2": "b5",
+          "type": "line"
+        },
+        {
+          "id": "l56",
+          "p1": "b5",
+          "p2": "b6",
+          "type": "line"
+        },
+        {
+          "id": "l67",
+          "p1": "b6",
+          "p2": "b7",
+          "type": "line"
+        },
+        {
+          "id": "l89",
+          "p1": "b7",
+          "p2": "b9",
+          "type": "line"
+        },
+        {
+          "id": "l9a",
+          "p1": "b9",
+          "p2": "b10",
+          "type": "line"
+        },
+        {
+          "id": "lab",
+          "p1": "b10",
+          "p2": "b11",
+          "type": "line"
+        },
+        {
+          "id": "lba",
+          "p1": "b11",
+          "p2": "b0",
+          "type": "line"
+        },
+        {
+          "construction": true,
+          "id": "bax",
+          "p1": "ba0",
+          "p2": "ba1",
+          "type": "line"
+        }
+      ],
+      "id": "s_body",
+      "name": "外型輪廓 (旋轉)",
+      "plane": {
+        "kind": "datum",
+        "name": "plane:front"
+      },
+      "suppressed": false,
+      "type": "sketch"
+    },
+    {
+      "axis": "bax",
+      "dir1": {
+        "angle": "360",
+        "type": "blind"
+      },
+      "estimate": true,
+      "id": "r_body",
+      "name": "本體 (旋轉 360°)",
+      "op": "boss",
+      "sketch": "s_body",
+      "suppressed": false,
+      "type": "revolve"
+    },
+    {
+      "constraints": [
+        { "id": "c_n01", "type": "pointOnCurve", "point": "n3", "curve": "@axisH" },
+        { "id": "c_n02", "type": "distanceX", "a": "@origin", "b": "n3", "value": "17.2" },
+        { "id": "c_n03", "type": "horizontal", "a": "m30" },
+        { "id": "c_n04", "type": "vertical", "a": "m23" },
+        { "id": "c_n05", "type": "horizontal", "a": "m12" },
+        { "id": "c_n06", "type": "collinear", "a": "nax", "b": "m23" },
+        { "id": "c_n07", "type": "distanceY", "a": "n3", "b": "n2", "value": "11" },
+        { "id": "c_n08", "type": "distanceX", "a": "n0", "b": "n3", "value": "2.1" },
+        { "id": "c_n09", "type": "distanceX", "a": "n1", "b": "n2", "value": "1.945" },
+        { "id": "c_n10", "type": "distanceY", "a": "na0", "b": "n3", "value": "2" },
+        { "id": "c_n11", "type": "distanceY", "a": "n2", "b": "na1", "value": "2" }
+      ],
+      "entities": [
+        {
+          "id": "n0",
+          "type": "point",
+          "x": 15.1,
+          "y": 0
+        },
+        {
+          "id": "n1",
+          "type": "point",
+          "x": 15.255,
+          "y": 11
+        },
+        {
+          "id": "n2",
+          "type": "point",
+          "x": 17.2,
+          "y": 11
+        },
+        {
+          "id": "n3",
+          "type": "point",
+          "x": 17.2,
+          "y": 0
+        },
+        {
+          "construction": true,
+          "id": "na0",
+          "type": "point",
+          "x": 17.2,
+          "y": -2
+        },
+        {
+          "construction": true,
+          "id": "na1",
+          "type": "point",
+          "x": 17.2,
+          "y": 13
+        },
+        {
+          "id": "m01",
+          "p1": "n0",
+          "p2": "n1",
+          "type": "line"
+        },
+        {
+          "id": "m12",
+          "p1": "n1",
+          "p2": "n2",
+          "type": "line"
+        },
+        {
+          "id": "m23",
+          "p1": "n2",
+          "p2": "n3",
+          "type": "line"
+        },
+        {
+          "id": "m30",
+          "p1": "n3",
+          "p2": "n0",
+          "type": "line"
+        },
+        {
+          "construction": true,
+          "id": "nax",
+          "p1": "na0",
+          "p2": "na1",
+          "type": "line"
+        }
+      ],
+      "id": "s_branch",
+      "name": "分支外型輪廓",
+      "plane": {
+        "kind": "datum",
+        "name": "plane:front"
+      },
+      "suppressed": false,
+      "type": "sketch"
+    },
+    {
+      "axis": "nax",
+      "dir1": {
+        "angle": "360",
+        "type": "blind"
+      },
+      "estimate": true,
+      "id": "r_branch",
+      "name": "分支管 (2° 脫模角)",
+      "op": "boss",
+      "sketch": "s_branch",
+      "suppressed": false,
+      "type": "revolve"
+    },
+    {
+      "constraints": [
+        { "id": "c_c01", "type": "collinear", "a": "k56", "b": "@axisH" },
+        { "id": "c_c02", "type": "collinear", "a": "cax", "b": "@axisH" },
+        { "id": "c_c03", "type": "vertical", "a": "k60" },
+        { "id": "c_c04", "type": "vertical", "a": "k45" },
+        { "id": "c_c05", "type": "horizontal", "a": "k23" },
+        { "id": "c_c06", "type": "distanceX", "a": "c6", "b": "@origin", "value": "1" },
+        { "id": "c_c07", "type": "distanceX", "a": "@origin", "b": "c5", "value": "29.5" },
+        { "id": "c_c08", "type": "distanceX", "a": "ca0", "b": "@origin", "value": "2" },
+        { "id": "c_c09", "type": "distanceX", "a": "@origin", "b": "ca1", "value": "31" },
+        { "id": "c_c10", "type": "distanceY", "a": "c6", "b": "c0", "value": "0.8" },
+        { "id": "c_c11", "type": "distanceX", "a": "@origin", "b": "c1", "value": "12.59" },
+        { "id": "c_c12", "type": "distanceY", "a": "@origin", "b": "c1", "value": "0.95" },
+        { "id": "c_c13", "type": "distanceX", "a": "@origin", "b": "c2", "value": "13.51" },
+        { "id": "c_c14", "type": "distanceY", "a": "@origin", "b": "c2", "value": "1.89" },
+        { "id": "c_c15", "type": "distanceX", "a": "@origin", "b": "c3", "value": "19.51" },
+        { "id": "c_c16", "type": "distanceY", "a": "c5", "b": "c4", "value": "2.1897" }
+      ],
+      "entities": [
+        {
+          "id": "c0",
+          "type": "point",
+          "x": -1,
+          "y": 0.8
+        },
+        {
+          "id": "c1",
+          "type": "point",
+          "x": 12.59,
+          "y": 0.95
+        },
+        {
+          "id": "c2",
+          "type": "point",
+          "x": 13.51,
+          "y": 1.89
+        },
+        {
+          "id": "c3",
+          "type": "point",
+          "x": 19.51,
+          "y": 1.89
+        },
+        {
+          "id": "c4",
+          "type": "point",
+          "x": 29.5,
+          "y": 2.1897
+        },
+        {
+          "id": "c5",
+          "type": "point",
+          "x": 29.5,
+          "y": 0
+        },
+        {
+          "id": "c6",
+          "type": "point",
+          "x": -1,
+          "y": 0
+        },
+        {
+          "construction": true,
+          "id": "ca0",
+          "type": "point",
+          "x": -2,
+          "y": 0
+        },
+        {
+          "construction": true,
+          "id": "ca1",
+          "type": "point",
+          "x": 31,
+          "y": 0
+        },
+        {
+          "id": "k01",
+          "p1": "c0",
+          "p2": "c1",
+          "type": "line"
+        },
+        {
+          "id": "k12",
+          "p1": "c1",
+          "p2": "c2",
+          "type": "line"
+        },
+        {
+          "id": "k23",
+          "p1": "c2",
+          "p2": "c3",
+          "type": "line"
+        },
+        {
+          "id": "k34",
+          "p1": "c3",
+          "p2": "c4",
+          "type": "line"
+        },
+        {
+          "id": "k45",
+          "p1": "c4",
+          "p2": "c5",
+          "type": "line"
+        },
+        {
+          "id": "k56",
+          "p1": "c5",
+          "p2": "c6",
+          "type": "line"
+        },
+        {
+          "id": "k60",
+          "p1": "c6",
+          "p2": "c0",
+          "type": "line"
+        },
+        {
+          "construction": true,
+          "id": "cax",
+          "p1": "ca0",
+          "p2": "ca1",
+          "type": "line"
+        }
+      ],
+      "id": "s_bore",
+      "name": "內孔輪廓",
+      "plane": {
+        "kind": "datum",
+        "name": "plane:front"
+      },
+      "suppressed": false,
+      "type": "sketch"
+    },
+    {
+      "axis": "cax",
+      "dir1": {
+        "angle": "360",
+        "type": "blind"
+      },
+      "id": "r_bore",
+      "name": "主內孔 (公魯爾 1.6→1.9 + 母魯爾 6% 錐孔)",
+      "op": "cut",
+      "sketch": "s_bore",
+      "suppressed": false,
+      "type": "revolve"
+    },
+    {
+      "constraints": [
+        { "id": "c_e01", "type": "pointOnCurve", "point": "e4", "curve": "@axisH" },
+        { "id": "c_e02", "type": "distanceX", "a": "@origin", "b": "e4", "value": "17.2" },
+        { "id": "c_e03", "type": "horizontal", "a": "q40" },
+        { "id": "c_e04", "type": "vertical", "a": "q34" },
+        { "id": "c_e05", "type": "horizontal", "a": "q53" },
+        { "id": "c_e06", "type": "vertical", "a": "q25" },
+        { "id": "c_e07", "type": "collinear", "a": "eax", "b": "q34" },
+        { "id": "c_e08", "type": "distanceX", "a": "e0", "b": "e4", "value": "1.045" },
+        { "id": "c_e09", "type": "distanceX", "a": "e1", "b": "e4", "value": "1.04" },
+        { "id": "c_e10", "type": "distanceY", "a": "e4", "b": "e1", "value": "10.21" },
+        { "id": "c_e11", "type": "distanceX", "a": "e5", "b": "e3", "value": "1.4" },
+        { "id": "c_e12", "type": "distanceY", "a": "e4", "b": "e2", "value": "10.97" },
+        { "id": "c_e13", "type": "distanceY", "a": "e4", "b": "e3", "value": "11.6" },
+        { "id": "c_e14", "type": "distanceY", "a": "ea0", "b": "e4", "value": "2" },
+        { "id": "c_e15", "type": "distanceY", "a": "e3", "b": "ea1", "value": "1.4" }
+      ],
+      "entities": [
+        {
+          "id": "e0",
+          "type": "point",
+          "x": 16.155,
+          "y": 0
+        },
+        {
+          "id": "e1",
+          "type": "point",
+          "x": 16.16,
+          "y": 10.21
+        },
+        {
+          "id": "e2",
+          "type": "point",
+          "x": 15.8,
+          "y": 10.97
+        },
+        {
+          "id": "e5",
+          "type": "point",
+          "x": 15.8,
+          "y": 11.6
+        },
+        {
+          "id": "e3",
+          "type": "point",
+          "x": 17.2,
+          "y": 11.6
+        },
+        {
+          "id": "e4",
+          "type": "point",
+          "x": 17.2,
+          "y": 0
+        },
+        {
+          "construction": true,
+          "id": "ea0",
+          "type": "point",
+          "x": 17.2,
+          "y": -2
+        },
+        {
+          "construction": true,
+          "id": "ea1",
+          "type": "point",
+          "x": 17.2,
+          "y": 13
+        },
+        {
+          "id": "q01",
+          "p1": "e0",
+          "p2": "e1",
+          "type": "line"
+        },
+        {
+          "id": "q12",
+          "p1": "e1",
+          "p2": "e2",
+          "type": "line"
+        },
+        {
+          "id": "q25",
+          "p1": "e2",
+          "p2": "e5",
+          "type": "line"
+        },
+        {
+          "id": "q53",
+          "p1": "e5",
+          "p2": "e3",
+          "type": "line"
+        },
+        {
+          "id": "q34",
+          "p1": "e3",
+          "p2": "e4",
+          "type": "line"
+        },
+        {
+          "id": "q40",
+          "p1": "e4",
+          "p2": "e0",
+          "type": "line"
+        },
+        {
+          "construction": true,
+          "id": "eax",
+          "p1": "ea0",
+          "p2": "ea1",
+          "type": "line"
+        }
+      ],
+      "id": "s_bbore",
+      "name": "分支內孔輪廓",
+      "plane": {
+        "kind": "datum",
+        "name": "plane:front"
+      },
+      "suppressed": false,
+      "type": "sketch"
+    },
+    {
+      "axis": "eax",
+      "dir1": {
+        "angle": "360",
+        "type": "blind"
+      },
+      "id": "r_bbore",
+      "name": "分支內孔 Ø2.08 + 45° 喇叭口 Ø2.80",
+      "op": "cut",
+      "sketch": "s_bbore",
+      "suppressed": false,
+      "type": "revolve"
+    },
+    {
+      "edges": [
+        {
+          "kind": "edge",
+          "name": "{r_body:side:s_body.l56|r_body:side:s_body.l67}"
+        }
+      ],
+      "id": "fillet_shoulder",
+      "kind": "constant",
+      "name": "fillet-0.2",
+      "radius": "0.2",
+      "suppressed": false,
+      "type": "fillet"
+    },
+    {
+      "constraints": [
+        { "id": "c_g01", "type": "vertical", "a": "gl0" },
+        { "id": "c_g02", "type": "horizontal", "a": "gl1" },
+        { "id": "c_g03", "type": "horizontal", "a": "gl3" },
+        { "id": "c_g04", "type": "collinear", "a": "lax", "b": "@axisH" },
+        { "id": "c_g05", "type": "distanceX", "a": "@origin", "b": "g0", "value": "28.31" },
+        { "id": "c_g06", "type": "distanceY", "a": "@origin", "b": "g0", "value": "3.1" },
+        { "id": "c_g07", "type": "distanceY", "a": "@origin", "b": "g1", "value": "3.89" },
+        { "id": "c_g08", "type": "distanceX", "a": "g2", "b": "g1", "value": "0.5" },
+        { "id": "c_g09", "type": "angle", "a": "gl2", "b": "gl0", "value": "27.5", "flip": "a" },
+        { "id": "c_g10", "type": "distanceX", "a": "ga0", "b": "g3", "value": "1" },
+        { "id": "c_g11", "type": "distanceX", "a": "@origin", "b": "ga1", "value": "29.51" }
+      ],
+      "entities": [
+        {
+          "id": "g0",
+          "type": "point",
+          "x": 28.31,
+          "y": 3.1
+        },
+        {
+          "id": "g1",
+          "type": "point",
+          "x": 28.31,
+          "y": 3.89
+        },
+        {
+          "id": "g2",
+          "type": "point",
+          "x": 27.81,
+          "y": 3.89
+        },
+        {
+          "id": "g3",
+          "type": "point",
+          "x": 27.398752,
+          "y": 3.1
+        },
+        {
+          "id": "ga0",
+          "type": "point",
+          "x": 26.398752,
+          "y": 0
+        },
+        {
+          "id": "ga1",
+          "type": "point",
+          "x": 29.51,
+          "y": 0
+        },
+        {
+          "id": "gl0",
+          "p1": "g0",
+          "p2": "g1",
+          "type": "line"
+        },
+        {
+          "id": "gl1",
+          "p1": "g1",
+          "p2": "g2",
+          "type": "line"
+        },
+        {
+          "id": "gl2",
+          "p1": "g2",
+          "p2": "g3",
+          "type": "line"
+        },
+        {
+          "id": "gl3",
+          "p1": "g3",
+          "p2": "g0",
+          "type": "line"
+        },
+        {
+          "construction": true,
+          "id": "lax",
+          "p1": "ga0",
+          "p2": "ga1",
+          "type": "line"
+        }
+      ],
+      "id": "s_lug",
+      "name": "鎖耳側面輪廓 (ISO 80369-7 B.6)",
+      "plane": {
+        "kind": "datum",
+        "name": "plane:front"
+      },
+      "suppressed": false,
+      "type": "sketch"
+    },
+    {
+      "axis": "lax",
+      "dir1": {
+        "angle": "360",
+        "type": "blind"
+      },
+      "id": "r_lug",
+      "name": "鎖耳環 (承載面 27.5°)",
+      "op": "boss",
+      "sketch": "s_lug",
+      "suppressed": false,
+      "type": "revolve"
+    },
+    {
+      "def": {
+        "distance": "27",
+        "mode": "offset",
+        "plane": {
+          "kind": "datum",
+          "name": "plane:right"
+        }
+      },
+      "id": "p_lug",
+      "name": "鎖耳切除起點",
+      "suppressed": false,
+      "type": "refPlane"
+    },
+    {
+      "constraints": [
+        { "id": "c_nr01", "type": "coincident", "a": "nr0", "b": "@origin" },
+        { "id": "c_nr02", "type": "radius", "circle": "nra0", "value": "4.3" },
+        { "id": "c_nr03", "type": "radius", "circle": "nra1", "value": "3.2" },
+        { "id": "c_nr04", "type": "distanceX", "a": "@origin", "b": "nr2", "value": "1.45" },
+        { "id": "c_nr05", "type": "distance", "a": "nr0", "b": "nr2", "value": "3.89" },
+        { "id": "c_nr06", "type": "pointOnCurve", "point": "nr0", "curve": "nrl1" },
+        { "id": "c_nr07", "type": "angle", "a": "@axisV", "b": "nrl0", "value": "15" },
+        { "id": "c_nr08", "type": "symmetric", "a": "nr2", "b": "nr5", "axis": "@axisH" },
+        { "id": "c_nr09", "type": "pointOnCurve", "point": "nr0", "curve": "nrl2" },
+        { "id": "c_nr10", "type": "angle", "a": "nrl3", "b": "@axisV", "value": "15" },
+        { "id": "c_nl01", "type": "coincident", "a": "nl0", "b": "@origin" },
+        { "id": "c_nl02", "type": "equal", "a": "nla0", "b": "nra0" },
+        { "id": "c_nl03", "type": "equal", "a": "nla1", "b": "nra1" },
+        { "id": "c_nl04", "type": "symmetric", "a": "nr2", "b": "nl2", "axis": "@axisV" },
+        { "id": "c_nl05", "type": "symmetric", "a": "nr5", "b": "nl5", "axis": "@axisV" },
+        { "id": "c_nl06", "type": "pointOnCurve", "point": "nl0", "curve": "nll1" },
+        { "id": "c_nl07", "type": "pointOnCurve", "point": "nl0", "curve": "nll2" },
+        { "id": "c_nl08", "type": "angle", "a": "nll0", "b": "@axisV", "value": "15" },
+        { "id": "c_nl09", "type": "angle", "a": "@axisV", "b": "nll3", "value": "15" }
+      ],
+      "entities": [
+        {
+          "id": "nr0",
+          "type": "point",
+          "x": 0,
+          "y": 0
+        },
+        {
+          "id": "nr1",
+          "type": "point",
+          "x": 1.688916,
+          "y": 2.718007
+        },
+        {
+          "id": "nr2",
+          "type": "point",
+          "x": 1.45,
+          "y": 3.609654
+        },
+        {
+          "id": "nr3",
+          "type": "point",
+          "x": 1.602828,
+          "y": 3.990106
+        },
+        {
+          "id": "nr4",
+          "type": "point",
+          "x": 1.602828,
+          "y": -3.990106
+        },
+        {
+          "id": "nr5",
+          "type": "point",
+          "x": 1.45,
+          "y": -3.609654
+        },
+        {
+          "id": "nr6",
+          "type": "point",
+          "x": 1.688916,
+          "y": -2.718007
+        },
+        {
+          "id": "nrl0",
+          "p1": "nr1",
+          "p2": "nr2",
+          "type": "line"
+        },
+        {
+          "id": "nrl1",
+          "p1": "nr2",
+          "p2": "nr3",
+          "type": "line"
+        },
+        {
+          "id": "nrl2",
+          "p1": "nr4",
+          "p2": "nr5",
+          "type": "line"
+        },
+        {
+          "id": "nrl3",
+          "p1": "nr5",
+          "p2": "nr6",
+          "type": "line"
+        },
+        {
+          "center": "nr0",
+          "end": "nr3",
+          "id": "nra0",
+          "start": "nr4",
+          "type": "arc"
+        },
+        {
+          "center": "nr0",
+          "end": "nr1",
+          "id": "nra1",
+          "start": "nr6",
+          "type": "arc"
+        },
+        {
+          "id": "nl0",
+          "type": "point",
+          "x": 0,
+          "y": 0
+        },
+        {
+          "id": "nl1",
+          "type": "point",
+          "x": -1.688916,
+          "y": 2.718007
+        },
+        {
+          "id": "nl2",
+          "type": "point",
+          "x": -1.45,
+          "y": 3.609654
+        },
+        {
+          "id": "nl3",
+          "type": "point",
+          "x": -1.602828,
+          "y": 3.990106
+        },
+        {
+          "id": "nl4",
+          "type": "point",
+          "x": -1.602828,
+          "y": -3.990106
+        },
+        {
+          "id": "nl5",
+          "type": "point",
+          "x": -1.45,
+          "y": -3.609654
+        },
+        {
+          "id": "nl6",
+          "type": "point",
+          "x": -1.688916,
+          "y": -2.718007
+        },
+        {
+          "id": "nll0",
+          "p1": "nl1",
+          "p2": "nl2",
+          "type": "line"
+        },
+        {
+          "id": "nll1",
+          "p1": "nl2",
+          "p2": "nl3",
+          "type": "line"
+        },
+        {
+          "id": "nll2",
+          "p1": "nl4",
+          "p2": "nl5",
+          "type": "line"
+        },
+        {
+          "id": "nll3",
+          "p1": "nl5",
+          "p2": "nl6",
+          "type": "line"
+        },
+        {
+          "center": "nl0",
+          "end": "nl4",
+          "id": "nla0",
+          "start": "nl3",
+          "type": "arc"
+        },
+        {
+          "center": "nl0",
+          "end": "nl6",
+          "id": "nla1",
+          "start": "nl1",
+          "type": "arc"
+        }
+      ],
+      "id": "s_notch",
+      "name": "鎖耳外形 (兩耳, 兩側缺口)",
+      "plane": {
+        "kind": "datum",
+        "name": "p_lug"
+      },
+      "suppressed": false,
+      "type": "sketch"
+    },
+    {
+      "dir1": {
+        "depth": "2.5",
+        "reverse": true,
+        "type": "blind"
+      },
+      "id": "e_notch",
+      "name": "鎖耳缺口除料",
+      "op": "cut",
+      "sketch": "s_notch",
+      "suppressed": false,
+      "type": "extrude"
+    }
+  ],
+  "idCounters": {
+    "b": 11,
+    "ba": 1,
+    "c": 6,
+    "ca": 1,
+    "e": 5,
+    "ea": 1,
+    "k": 60,
+    "l": 89,
+    "m": 30,
+    "n": 3,
+    "na": 1,
+    "q": 53,
+    "var": 6,
+    "w": 3,
+    "x": 30,
+    "y": 30,
+    "z": 3
+  },
+  "kind": "part",
+  "properties": {},
+  "rollbackIndex": null,
+  "schemaVersion": 96,
+  "variables": [
+    {
+      "expr": "28.5",
+      "id": "var1",
+      "name": "L"
+    },
+    {
+      "expr": "3.976",
+      "id": "var2",
+      "name": "TAPER_TIP_D"
+    },
+    {
+      "expr": "4.426",
+      "id": "var3",
+      "name": "TAPER_END_D"
+    },
+    {
+      "expr": "6.2",
+      "id": "var4",
+      "name": "BODY_D"
+    },
+    {
+      "expr": "7.78",
+      "id": "var5",
+      "name": "LUG_D"
+    },
+    {
+      "expr": "11.0",
+      "id": "var6",
+      "name": "BRANCH_LEN"
+    }
+  ],
+  "visibility": {}
+}

@@ -1,0 +1,14 @@
+{
+  "apps/web/src/components/AssemblyTree.tsx": 12,
+  "apps/web/src/components/InsertComponentPanel.tsx": 14,
+  "apps/web/src/components/MatePanel.tsx": 18,
+  "apps/web/src/state/assembly.ts": 30,
+  "packages/assembly/src/equations.ts": 14,
+  "packages/assembly/src/geometry.ts": 7,
+  "packages/assembly/src/solver.ts": 2,
+  "packages/io/src/names.ts": 3,
+  "packages/io/src/stepPart.ts": 1,
+  "packages/model/src/assembly.ts": 27,
+  "packages/model/src/templates.ts": 6,
+  "packages/regen/src/assembly.ts": 9
+}

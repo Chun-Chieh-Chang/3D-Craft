@@ -1,0 +1,456 @@
+{
+  "_about": "Which help topics (docs/help-plan.md) each item of docs/manual-verification.html is about. When an item is marked 有問題 and fixed, correct these topics in packages/i18n/src/zh-TW/help.ts too. tests/phase8/help.test.ts checks that the items and the topics exist.",
+  "_untied": {
+    "ai-control": "AI live connection (ADR 0238): verified separately by the live integration harness",
+    "concept.overview": "general, not one item",
+    "rebuild": "no item of the manual forces a rebuild yet",
+    "sketch-dxf": "DXF import into a sketch (F2.6, ADR 0219): no item of the manual imports a DXF yet",
+    "design-mating": "design a mating part against a locked reference body (ADR 0236): no item of the manual covers it yet",
+    "thread": "real 3D thread feature (ADR 0123, thread-plan.md)",
+    "knurl": "knurl feature (ADR 0124)",
+    "cosmetic-thread": "cosmetic thread, display only (ADR 0156): no item of the manual yet",
+    "split": "split body feature (ADR 0158): no item of the manual yet",
+    "move-copy-body": "move/copy body feature (ADR 0164): no item of the manual yet",
+    "delete-keep-body": "delete/keep body feature (ADR 0165): no item of the manual yet",
+    "jog": "jog feature (ADR 0159): no item of the manual yet",
+    "tool-intersect": "intersection curves sketch tool (ADR 0162): no item of the manual yet",
+    "select-underdefined": "E6, ADR 0188: no item of the manual selects the entities that still have freedom",
+    "tool-silhouette": "D3, ADR 0189; no manual item yet",
+    "ruled-surface": "D5, ADR 0190; no manual item yet",
+    "radiated-surface": "D5, ADR 0190; no manual item yet",
+    "replace-face": "D5, ADR 0190; no manual item yet",
+    "tool-stretchEntities": "E2+, ADR 0191; no manual item yet",
+    "projected-curve": "projected curve C8.2, ADR 0187; no manual item yet",
+    "helix": "helix and spiral curve feature (C8.3, ADR 0168): no item of the manual yet",
+    "gear": "gear/rack builder, ADR 0193; no manual item yet",
+    "section-clearance": "section clearance, ADR 0245; dedicated browser acceptance",
+    "rack": "gear/rack builder, ADR 0193; no manual item yet",
+    "tool-ellipse": "Sketch constraint expansion; dedicated e2e, no manual item yet",
+    "tool-bezier": "Sketch constraint expansion; dedicated e2e, no manual item yet",
+    "sheet-unfold": "Editable sheet manufacturing, ADR 0199",
+    "sheet-unfold-selected": "Partial sheet unfolding, ADR 0200",
+    "sheet-refold": "Editable sheet manufacturing, ADR 0199",
+    "cavity-distribution": "cavity distribution overlay (ADR 0246; imported-body discovery ADR 0267)",
+    "motion-study": "motion study, ADR 0301 (C15.19); dedicated browser acceptance tests/e2e/phase4-motion.js, no manual item yet"
+  },
+  "C1": [
+    "equations",
+    "properties",
+    "new-demo"
+  ],
+  "C2": [
+    "delete-face",
+    "move-face",
+    "fillet"
+  ],
+  "C3": [
+    "import-step"
+  ],
+  "C4": [
+    "combine"
+  ],
+  "C5": [
+    "tool-line",
+    "tool-rect",
+    "tool-centerRect",
+    "tool-circle",
+    "tool-perimeterCircle",
+    "tool-arc",
+    "tool-tangentArc",
+    "tool-threePointArc",
+    "tool-point",
+    "tool-slot",
+    "tool-polygon",
+    "tool-sketchFillet",
+    "tool-sketchChamfer",
+    "tool-trim",
+    "tool-split",
+    "tool-extend",
+    "tool-offset",
+    "tool-mirror",
+    "construction",
+    "tool-centerline",
+    "tool-text",
+    "sketch-end-tool"
+  ],
+  "C6": [
+    "tool-dimension",
+    "tool-autoDimension",
+    "sketch",
+    "exit-sketch",
+    "edit-feature-sketch"
+  ],
+  "C7": [
+    "tool-convert",
+    "tool-pierce",
+    "concept.sketch-snaps",
+    "suppress-feature"
+  ],
+  "C8": [
+    "extrude",
+    "extrude-cut",
+    "revolve",
+    "revolve-cut"
+  ],
+  "C9": [
+    "shell",
+    "draft"
+  ],
+  "C10": [
+    "hole"
+  ],
+  "C11": [
+    "sweep",
+    "sweep-cut"
+  ],
+  "C12": [
+    "loft",
+    "loft-cut"
+  ],
+  "C13": [
+    "rib"
+  ],
+  "C14": [
+    "ref-plane",
+    "ref-axis",
+    "ref-point",
+    "coord-sys",
+    "offset-sketch",
+    "angle-sketch"
+  ],
+  "C15": [
+    "linear-pattern",
+    "circular-pattern",
+    "curve-pattern"
+  ],
+  "C16": [
+    "mirror"
+  ],
+  "C17": [
+    "appearance",
+    "physical-part",
+    "export-step",
+    "export-stl",
+    "export-obj",
+    "export-glb",
+    "export-image"
+  ],
+  "C18": [
+    "new-part",
+    "save",
+    "save-as",
+    "open",
+    "browser-projects",
+    "pack-and-go"
+  ],
+  "C19": [
+    "concept.feature-tree",
+    "concept.property-manager",
+    "shortcuts",
+    "new-part-template"
+  ],
+  "C20": [
+    "fit",
+    "view-front",
+    "view-top",
+    "view-right",
+    "view-iso",
+    "view-normal",
+    "view-back",
+    "view-left",
+    "view-bottom",
+    "concept.view"
+  ],
+  "C21": [
+    "concept.selection",
+    "edit-feature",
+    "filter-bar",
+    "clear-filters"
+  ],
+  "C22": [
+    "options",
+    "new-part-template"
+  ],
+  "D1": [
+    "new-assembly",
+    "insert-component",
+    "mate",
+    "fix-component",
+    "float-component",
+    "move-component",
+    "rotate-component",
+    "undo",
+    "redo",
+    "form-sub-assembly",
+    "hide-component",
+    "transparent-component",
+    "suppress-component"
+  ],
+  "D10": [
+    "move-with-triad"
+  ],
+  "D2": [
+    "pattern-linear",
+    "pattern-circular",
+    "mirror-component"
+  ],
+  "D3": [
+    "import-step-assembly"
+  ],
+  "D4": [
+    "bom"
+  ],
+  "D5": [
+    "explode",
+    "export-disassembly"
+  ],
+  "D6": [
+    "measure-part",
+    "measure-assembly",
+    "physical-part",
+    "physical-assembly",
+    "check-part",
+    "check-assembly",
+    "outline-check"
+  ],
+  "D7": [
+    "interference"
+  ],
+  "D8": [
+    "export-step"
+  ],
+  "D9": [
+    "measure-part",
+    "measure-assembly"
+  ],
+  "E1": [
+    "generate-assembly"
+  ],
+  "E2": [
+    "hole"
+  ],
+  "E3": [
+    "insert-component"
+  ],
+  "E4": [
+    "mate"
+  ],
+  "E5": [
+    "clearance"
+  ],
+  "E6": [
+    "move-component"
+  ],
+  "F1": [
+    "new-drawing",
+    "auto-drawing",
+    "drw-standard",
+    "drw-autoscale"
+  ],
+  "F2": [
+    "drw-projected",
+    "drw-section",
+    "drw-detail"
+  ],
+  "F3": [
+    "concept.drawing-dimensions",
+    "drw-dimension",
+    "drw-dim-horizontal",
+    "drw-dim-vertical",
+    "drw-dim-aligned",
+    "drw-dim-angle",
+    "drw-dim-radius",
+    "drw-dim-diameter",
+    "drw-dim-chamfer",
+    "drw-baseline",
+    "drw-ordinate",
+    "drw-arrange"
+  ],
+  "F4": [
+    "concept.drawing-dimensions",
+    "drw-centre-mark",
+    "drw-centre-line",
+    "drw-hole-table"
+  ],
+  "F5": [
+    "drw-bom",
+    "drw-note",
+    "drw-revision"
+  ],
+  "F6": [
+    "drw-pdf",
+    "drw-dwg",
+    "drw-dwg-setup",
+    "drw-import-cad",
+    "drw-dxf",
+    "drw-svg"
+  ],
+  "F7": [
+    "concept.drawing-dimensions",
+    "drw-dimension"
+  ],
+  "G1": [
+    "split-line"
+  ],
+  "G2": [
+    "offset-surface"
+  ],
+  "G3": [
+    "fill-surface",
+    "flat-surface",
+    "knit",
+    "trim-surface",
+    "mutual-trim",
+    "extend-surface"
+  ],
+  "G4": [
+    "thicken",
+    "cut-with-surface"
+  ],
+  "G5": [
+    "export-step"
+  ],
+  "H1": [
+    "draft-analysis"
+  ],
+  "H2": [
+    "undercut-analysis"
+  ],
+  "H3": [
+    "thickness-analysis"
+  ],
+  "H4": [
+    "shell"
+  ],
+  "H5": [
+    "lip-groove"
+  ],
+  "H6": [
+    "screw-boss"
+  ],
+  "H7": [
+    "snap-hook",
+    "snap-catch"
+  ],
+  "H8": [
+    "vent"
+  ],
+  "H9": [
+    "shell"
+  ],
+  "I1": [
+    "base-flange",
+    "mid-bend"
+  ],
+  "I2": [
+    "edge-flange"
+  ],
+  "I3": [
+    "hem"
+  ],
+  "I4": [
+    "edge-flange"
+  ],
+  "I5": [
+    "break-corner"
+  ],
+  "I6": [
+    "flat-pattern"
+  ],
+  "I7": [
+    "base-flange"
+  ],
+  "I8": [
+    "base-flange",
+    "edge-flange"
+  ],
+  "I9": [
+    "flat-pattern",
+    "drw-dxf"
+  ],
+  "I10": [
+    "base-flange",
+    "edge-flange",
+    "hem"
+  ],
+  "K1": [
+    "insert-component"
+  ],
+  "K2": [
+    "concept.drawing-dimensions",
+    "new-drawing"
+  ],
+  "K3": [
+    "base-flange"
+  ],
+  "K4": [
+    "concept.sketch-snaps"
+  ],
+  "B1": [
+    "fillet",
+    "concept.feature-tree",
+    "toggle-visibility"
+  ],
+  "C23": [
+    "fillet",
+    "chamfer",
+    "thread-entrance"
+  ],
+  "C24": [
+    "fillet"
+  ],
+  "C25": [
+    "fillet"
+  ],
+  "C26": [
+    "concept.sketch-snaps",
+    "sketch-picture",
+    "tool-line",
+    "tool-point",
+    "tool-circle",
+    "automatic-relations"
+  ],
+  "C27": [
+    "tool-moveEntities",
+    "tool-copyEntities",
+    "tool-rotateEntities",
+    "tool-scaleEntities",
+    "tool-linearPattern",
+    "tool-circularPattern"
+  ],
+  "C28": [
+    "delete-feature"
+  ],
+  "C29": [
+    "sketch-delete",
+    "sketch-select-chain"
+  ],
+  "C30": [
+    "export-iges"
+  ],
+  "D11": [
+    "open-component",
+    "return-assembly",
+    "finish-part-edit"
+  ],
+  "D12": [
+    "delete-component"
+  ],
+  "D13": [
+    "relink-component",
+    "lock-component-link",
+    "unlock-component-link",
+    "detach-component-link"
+  ],
+  "F8": [
+    "open-drawing-part",
+    "drw-open-part"
+  ],
+  "F9": [
+    "drw-datum",
+    "drw-fcf"
+  ],
+  "F10": [
+    "drw-surface"
+  ]
+}
