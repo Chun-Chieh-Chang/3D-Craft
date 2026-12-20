@@ -3,6 +3,9 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
+#[path = "src/build_layout.rs"]
+mod build_layout;
+
 const OCCT_LIBS: &[&str] = &[
     "TKDESTEP",
     "TKDEIGES",
@@ -92,17 +95,20 @@ fn configure_portable_cmake_if_needed(manifest_dir: &Path) -> Option<PathBuf> {
     None
 }
 
-/// Locate `target/<profile>` from Cargo's `OUT_DIR` (`target/<profile>/build/<crate>-<hash>/out`)
-/// and hardlink/copy runtime DLLs into both `target/<profile>` and `target/<profile>/deps` so
+/// Locate `target/<profile>` from Cargo's `OUT_DIR` (`target/<profile>/build/.../out`) and
+/// hardlink/copy runtime DLLs into both `target/<profile>` and `target/<profile>/deps` so
 /// Windows DLL Search Order #1 finds `TK*.dll` and `tbb12.dll` without polluting global `PATH`.
 fn deploy_windows_runtime_dlls(occt_root: &Path, out_dir: &Path) {
     let bin_dir = occt_root.join("bin");
     if !bin_dir.is_dir() {
         return;
     }
-    let Some(profile_dir) = out_dir.ancestors().nth(3) else {
-        return;
-    };
+    let profile_dir = build_layout::profile_dir_from_out_dir(out_dir).unwrap_or_else(|| {
+        panic!(
+            "Could not resolve Cargo profile directory from OUT_DIR={}",
+            out_dir.display()
+        )
+    });
     let deps_dir = profile_dir.join("deps");
     let _ = fs::create_dir_all(&deps_dir);
 
@@ -151,6 +157,7 @@ fn main() {
     println!("cargo:rerun-if-changed=include/occt_facade.h");
     println!("cargo:rerun-if-changed=src/occt_facade.cpp");
     println!("cargo:rerun-if-changed=src/lib.rs");
+    println!("cargo:rerun-if-changed=src/build_layout.rs");
     println!("cargo:rerun-if-env-changed=OCCT_ROOT");
     println!("cargo:rerun-if-env-changed=CMAKE");
 

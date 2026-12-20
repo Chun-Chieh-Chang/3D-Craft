@@ -4,6 +4,8 @@
 //! confined inside `occt_facade.cpp`. Rust interacts solely through generational `u64` slot
 //! handles and batch POD buffers.
 
+pub mod build_layout;
+
 #[cxx::bridge(namespace = "craft::occt")]
 pub mod ffi {
     #[derive(Clone, Debug)]
