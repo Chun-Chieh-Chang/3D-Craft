@@ -4,52 +4,110 @@
 //! It owns the real OS memory baseline (`PrivateUsage`, `AGENTS.md` §3.1) and can be killed at any
 //! time by `craft-host`: an OCCT crash or an infinite loop therefore cannot take the UI down.
 //! Framing is `[u32 LE byte length][frame bytes]` repeated; a zero length is a clean shutdown.
+//!
+//! Every final response piggybacks the worker's true `PrivateUsage` in `RpcResponse.private_bytes`
+//! so the supervisor never spends an extra `memoryProbe` round trip per call. Progress frames
+//! (`FLAG_PROGRESS`, never `FLAG_RESPONSE`) may precede the final response on the same pipe; each
+//! carries the request `id` it belongs to.
 
 use std::io::{self, BufReader, Read, Write};
 
 use craft_kernel::mem::{process_memory, ProcessMemory};
-use craft_protocol::frame::{self, as_blob_ref, decode, encode, Blob, OwnedBlob, FLAG_ERROR, FLAG_RESPONSE};
-use craft_protocol::rpc::{method, parse_locale, RpcError, RpcRequest, RpcResponse};
+use craft_kernel::{BoolOp, Frame, Hand, KernelContext, ThreadSpec};
+use craft_protocol::frame::{
+    self, as_blob_ref, decode, encode, Blob, OwnedBlob, FLAG_ERROR, FLAG_PROGRESS, FLAG_RESPONSE,
+};
+use craft_protocol::rpc::{method, parse_locale, RpcError, RpcProgress, RpcRequest, RpcResponse};
 use rmpv::Value;
+
+/// A handler failure: either a structured RPC error (sent back as an error response) or a broken
+/// output pipe (the parent is gone; the process exits with an I/O error).
+#[derive(Debug)]
+enum Failure {
+    Rpc(RpcError),
+    Io(io::Error),
+}
+
+impl From<RpcError> for Failure {
+    fn from(err: RpcError) -> Self {
+        Self::Rpc(err)
+    }
+}
+
+impl From<io::Error> for Failure {
+    fn from(err: io::Error) -> Self {
+        Self::Io(err)
+    }
+}
 
 /// State kept for the lifetime of the worker. `init()` records the ground-truth baseline.
 struct Worker {
     base: Option<ProcessMemory>,
     locale: String,
-    /// Imported data by SHA-256, mirrored from the page (`setBlobs` / `addBlob`).
+    /// Imported data by SHA-256, mirrored from the page (`setBlobs` / `addBlob` / `removeBlobs`).
     blobs: std::collections::HashMap<String, Vec<u8>>,
+    /// Part keys the page asked to keep (`retainParts`); the rest are releasable.
+    retained_parts: Vec<String>,
     /// Real committed pages retained across calls, used by the high-water supervisor test.
     retained: Vec<craft_kernel::mem::CommittedBlock>,
 }
 
 impl Worker {
     fn new() -> Self {
-        Self { base: None, locale: "en".into(), blobs: std::collections::HashMap::new(), retained: Vec::new() }
+        Self {
+            base: None,
+            locale: "en".into(),
+            blobs: std::collections::HashMap::new(),
+            retained_parts: Vec::new(),
+            retained: Vec::new(),
+        }
     }
 
     fn memory_value(&self) -> Result<Value, RpcError> {
         let now = process_memory().map_err(|e| RpcError::crash(e.to_string()))?;
-        let base_bytes = self.base.map(|b| b.private_bytes).unwrap_or(now.private_bytes);
+        let base_bytes = self
+            .base
+            .map(|b| b.private_bytes)
+            .unwrap_or(now.private_bytes);
         Ok(Value::Map(vec![
-            (Value::String("privateBytes".into()), Value::Integer(now.private_bytes.into())),
-            (Value::String("baseBytes".into()), Value::Integer(base_bytes.into())),
-            (Value::String("workingSetBytes".into()), Value::Integer(now.working_set_bytes.into())),
+            (
+                Value::String("privateBytes".into()),
+                Value::Integer(now.private_bytes.into()),
+            ),
+            (
+                Value::String("baseBytes".into()),
+                Value::Integer(base_bytes.into()),
+            ),
+            (
+                Value::String("workingSetBytes".into()),
+                Value::Integer(now.working_set_bytes.into()),
+            ),
         ]))
     }
 
-    fn handle(&mut self, req: RpcRequest, incoming: &[Blob<'_>]) -> Result<(Value, Vec<OwnedBlob>), RpcError> {
+    /// Execute one request. `progress` writes a `FLAG_PROGRESS` frame to the parent immediately.
+    fn handle(
+        &mut self,
+        req: RpcRequest,
+        incoming: &[Blob<'_>],
+        progress: &mut dyn FnMut(RpcProgress) -> io::Result<()>,
+    ) -> Result<(Value, Vec<OwnedBlob>), Failure> {
+        let id = req.id;
         match req.method.as_str() {
             method::INIT => {
+                let started = std::time::Instant::now();
+                // The native kernel loads its OCCT registry here; report real initialization.
+                let kernel = KernelContext::new();
+                let ms = started.elapsed().as_secs_f64() * 1000.0;
+                drop(kernel);
+                // The baseline is measured *after* the kernel is initialized, so the resident
+                // cost of loading the kernel is not mistaken for growth.
                 let base = process_memory().map_err(|e| RpcError::crash(e.to_string()))?;
                 // AGENTS.md §3.1: a baseline that cannot be read is never silently defaulted to 0.
                 if base.private_bytes == 0 || base.working_set_bytes == 0 {
-                    return Err(RpcError::crash("OS memory probe returned zero baseline"));
+                    return Err(RpcError::crash("OS memory probe returned zero baseline").into());
                 }
                 self.base = Some(base);
-                let started = std::time::Instant::now();
-                // The native kernel loads its OCCT registry here; report real initialization.
-                let _kernel = craft_kernel::KernelContext::new();
-                let ms = started.elapsed().as_secs_f64() * 1000.0;
                 Ok((
                     Value::Map(vec![
                         (Value::String("occtMs".into()), Value::from(ms)),
@@ -59,7 +117,10 @@ impl Worker {
                 ))
             }
             method::SET_LOCALE => {
-                let locale = req.args.first().ok_or_else(|| RpcError::invalid_input("setLocale needs a locale"))?;
+                let locale = req
+                    .args
+                    .first()
+                    .ok_or_else(|| RpcError::invalid_input("setLocale needs a locale"))?;
                 self.locale = parse_locale(locale)?;
                 Ok((Value::Boolean(true), vec![]))
             }
@@ -69,7 +130,9 @@ impl Worker {
                     if i % 2 != 0 {
                         continue;
                     }
-                    let key = arg.as_str().ok_or_else(|| RpcError::invalid_input("setBlobs: odd non-string key"))?;
+                    let key = arg
+                        .as_str()
+                        .ok_or_else(|| RpcError::invalid_input("setBlobs: odd non-string key"))?;
                     let idx = arg_index(req.args.get(i + 1), incoming, i)?;
                     map.insert(key.to_owned(), incoming[idx].data.to_vec());
                 }
@@ -77,43 +140,83 @@ impl Worker {
                 Ok((Value::Boolean(true), vec![]))
             }
             method::ADD_BLOB => {
-                let key = req.args.first().and_then(Value::as_str)
+                let key = req
+                    .args
+                    .first()
+                    .and_then(Value::as_str)
                     .ok_or_else(|| RpcError::invalid_input("addBlob needs a sha256 string"))?;
                 let idx = arg_index(req.args.get(1), incoming, 1)?;
-                self.blobs.insert(key.to_owned(), incoming[idx].data.to_vec());
+                self.blobs
+                    .insert(key.to_owned(), incoming[idx].data.to_vec());
+                Ok((Value::Boolean(true), vec![]))
+            }
+            method::REMOVE_BLOBS => {
+                for key in string_args(&req.args, "removeBlobs")? {
+                    self.blobs.remove(&key);
+                }
+                Ok((Value::Boolean(true), vec![]))
+            }
+            method::RETAIN_PARTS => {
+                self.retained_parts = string_args(&req.args, "retainParts")?;
                 Ok((Value::Boolean(true), vec![]))
             }
             method::ECHO_BLOBS => {
                 // Echo every incoming blob back unchanged: the transport benchmark's payload.
-                Ok((Value::Boolean(true), incoming.iter().map(OwnedBlob::from_blob).collect()))
+                Ok((
+                    Value::Boolean(true),
+                    incoming.iter().map(OwnedBlob::from_blob).collect(),
+                ))
             }
             method::MEMORY_PROBE => Ok((self.memory_value()?, vec![])),
             method::ALLOCATE_PROBE => {
-                let bytes = req.args.first().and_then(Value::as_u64)
-                    .ok_or_else(|| RpcError::invalid_input("allocateProbe needs a byte count"))?;
-                let bytes = usize::try_from(bytes).map_err(|_| RpcError::invalid_input("allocateProbe byte count too large"))?;
+                let bytes =
+                    req.args.first().and_then(Value::as_u64).ok_or_else(|| {
+                        RpcError::invalid_input("allocateProbe needs a byte count")
+                    })?;
+                let bytes = usize::try_from(bytes)
+                    .map_err(|_| RpcError::invalid_input("allocateProbe byte count too large"))?;
                 if bytes == 0 || bytes > 2 * 1024 * 1024 * 1024 {
-                    return Err(RpcError::invalid_input("allocateProbe byte count out of range"));
+                    return Err(
+                        RpcError::invalid_input("allocateProbe byte count out of range").into(),
+                    );
                 }
                 // Real committed pages through the kernel's ground-truth probe block, kept alive
                 // long enough to be observed. The OS reclaims them when the block is dropped.
                 let block = craft_kernel::mem::CommittedBlock::allocate_and_touch(bytes)
                     .map_err(|e| RpcError::crash(e.to_string()))?;
                 let observed = process_memory().map_err(|e| RpcError::crash(e.to_string()))?;
-                let base = self.base.map(|b| b.private_bytes).unwrap_or(observed.private_bytes);
+                let base = self
+                    .base
+                    .map(|b| b.private_bytes)
+                    .unwrap_or(observed.private_bytes);
                 let value = Value::Map(vec![
-                    (Value::String("privateBytes".into()), Value::Integer(observed.private_bytes.into())),
-                    (Value::String("baseBytes".into()), Value::Integer(base.into())),
-                    (Value::String("allocatedBytes".into()), Value::from(block.len() as u64)),
+                    (
+                        Value::String("privateBytes".into()),
+                        Value::Integer(observed.private_bytes.into()),
+                    ),
+                    (
+                        Value::String("baseBytes".into()),
+                        Value::Integer(base.into()),
+                    ),
+                    (
+                        Value::String("allocatedBytes".into()),
+                        Value::from(block.len() as u64),
+                    ),
                 ]);
                 Ok((value, vec![]))
             }
             method::RETAIN_PROBE => {
-                let bytes = req.args.first().and_then(Value::as_u64)
+                let bytes = req
+                    .args
+                    .first()
+                    .and_then(Value::as_u64)
                     .ok_or_else(|| RpcError::invalid_input("retainProbe needs a byte count"))?;
-                let bytes = usize::try_from(bytes).map_err(|_| RpcError::invalid_input("retainProbe byte count too large"))?;
+                let bytes = usize::try_from(bytes)
+                    .map_err(|_| RpcError::invalid_input("retainProbe byte count too large"))?;
                 if bytes == 0 || bytes > 2 * 1024 * 1024 * 1024 {
-                    return Err(RpcError::invalid_input("retainProbe byte count out of range"));
+                    return Err(
+                        RpcError::invalid_input("retainProbe byte count out of range").into(),
+                    );
                 }
                 // Real committed pages retained until releaseProbe or process exit. This is the
                 // ground-truth growth the supervisor's high-water hot-swap reacts to.
@@ -126,17 +229,205 @@ impl Worker {
                 self.retained.clear(); // Drop returns the pages to the OS.
                 Ok((self.memory_value()?, vec![]))
             }
-            other => Err(RpcError::invalid_input(format!("unknown method: {other}"))),
+            method::BOOLEAN_PROBE => Ok((boolean_probe()?, vec![])),
+            method::CRASH_PROBE => {
+                // Crash injection for the resilience tests: a truly fatal exit, never a mock error.
+                std::process::abort();
+            }
+            method::SPIN_PROBE => {
+                let ms = req
+                    .args
+                    .first()
+                    .and_then(Value::as_u64)
+                    .ok_or_else(|| RpcError::invalid_input("spinProbe needs milliseconds"))?;
+                if ms > 60_000 {
+                    return Err(RpcError::invalid_input("spinProbe is capped at 60 s").into());
+                }
+                // Uninterruptible by protocol: only an OS kill stops this worker mid-spin.
+                let deadline = std::time::Instant::now() + std::time::Duration::from_millis(ms);
+                while std::time::Instant::now() < deadline {
+                    std::hint::spin_loop();
+                }
+                Ok((Value::Boolean(true), vec![]))
+            }
+            method::PROGRESS_PROBE => {
+                let steps = req
+                    .args
+                    .first()
+                    .and_then(Value::as_u64)
+                    .unwrap_or(4)
+                    .clamp(1, 1000);
+                for step in 1..=steps {
+                    let value = step as f64 / steps as f64;
+                    let label = format!("step {step}/{steps}");
+                    progress(RpcProgress {
+                        id,
+                        value,
+                        label: Some(label),
+                    })?;
+                }
+                Ok((
+                    Value::Map(vec![
+                        (Value::String("steps".into()), Value::from(steps)),
+                        (Value::String("done".into()), Value::Boolean(true)),
+                    ]),
+                    vec![],
+                ))
+            }
+            method::SESSION_PROBE => {
+                let mut keys: Vec<&String> = self.blobs.keys().collect();
+                keys.sort();
+                let blobs = Value::Array(
+                    keys.into_iter()
+                        .map(|k| Value::String(k.clone().into()))
+                        .collect(),
+                );
+                let parts = Value::Array(
+                    self.retained_parts
+                        .iter()
+                        .map(|k| Value::String(k.clone().into()))
+                        .collect(),
+                );
+                let blob_bytes: u64 = self.blobs.values().map(|v| v.len() as u64).sum();
+                Ok((
+                    Value::Map(vec![
+                        (
+                            Value::String("locale".into()),
+                            Value::String(self.locale.clone().into()),
+                        ),
+                        (Value::String("blobs".into()), blobs),
+                        (Value::String("retainedParts".into()), parts),
+                        (Value::String("blobBytes".into()), Value::from(blob_bytes)),
+                    ]),
+                    vec![],
+                ))
+            }
+            other => Err(RpcError::invalid_input(format!("unknown method: {other}")).into()),
         }
     }
 }
 
+/// One real 4-start helical thread boolean through the kernel (M0 benchmark 1 workload). Returns
+/// the measured result so the supervisor test can assert the swapped worker did real geometry.
+fn boolean_probe() -> Result<Value, RpcError> {
+    let started = std::time::Instant::now();
+    let kernel = KernelContext::new();
+    let rb = 8.0_f64;
+    let z0 = 0.0_f64;
+    let z1 = 50.0_f64;
+    let from = 1.0_f64;
+    let to = 49.0_f64;
+    let pitch = 2.0_f64;
+    let starts = 4_i32;
+    let wb = 1.35_f64;
+    let h = 0.75_f64;
+    let flank = 30.0_f64.to_radians();
+    let embed = 0.15_f64;
+
+    let blank_poly = [[0.0, z0], [rb, z0], [rb, z1], [0.0, z1]];
+    let tooth_poly = tooth_at(rb, from, wb, h, flank, flank, embed);
+    let spec = ThreadSpec {
+        axis_origin: [0.0, 0.0, 0.0],
+        axis_dir: [0.0, 0.0, 1.0],
+        pitch,
+        starts,
+        hand: Hand::Right,
+        from,
+        to,
+        taper: 0.0,
+        phase: 0.0,
+        fade_turns_in: 0.0,
+        fade_turns_out: 0.0,
+    };
+
+    let crash = |e: craft_kernel::KernelError| RpcError::crash(e.to_string());
+    let blank = kernel
+        .revolve_polygon(
+            Frame::XZ,
+            &blank_poly,
+            [0.0, 0.0, 0.0],
+            [0.0, 0.0, 1.0],
+            2.0 * std::f64::consts::PI,
+        )
+        .map_err(crash)?;
+    let tool = kernel
+        .thread_tool(Frame::XZ, &tooth_poly, spec)
+        .map_err(crash)?;
+    let fused = kernel
+        .boolean(BoolOp::Fuse, &blank, &tool, true)
+        .map_err(crash)?;
+    let valid = kernel.is_valid(&fused);
+    let topo = kernel.topology(&fused).map_err(crash)?;
+    let mp = kernel.mass_props(&fused, Some(1e-9)).map_err(crash)?;
+    drop((blank, tool, fused));
+    let live_after_drop = kernel.live_shapes();
+    let ms = started.elapsed().as_secs_f64() * 1000.0;
+    drop(kernel);
+
+    Ok(Value::Map(vec![
+        (Value::String("valid".into()), Value::Boolean(valid)),
+        (Value::String("solids".into()), Value::from(topo.solids)),
+        (Value::String("faces".into()), Value::from(topo.faces)),
+        (Value::String("volume".into()), Value::from(mp.volume)),
+        (Value::String("area".into()), Value::from(mp.area)),
+        (Value::String("ms".into()), Value::from(ms)),
+        (
+            Value::String("liveShapesAfterDrop".into()),
+            Value::from(live_after_drop as u64),
+        ),
+    ]))
+}
+
+/// Exact trapezoid tooth generator matching `toothAt` in `tests/phase3/thread.test.ts`.
+fn tooth_at(rb: f64, zc: f64, wb: f64, h: f64, a1: f64, a2: f64, e: f64) -> [[f64; 2]; 4] {
+    let t1 = a1.tan();
+    let t2 = a2.tan();
+    [
+        [rb - e, zc - wb * 0.5 - e * t1],
+        [rb - e, zc + wb * 0.5 + e * t2],
+        [rb + h, zc + wb * 0.5 - h * t2],
+        [rb + h, zc - wb * 0.5 + h * t1],
+    ]
+}
+
+/// Flatten string arguments: either variadic strings or a single array of strings.
+fn string_args(args: &[Value], what: &str) -> Result<Vec<String>, RpcError> {
+    let mut out = Vec::new();
+    for arg in args {
+        match arg {
+            Value::Array(items) => {
+                for item in items {
+                    let s = item
+                        .as_str()
+                        .ok_or_else(|| RpcError::invalid_input(format!("{what} needs strings")))?;
+                    out.push(s.to_owned());
+                }
+            }
+            other => {
+                let s = other
+                    .as_str()
+                    .ok_or_else(|| RpcError::invalid_input(format!("{what} needs strings")))?;
+                out.push(s.to_owned());
+            }
+        }
+    }
+    Ok(out)
+}
+
 /// Resolve a `$blob` marker argument to an incoming blob index.
-fn arg_index<'a>(arg: Option<&Value>, incoming: &[Blob<'a>], pos: usize) -> Result<usize, RpcError> {
+fn arg_index<'a>(
+    arg: Option<&Value>,
+    incoming: &[Blob<'a>],
+    pos: usize,
+) -> Result<usize, RpcError> {
     let value = arg.ok_or_else(|| RpcError::invalid_input(format!("argument {pos} missing")))?;
-    let idx = as_blob_ref(value).ok_or_else(|| RpcError::invalid_input(format!("argument {pos} must be a blob reference")))?;
+    let idx = as_blob_ref(value).ok_or_else(|| {
+        RpcError::invalid_input(format!("argument {pos} must be a blob reference"))
+    })?;
     if idx >= incoming.len() {
-        return Err(RpcError::invalid_input(format!("argument {pos}: blob index {idx} out of range")));
+        return Err(RpcError::invalid_input(format!(
+            "argument {pos}: blob index {idx} out of range"
+        )));
     }
     Ok(idx)
 }
@@ -145,6 +436,13 @@ fn write_frame<W: Write>(out: &mut W, bytes: &[u8]) -> io::Result<()> {
     out.write_all(&(bytes.len() as u32).to_le_bytes())?;
     out.write_all(bytes)?;
     out.flush()
+}
+
+fn encode_progress(progress: &RpcProgress) -> io::Result<Vec<u8>> {
+    let meta = frame::to_value(progress)
+        .map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e.to_string()))?;
+    frame::encode_owned(&meta, &[], FLAG_PROGRESS)
+        .map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e.to_string()))
 }
 
 fn run() -> io::Result<()> {
@@ -166,32 +464,49 @@ fn run() -> io::Result<()> {
             return Ok(()); // Shutdown command
         }
         if len > 512 * 1024 * 1024 {
-            return Err(io::Error::new(io::ErrorKind::InvalidData, "request frame too large"));
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidData,
+                "request frame too large",
+            ));
         }
         let mut frame_bytes = vec![0u8; len];
         reader.read_exact(&mut frame_bytes)?;
 
-        let (response, status, out_blobs) = match decode(&frame_bytes) {
-            Err(e) => (RpcResponse::err(0, RpcError::invalid_input(e.to_string())), FLAG_ERROR, vec![]),
+        let (id, handled) = match decode(&frame_bytes) {
+            Err(e) => (0, Err(Failure::Rpc(RpcError::invalid_input(e.to_string())))),
             Ok(decoded) => match frame::from_value::<RpcRequest>(&decoded.metadata) {
                 Ok(request) => {
                     let id = request.id;
-                    match worker.handle(request, &decoded.blobs) {
-                        Ok((value, blobs)) => (RpcResponse::ok(id, value), 0, blobs),
-                        Err(err) => (RpcResponse::err(id, err), FLAG_ERROR, vec![]),
-                    }
+                    let mut emit = |p: RpcProgress| -> io::Result<()> {
+                        let bytes = encode_progress(&p)?;
+                        write_frame(&mut writer, &bytes)
+                    };
+                    let handled = worker.handle(request, &decoded.blobs, &mut emit);
+                    (id, handled)
                 }
-                Err(e) => (RpcResponse::err(0, RpcError::invalid_input(e.to_string())), FLAG_ERROR, vec![]),
+                Err(e) => (0, Err(Failure::Rpc(RpcError::invalid_input(e.to_string())))),
             },
+        };
+
+        let (response, status, out_blobs) = match handled {
+            Ok((value, blobs)) => (RpcResponse::ok(id, value), 0, blobs),
+            Err(Failure::Rpc(err)) => (RpcResponse::err(id, err), FLAG_ERROR, vec![]),
+            Err(Failure::Io(e)) => return Err(e),
+        };
+        // Piggyback ground truth: the worker's true PrivateUsage at response time.
+        let response = match process_memory() {
+            Ok(mem) => response.with_private_bytes(mem.private_bytes),
+            Err(_) => response,
         };
 
         let meta = match frame::to_value(&response) {
             Ok(m) => m,
             Err(e) => {
                 // Never fail silently: if the envelope cannot be encoded, send a minimal error.
-                let fallback = RpcResponse::err(0, RpcError::crash(e.to_string()));
+                let fallback = RpcResponse::err(id, RpcError::crash(e.to_string()));
                 let fallback_meta = frame::to_value(&fallback).unwrap_or(Value::Nil);
-                let bytes = encode(&fallback_meta, &[], FLAG_RESPONSE | FLAG_ERROR).unwrap_or_default();
+                let bytes =
+                    encode(&fallback_meta, &[], FLAG_RESPONSE | FLAG_ERROR).unwrap_or_default();
                 write_frame(&mut writer, &bytes)?;
                 continue;
             }
@@ -200,7 +515,7 @@ fn run() -> io::Result<()> {
         let bytes = match frame::encode_owned(&meta, &out_blobs, flags) {
             Ok(b) => b,
             Err(e) => {
-                let fallback = RpcResponse::err(0, RpcError::crash(e.to_string()));
+                let fallback = RpcResponse::err(id, RpcError::crash(e.to_string()));
                 let fallback_meta = frame::to_value(&fallback).unwrap_or(Value::Nil);
                 encode(&fallback_meta, &[], FLAG_RESPONSE | FLAG_ERROR).unwrap_or_default()
             }
@@ -221,9 +536,20 @@ mod tests {
     use super::*;
 
     fn probe_request(id: u64) -> Vec<u8> {
-        let req = RpcRequest { id, method: method::MEMORY_PROBE.into(), args: vec![] };
+        let req = RpcRequest {
+            id,
+            method: method::MEMORY_PROBE.into(),
+            args: vec![],
+        };
         let meta = frame::to_value(&req).unwrap();
         encode(&meta, &[], 0).unwrap()
+    }
+
+    fn rpc_err(failure: Failure) -> RpcError {
+        match failure {
+            Failure::Rpc(err) => err,
+            Failure::Io(e) => panic!("unexpected io failure: {e}"),
+        }
     }
 
     #[test]
@@ -234,19 +560,135 @@ mod tests {
         let request_bytes = probe_request(1);
         let decoded = decode(&request_bytes).unwrap();
         let req: RpcRequest = frame::from_value(&decoded.metadata).unwrap();
-        let (value, _) = worker.handle(req, &[]).unwrap();
-        let map = match value { Value::Map(m) => m, _ => panic!("map") };
-        let private = map.iter().find(|(k, _)| k.as_str() == Some("privateBytes")).unwrap().1.as_u64().unwrap();
-        assert!(private > 0, "ground-truth existence assertion (AGENTS.md §3.1)");
+        let (value, _) = worker.handle(req, &[], &mut |_| Ok(())).unwrap();
+        let map = match value {
+            Value::Map(m) => m,
+            _ => panic!("map"),
+        };
+        let private = map
+            .iter()
+            .find(|(k, _)| k.as_str() == Some("privateBytes"))
+            .unwrap()
+            .1
+            .as_u64()
+            .unwrap();
+        assert!(
+            private > 0,
+            "ground-truth existence assertion (AGENTS.md §3.1)"
+        );
     }
 
     #[test]
     fn unknown_method_and_bad_locale_are_refused() {
         let mut worker = Worker::new();
-        let req = RpcRequest { id: 2, method: "nonesuch".into(), args: vec![] };
-        assert!(matches!(worker.handle(req, &[]), Err(_)));
-        let req = RpcRequest { id: 3, method: method::SET_LOCALE.into(), args: vec![Value::String("fr".into())] };
-        let err = worker.handle(req, &[]).unwrap_err();
+        let req = RpcRequest {
+            id: 2,
+            method: "nonesuch".into(),
+            args: vec![],
+        };
+        assert_eq!(
+            rpc_err(worker.handle(req, &[], &mut |_| Ok(())).unwrap_err()).name,
+            "TypeError"
+        );
+        let req = RpcRequest {
+            id: 3,
+            method: method::SET_LOCALE.into(),
+            args: vec![Value::String("fr".into())],
+        };
+        let err = rpc_err(worker.handle(req, &[], &mut |_| Ok(())).unwrap_err());
         assert_eq!(err.name, "TypeError");
+    }
+
+    #[test]
+    fn progress_probe_emits_ordered_progress_before_the_answer() {
+        let mut worker = Worker::new();
+        let req = RpcRequest {
+            id: 9,
+            method: method::PROGRESS_PROBE.into(),
+            args: vec![Value::from(4u64)],
+        };
+        let mut seen = Vec::new();
+        let (value, _) = worker
+            .handle(req, &[], &mut |p| {
+                seen.push(p);
+                Ok(())
+            })
+            .unwrap();
+        assert_eq!(seen.len(), 4);
+        assert!(seen.iter().all(|p| p.id == 9));
+        let values: Vec<f64> = seen.iter().map(|p| p.value).collect();
+        assert_eq!(values, vec![0.25, 0.5, 0.75, 1.0]);
+        let map = match value {
+            Value::Map(m) => m,
+            _ => panic!("map"),
+        };
+        assert_eq!(
+            map.iter()
+                .find(|(k, _)| k.as_str() == Some("steps"))
+                .unwrap()
+                .1
+                .as_u64(),
+            Some(4)
+        );
+    }
+
+    #[test]
+    fn blob_and_retain_mirror_methods_update_session_state() {
+        let mut worker = Worker::new();
+        let blob = Blob {
+            dtype: frame::DType::U8,
+            data: b"one",
+        };
+        let req = RpcRequest {
+            id: 4,
+            method: method::SET_BLOBS.into(),
+            args: vec![Value::String("k1".into()), frame::blob_ref(0)],
+        };
+        worker
+            .handle(req, std::slice::from_ref(&blob), &mut |_| Ok(()))
+            .unwrap();
+        assert_eq!(worker.blobs.get("k1").map(Vec::as_slice), Some(&b"one"[..]));
+
+        let req = RpcRequest {
+            id: 5,
+            method: method::REMOVE_BLOBS.into(),
+            args: vec![Value::String("k1".into())],
+        };
+        worker.handle(req, &[], &mut |_| Ok(())).unwrap();
+        assert!(worker.blobs.is_empty());
+
+        let req = RpcRequest {
+            id: 6,
+            method: method::RETAIN_PARTS.into(),
+            args: vec![Value::Array(vec![
+                Value::String("p1".into()),
+                Value::String("p2".into()),
+            ])],
+        };
+        worker.handle(req, &[], &mut |_| Ok(())).unwrap();
+        assert_eq!(
+            worker.retained_parts,
+            vec!["p1".to_string(), "p2".to_string()]
+        );
+    }
+
+    #[test]
+    fn boolean_probe_fuses_a_valid_thread_solid() {
+        let value = boolean_probe().expect("thread boolean probe");
+        let map = match value {
+            Value::Map(m) => m,
+            _ => panic!("map"),
+        };
+        let get = |key: &str| {
+            map.iter()
+                .find(|(k, _)| k.as_str() == Some(key))
+                .unwrap()
+                .1
+                .clone()
+        };
+        assert_eq!(get("valid").as_bool(), Some(true));
+        assert_eq!(get("solids").as_u64(), Some(1));
+        assert!(get("volume").as_f64().unwrap() > 0.0);
+        assert_eq!(get("liveShapesAfterDrop").as_u64(), Some(0));
     }
 }

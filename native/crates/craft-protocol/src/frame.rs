@@ -100,7 +100,10 @@ impl TryFrom<u8> for DType {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum FrameError {
-    TooShort { need: usize, got: usize },
+    TooShort {
+        need: usize,
+        got: usize,
+    },
     BadMagic([u8; 4]),
     UnsupportedVersion(u16),
     UnknownFlags(u16),
@@ -113,11 +116,28 @@ pub enum FrameError {
     UnknownDType(u8),
     NonZeroBlobPad,
     MisalignedBlobOffset(u64),
-    BlobBeforeRawSection { offset: u64, raw_start: u64 },
-    OverlappingBlob { index: usize, offset: u64 },
-    BlobLengthNotMultiple { index: usize, dtype: DType, byte_len: u64 },
-    BlobOutOfRange { index: usize, offset: u64, byte_len: u64 },
-    TrailingBytes { expected: usize, got: usize },
+    BlobBeforeRawSection {
+        offset: u64,
+        raw_start: u64,
+    },
+    OverlappingBlob {
+        index: usize,
+        offset: u64,
+    },
+    BlobLengthNotMultiple {
+        index: usize,
+        dtype: DType,
+        byte_len: u64,
+    },
+    BlobOutOfRange {
+        index: usize,
+        offset: u64,
+        byte_len: u64,
+    },
+    TrailingBytes {
+        expected: usize,
+        got: usize,
+    },
     TooLarge(usize),
 }
 
@@ -154,12 +174,18 @@ pub struct OwnedBlob {
 
 impl OwnedBlob {
     pub fn from_blob(blob: &Blob<'_>) -> Self {
-        Self { dtype: blob.dtype, data: blob.data.to_vec() }
+        Self {
+            dtype: blob.dtype,
+            data: blob.data.to_vec(),
+        }
     }
 }
 
 fn align8(value: usize) -> Result<usize, FrameError> {
-    value.checked_add(7).map(|v| v & !7).ok_or(FrameError::Overflow)
+    value
+        .checked_add(7)
+        .map(|v| v & !7)
+        .ok_or(FrameError::Overflow)
 }
 
 fn put_u16(buf: &mut [u8], at: usize, value: u16) {
@@ -190,27 +216,115 @@ fn get_u64(buf: &[u8], at: usize) -> u64 {
     ])
 }
 
-/// Build a metadata value that points at raw blob `index`.
-pub fn blob_ref(index: usize) -> Value {
+/// Reserved metadata key wrapping a JavaScript `Map`: `{"$map": [[key, value], ...]}` (roadmap §1.2).
+/// MessagePack has one map type for both JS plain objects and `Map`s, so a real `Map` is tagged and
+/// plain objects stay plain maps. After [`restore_sentinels`] both sides see a real map.
+pub const MAP_KEY: &str = "$map";
+/// Reserved metadata key marking an explicit JavaScript `undefined`: `{"$undefined": true}`.
+/// Restored to `Nil` on the Rust side; lets the page get `undefined` back instead of `null`.
+pub const UNDEFINED_KEY: &str = "$undefined";
+
+/// Build the tagged value for a JavaScript `Map` (Rust → page: restored to a `Map`).
+pub fn js_map(entries: Vec<(Value, Value)>) -> Value {
+    let pairs = entries
+        .into_iter()
+        .map(|(k, v)| Value::Array(vec![k, v]))
+        .collect();
+    Value::Map(vec![(Value::String(MAP_KEY.into()), Value::Array(pairs))])
+}
+
+/// Build the tagged value for an explicit JavaScript `undefined` (Rust → page).
+pub fn js_undefined() -> Value {
     Value::Map(vec![(
-        Value::String(BLOB_KEY.into()),
-        Value::Integer(u64::try_from(index).expect("blob index must fit u64").into()),
+        Value::String(UNDEFINED_KEY.into()),
+        Value::Boolean(true),
     )])
 }
 
-/// Read a raw-blob reference from a metadata value. Anything else is `None`.
-pub fn as_blob_ref(value: &Value) -> Option<usize> {
+/// Rewrite protocol sentinels after metadata arrives from the wire: `{"$undefined": true}` → `Nil`,
+/// `{"$map": [[k, v], ...]}` → a real map. A malformed `$map` is left as an ordinary map.
+pub fn restore_sentinels(value: Value) -> Value {
     match value {
-        Value::Map(entries) if entries.len() == 1 => {
-            let (key, val) = &entries[0];
-            if key.as_str() != Some(BLOB_KEY) {
-                return None;
+        Value::Map(mut entries) if entries.len() == 1 => {
+            let (key, val) = entries.pop().expect("length checked");
+            let is_undefined = key.as_str() == Some(UNDEFINED_KEY);
+            let is_map = key.as_str() == Some(MAP_KEY);
+            if is_undefined && matches!(val, Value::Boolean(true)) {
+                return Value::Nil;
             }
-            let n = val.as_u64()?;
-            usize::try_from(n).ok()
+            if is_map {
+                if let Value::Array(pairs) = val {
+                    let well_formed = pairs
+                        .iter()
+                        .all(|p| matches!(p, Value::Array(kv) if kv.len() == 2));
+                    if well_formed {
+                        let mut out = Vec::with_capacity(pairs.len());
+                        for p in pairs {
+                            if let Value::Array(kv) = p {
+                                let mut it = kv.into_iter();
+                                let k = restore_sentinels(it.next().expect("pair length checked"));
+                                let v = restore_sentinels(it.next().expect("pair length checked"));
+                                out.push((k, v));
+                            }
+                        }
+                        return Value::Map(out);
+                    }
+                    let restored = pairs.into_iter().map(restore_sentinels).collect();
+                    return Value::Map(vec![(key, Value::Array(restored))]);
+                }
+            }
+            Value::Map(vec![(key, restore_sentinels(val))])
         }
-        _ => None,
+        Value::Map(entries) => Value::Map(
+            entries
+                .into_iter()
+                .map(|(k, v)| (k, restore_sentinels(v)))
+                .collect(),
+        ),
+        Value::Array(items) => Value::Array(items.into_iter().map(restore_sentinels).collect()),
+        other => other,
     }
+}
+
+/// Build a metadata value that points at raw blob `index` (tagged as a JS `Map`, matching `blobRef` in TypeScript).
+pub fn blob_ref(index: usize) -> Value {
+    js_map(vec![(
+        Value::String(BLOB_KEY.into()),
+        Value::Integer(
+            u64::try_from(index)
+                .expect("blob index must fit u64")
+                .into(),
+        ),
+    )])
+}
+
+/// Read a raw-blob reference from a metadata value (either the raw map or its tagged `$map` form).
+/// Anything else is `None`.
+pub fn as_blob_ref(value: &Value) -> Option<usize> {
+    let entries = match value {
+        Value::Map(entries) => entries,
+        _ => return None,
+    };
+    if entries.len() != 1 {
+        return None;
+    }
+    let (key, val) = &entries[0];
+    if key.as_str() == Some(MAP_KEY) {
+        if let Value::Array(pairs) = val {
+            if pairs.len() == 1 {
+                if let Value::Array(kv) = &pairs[0] {
+                    if kv.len() == 2 && kv[0].as_str() == Some(BLOB_KEY) {
+                        return kv[1].as_u64().and_then(|n| usize::try_from(n).ok());
+                    }
+                }
+            }
+        }
+        return None;
+    }
+    if key.as_str() != Some(BLOB_KEY) {
+        return None;
+    }
+    val.as_u64().and_then(|n| usize::try_from(n).ok())
 }
 
 /// Encode a frame. `flags` must contain only known bits; each blob must have an element-aligned length.
@@ -232,21 +346,35 @@ pub fn encode(metadata: &Value, blobs: &[Blob<'_>], flags: u16) -> Result<Vec<u8
         }
     }
 
-    let meta_bytes = rmp_serde::to_vec(metadata).map_err(|e| FrameError::MetadataDecode(e.to_string()))?;
+    let meta_bytes =
+        rmp_serde::to_vec(metadata).map_err(|e| FrameError::MetadataDecode(e.to_string()))?;
     if meta_bytes.is_empty() || meta_bytes.len() > MAX_META_BYTES {
         return Err(FrameError::MetaLenOutOfRange(meta_bytes.len() as u32));
     }
 
     let meta_start = HEADER_LEN
-        .checked_add(blobs.len().checked_mul(BLOB_ENTRY_LEN).ok_or(FrameError::Overflow)?)
+        .checked_add(
+            blobs
+                .len()
+                .checked_mul(BLOB_ENTRY_LEN)
+                .ok_or(FrameError::Overflow)?,
+        )
         .ok_or(FrameError::Overflow)?;
-    let raw_start = align8(meta_start.checked_add(meta_bytes.len()).ok_or(FrameError::Overflow)?)?;
+    let raw_start = align8(
+        meta_start
+            .checked_add(meta_bytes.len())
+            .ok_or(FrameError::Overflow)?,
+    )?;
 
     let mut offsets = Vec::with_capacity(blobs.len());
     let mut cursor = raw_start;
     for blob in blobs {
         offsets.push(cursor);
-        cursor = align8(cursor.checked_add(blob.data.len()).ok_or(FrameError::Overflow)?)?;
+        cursor = align8(
+            cursor
+                .checked_add(blob.data.len())
+                .ok_or(FrameError::Overflow)?,
+        )?;
     }
     let total = cursor;
     if total > MAX_FRAME_BYTES {
@@ -277,15 +405,28 @@ pub fn encode(metadata: &Value, blobs: &[Blob<'_>], flags: u16) -> Result<Vec<u8
 }
 
 /// Encode a frame from owned blobs (used when the payload must outlive the request frame).
-pub fn encode_owned(metadata: &Value, blobs: &[OwnedBlob], flags: u16) -> Result<Vec<u8>, FrameError> {
-    let borrowed: Vec<Blob<'_>> = blobs.iter().map(|b| Blob { dtype: b.dtype, data: &b.data }).collect();
+pub fn encode_owned(
+    metadata: &Value,
+    blobs: &[OwnedBlob],
+    flags: u16,
+) -> Result<Vec<u8>, FrameError> {
+    let borrowed: Vec<Blob<'_>> = blobs
+        .iter()
+        .map(|b| Blob {
+            dtype: b.dtype,
+            data: &b.data,
+        })
+        .collect();
     encode(metadata, &borrowed, flags)
 }
 
 /// Decode and validate a frame. Every invariant is checked before any value is trusted.
 pub fn decode(bytes: &[u8]) -> Result<DecodedFrame<'_>, FrameError> {
     if bytes.len() < HEADER_LEN {
-        return Err(FrameError::TooShort { need: HEADER_LEN, got: bytes.len() });
+        return Err(FrameError::TooShort {
+            need: HEADER_LEN,
+            got: bytes.len(),
+        });
     }
     if bytes[0..4] != MAGIC {
         let mut magic = [0u8; 4];
@@ -302,8 +443,10 @@ pub fn decode(bytes: &[u8]) -> Result<DecodedFrame<'_>, FrameError> {
     }
     let meta_len_raw = get_u32(bytes, 8);
     let blob_count_raw = get_u32(bytes, 12);
-    let meta_len = usize::try_from(meta_len_raw).map_err(|_| FrameError::MetaLenOutOfRange(meta_len_raw))?;
-    let blob_count = usize::try_from(blob_count_raw).map_err(|_| FrameError::BlobCountOutOfRange(blob_count_raw))?;
+    let meta_len =
+        usize::try_from(meta_len_raw).map_err(|_| FrameError::MetaLenOutOfRange(meta_len_raw))?;
+    let blob_count = usize::try_from(blob_count_raw)
+        .map_err(|_| FrameError::BlobCountOutOfRange(blob_count_raw))?;
     if meta_len == 0 || meta_len > MAX_META_BYTES {
         return Err(FrameError::MetaLenOutOfRange(meta_len_raw));
     }
@@ -315,24 +458,36 @@ pub fn decode(bytes: &[u8]) -> Result<DecodedFrame<'_>, FrameError> {
     }
 
     let table_end = HEADER_LEN
-        .checked_add(blob_count.checked_mul(BLOB_ENTRY_LEN).ok_or(FrameError::Overflow)?)
+        .checked_add(
+            blob_count
+                .checked_mul(BLOB_ENTRY_LEN)
+                .ok_or(FrameError::Overflow)?,
+        )
         .ok_or(FrameError::Overflow)?;
-    let meta_end = table_end.checked_add(meta_len).ok_or(FrameError::Overflow)?;
+    let meta_end = table_end
+        .checked_add(meta_len)
+        .ok_or(FrameError::Overflow)?;
     if meta_end > bytes.len() {
         return Err(FrameError::TruncatedMetadata);
     }
     let raw_start = align8(meta_end)?;
     if raw_start > bytes.len() {
-        return Err(FrameError::TooShort { need: raw_start, got: bytes.len() });
+        return Err(FrameError::TooShort {
+            need: raw_start,
+            got: bytes.len(),
+        });
     }
 
     // Decode the metadata from an exact slice and require every byte to be consumed.
     let mut cursor = Cursor::new(&bytes[table_end..meta_end]);
     let mut de = rmp_serde::Deserializer::new(&mut cursor);
-    let metadata = Value::deserialize(&mut de).map_err(|e| FrameError::MetadataDecode(e.to_string()))?;
+    let metadata =
+        Value::deserialize(&mut de).map_err(|e| FrameError::MetadataDecode(e.to_string()))?;
     if cursor.position() as usize != meta_len {
         return Err(FrameError::TrailingMetadataBytes);
     }
+    // Protocol sentinels (`$map`, `$undefined`) become real maps / Nil before anything reads the metadata.
+    let metadata = restore_sentinels(metadata);
 
     let mut blobs = Vec::with_capacity(blob_count);
     let mut expected_offset = raw_start;
@@ -344,38 +499,66 @@ pub fn decode(bytes: &[u8]) -> Result<DecodedFrame<'_>, FrameError> {
         if bytes[at + 17..at + BLOB_ENTRY_LEN].iter().any(|b| *b != 0) {
             return Err(FrameError::NonZeroBlobPad);
         }
-        if offset % 8 != 0 {
+        if !offset.is_multiple_of(8) {
             return Err(FrameError::MisalignedBlobOffset(offset));
         }
-        let offset_usize = usize::try_from(offset).map_err(|_| FrameError::BlobOutOfRange { index: i, offset, byte_len })?;
+        let offset_usize = usize::try_from(offset).map_err(|_| FrameError::BlobOutOfRange {
+            index: i,
+            offset,
+            byte_len,
+        })?;
         if offset_usize < raw_start {
-            return Err(FrameError::BlobBeforeRawSection { offset, raw_start: raw_start as u64 });
+            return Err(FrameError::BlobBeforeRawSection {
+                offset,
+                raw_start: raw_start as u64,
+            });
         }
         if offset_usize < expected_offset {
             return Err(FrameError::OverlappingBlob { index: i, offset });
         }
-        if byte_len % dtype.element_size() as u64 != 0 {
-            return Err(FrameError::BlobLengthNotMultiple { index: i, dtype, byte_len });
+        if !byte_len.is_multiple_of(dtype.element_size() as u64) {
+            return Err(FrameError::BlobLengthNotMultiple {
+                index: i,
+                dtype,
+                byte_len,
+            });
         }
         let end = offset_usize
             .checked_add(usize::try_from(byte_len).map_err(|_| FrameError::Overflow)?)
             .ok_or(FrameError::Overflow)?;
         if end > bytes.len() {
-            return Err(FrameError::BlobOutOfRange { index: i, offset, byte_len });
+            return Err(FrameError::BlobOutOfRange {
+                index: i,
+                offset,
+                byte_len,
+            });
         }
-        blobs.push(Blob { dtype, data: &bytes[offset_usize..end] });
+        blobs.push(Blob {
+            dtype,
+            data: &bytes[offset_usize..end],
+        });
         expected_offset = align8(end)?;
     }
     if expected_offset != bytes.len() {
-        return Err(FrameError::TrailingBytes { expected: expected_offset, got: bytes.len() });
+        return Err(FrameError::TrailingBytes {
+            expected: expected_offset,
+            got: bytes.len(),
+        });
     }
 
-    Ok(DecodedFrame { version, flags, metadata, blobs })
+    Ok(DecodedFrame {
+        version,
+        flags,
+        metadata,
+        blobs,
+    })
 }
 
-/// Convert a serializable value into a metadata `Value`.
+/// Convert a serializable value into a metadata `Value`. Structs become **named maps** (`to_vec_named`),
+/// not positional tuples, so the TypeScript side can read `id` / `result` / `error` by key.
 pub fn to_value<T: Serialize>(value: &T) -> Result<Value, FrameError> {
-    let bytes = rmp_serde::to_vec(value).map_err(|e| FrameError::MetadataDecode(e.to_string()))?;
+    let bytes =
+        rmp_serde::to_vec_named(value).map_err(|e| FrameError::MetadataDecode(e.to_string()))?;
     rmp_serde::from_slice(&bytes).map_err(|e| FrameError::MetadataDecode(e.to_string()))
 }
 
@@ -409,10 +592,22 @@ mod tests {
         let i32s: [i32; 2] = [-7, 9];
         let raw: [u8; 5] = [1, 2, 3, 4, 5];
         let blobs = vec![
-            Blob { dtype: DType::F32, data: bytemuck_bytes(&f32s) },
-            Blob { dtype: DType::U32, data: bytemuck_bytes(&u32s) },
-            Blob { dtype: DType::I32, data: bytemuck_bytes(&i32s) },
-            Blob { dtype: DType::U8, data: &raw },
+            Blob {
+                dtype: DType::F32,
+                data: bytemuck_bytes(&f32s),
+            },
+            Blob {
+                dtype: DType::U32,
+                data: bytemuck_bytes(&u32s),
+            },
+            Blob {
+                dtype: DType::I32,
+                data: bytemuck_bytes(&i32s),
+            },
+            Blob {
+                dtype: DType::U8,
+                data: &raw,
+            },
         ];
         let mut meta = sample_metadata();
         if let Value::Map(entries) = &mut meta {
@@ -423,7 +618,8 @@ mod tests {
         }
         let bytes = encode(&meta, &blobs, FLAG_RESPONSE).expect("encode");
         let decoded = decode(&bytes).expect("decode");
-        assert_eq!(decoded.metadata, meta);
+        // Sentinels are restored on decode: a blob reference comes back as the raw map `{"$blob": i}`.
+        assert_eq!(decoded.metadata, restore_sentinels(meta.clone()));
         assert_eq!(decoded.blobs.len(), 4);
         assert_eq!(decoded.blobs[0].dtype, DType::F32);
         assert_eq!(decoded.blobs[0].data, bytemuck_bytes(&f32s));
@@ -438,7 +634,9 @@ mod tests {
 
     fn bytemuck_bytes<T>(values: &[T]) -> &[u8] {
         // SAFETY: T is one of the primitive numeric types used in this test, all bit patterns valid.
-        unsafe { std::slice::from_raw_parts(values.as_ptr() as *const u8, std::mem::size_of_val(values)) }
+        unsafe {
+            std::slice::from_raw_parts(values.as_ptr() as *const u8, std::mem::size_of_val(values))
+        }
     }
 
     #[test]
@@ -449,7 +647,10 @@ mod tests {
         assert!(matches!(decode(&bad), Err(FrameError::BadMagic(_))));
         let mut bad = bytes.clone();
         bad[4] = 9;
-        assert!(matches!(decode(&bad), Err(FrameError::UnsupportedVersion(9))));
+        assert!(matches!(
+            decode(&bad),
+            Err(FrameError::UnsupportedVersion(9))
+        ));
         let mut bad = bytes;
         bad[6] = 0x80;
         assert!(matches!(decode(&bad), Err(FrameError::UnknownFlags(0x80))));
@@ -458,25 +659,104 @@ mod tests {
     #[test]
     fn rejects_misaligned_blob_and_dtype_length_mismatch() {
         let data: [u8; 4] = [1, 2, 3, 4];
-        let bytes = encode(&sample_metadata(), &[Blob { dtype: DType::U8, data: &data }], 0).expect("encode");
+        let bytes = encode(
+            &sample_metadata(),
+            &[Blob {
+                dtype: DType::U8,
+                data: &data,
+            }],
+            0,
+        )
+        .expect("encode");
         let mut misaligned = bytes.clone();
         let offset = get_u64(&misaligned, HEADER_LEN);
         put_u64(&mut misaligned, HEADER_LEN, offset + 1);
-        assert!(matches!(decode(&misaligned), Err(FrameError::MisalignedBlobOffset(_)) | Err(FrameError::BlobBeforeRawSection { .. })));
+        assert!(matches!(
+            decode(&misaligned),
+            Err(FrameError::MisalignedBlobOffset(_)) | Err(FrameError::BlobBeforeRawSection { .. })
+        ));
 
         let mut wrong_len = bytes;
         put_u64(&mut wrong_len, HEADER_LEN + 8, 3); // 3 bytes cannot be a U32 array element count
         wrong_len[HEADER_LEN + 16] = DType::U32 as u8;
-        assert!(matches!(decode(&wrong_len), Err(FrameError::BlobLengthNotMultiple { .. })));
+        assert!(matches!(
+            decode(&wrong_len),
+            Err(FrameError::BlobLengthNotMultiple { .. })
+        ));
     }
 
     #[test]
     fn rejects_truncated_and_trailing_frames() {
         let bytes = encode(&sample_metadata(), &[], 0).expect("encode");
-        assert!(matches!(decode(&bytes[..bytes.len() - 1]), Err(FrameError::TruncatedMetadata) | Err(FrameError::TooShort { .. }) | Err(FrameError::BlobOutOfRange { .. })));
+        assert!(matches!(
+            decode(&bytes[..bytes.len() - 1]),
+            Err(FrameError::TruncatedMetadata)
+                | Err(FrameError::TooShort { .. })
+                | Err(FrameError::BlobOutOfRange { .. })
+        ));
         let mut trailing = bytes;
         trailing.push(0);
-        assert!(matches!(decode(&trailing), Err(FrameError::TrailingBytes { .. })));
+        assert!(matches!(
+            decode(&trailing),
+            Err(FrameError::TrailingBytes { .. })
+        ));
+    }
+
+    #[test]
+    fn sentinels_restore_maps_and_undefined() {
+        // `$map` becomes a real map, `$undefined` becomes Nil, nested values are restored too.
+        let tagged = Value::Map(vec![
+            (
+                Value::String("m".into()),
+                js_map(vec![(Value::String("a".into()), Value::Integer(1.into()))]),
+            ),
+            (Value::String("u".into()), js_undefined()),
+            (
+                Value::String("arr".into()),
+                Value::Array(vec![
+                    Value::Integer(1.into()),
+                    js_undefined(),
+                    js_map(vec![]),
+                ]),
+            ),
+            (
+                Value::String("plain".into()),
+                Value::Map(vec![(Value::String("b".into()), Value::Boolean(true))]),
+            ),
+        ]);
+        let bytes = encode(&tagged, &[], 0).expect("encode");
+        let decoded = decode(&bytes).expect("decode");
+        let expected = Value::Map(vec![
+            (
+                Value::String("m".into()),
+                Value::Map(vec![(Value::String("a".into()), Value::Integer(1.into()))]),
+            ),
+            (Value::String("u".into()), Value::Nil),
+            (
+                Value::String("arr".into()),
+                Value::Array(vec![
+                    Value::Integer(1.into()),
+                    Value::Nil,
+                    Value::Map(vec![]),
+                ]),
+            ),
+            (
+                Value::String("plain".into()),
+                Value::Map(vec![(Value::String("b".into()), Value::Boolean(true))]),
+            ),
+        ]);
+        assert_eq!(decoded.metadata, expected);
+        // A malformed `$map` is left as an ordinary map, never lost.
+        let malformed = Value::Map(vec![(
+            Value::String(MAP_KEY.into()),
+            Value::Integer(9.into()),
+        )]);
+        assert_eq!(restore_sentinels(malformed.clone()), malformed);
+        // A plain map with an unrelated key is untouched.
+        let plain = Value::Map(vec![(Value::String("x".into()), Value::Boolean(false))]);
+        assert_eq!(restore_sentinels(plain.clone()), plain);
+        // `$map` holding `$blob` restores to a blob reference that `as_blob_ref` reads.
+        assert_eq!(as_blob_ref(&blob_ref(5)), Some(5));
     }
 
     #[test]
@@ -487,7 +767,11 @@ mod tests {
             count: u64,
             ok: bool,
         }
-        let value = Example { name: "thread".into(), count: 12, ok: true };
+        let value = Example {
+            name: "thread".into(),
+            count: 12,
+            ok: true,
+        };
         let meta = to_value(&value).expect("to_value");
         let back: Example = from_value(&meta).expect("from_value");
         assert_eq!(back, value);

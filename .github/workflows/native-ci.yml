@@ -1,0 +1,109 @@
+name: Native CI
+
+# Native guard rails (roadmap M1b item 7, risk 13): the Rust side used to have no CI at all.
+# - Windows: rustfmt, clippy (-D warnings) and the M1 suites (craft-protocol, craft-worker,
+#   craft-host spawning the real craft-worker.exe).
+# - Linux / macOS / Windows: cargo check of the OCCT-free crates (craft-protocol, craft-host) so
+#   Win32 calls stay behind cfg before M5.
+# - The 6.5-minute M0 vertical bench is opt-in (`--features m0-bench`) and runs only on the weekly
+#   schedule or on a manual dispatch with run_bench.
+
+on:
+  push:
+    paths:
+      - 'native/**'
+      - 'apps/desktop/src-tauri/src/craft.rs'
+      - '.github/workflows/native-ci.yml'
+  pull_request:
+    paths:
+      - 'native/**'
+      - 'apps/desktop/src-tauri/src/craft.rs'
+      - '.github/workflows/native-ci.yml'
+  workflow_dispatch:
+    inputs:
+      run_bench:
+        description: Also run the opt-in M0 vertical bench (several minutes)
+        type: boolean
+        default: false
+  schedule:
+    - cron: '0 18 * * 0'
+
+permissions:
+  contents: read
+
+jobs:
+  windows-format-lint-test:
+    runs-on: windows-latest
+    # The pinned OCCT prebuilt archive is not published yet: without OCCT_PREBUILT_URL the setup
+    # script bootstraps OCCT 8.0.1 from source (25-45 min), which this timeout accommodates.
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '26'
+      - name: Prepare Rust (stable + rustfmt + clippy)
+        run: |
+          rustup toolchain install stable --profile minimal --component rustfmt,clippy
+          rustup default stable
+      - name: Cache pinned OCCT SDK
+        uses: actions/cache@v4
+        with:
+          path: native/.deps
+          key: occt-deps-${{ runner.os }}-${{ hashFiles('native/deps/deps-lock.json') }}
+      - name: Provision pinned native deps (OCCT 8.0.1 + oneTBB)
+        # Set the repository variable OCCT_PREBUILT_URL to the published prebuilt archive matching
+        # deps-lock.json's sha256 to skip the from-source bootstrap.
+        env:
+          OCCT_PREBUILT_URL: ${{ vars.OCCT_PREBUILT_URL }}
+        run: node scripts/setup-native-deps.mjs
+      - name: Format check
+        run: cargo fmt --manifest-path native/Cargo.toml --all -- --check
+      - name: Clippy (warnings are errors)
+        run: cargo clippy --manifest-path native/Cargo.toml --workspace --all-targets -- -D warnings
+      - name: Build the worker binary the supervisor tests spawn
+        # `cargo test -p craft-host` does not rebuild the sibling binary; it must exist in target/debug.
+        run: cargo build --manifest-path native/Cargo.toml -p craft-worker
+      - name: Test craft-protocol, craft-worker and craft-host
+        run: cargo test --manifest-path native/Cargo.toml -p craft-protocol -p craft-worker -p craft-host -- --test-threads=2
+
+  cross-platform-check:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - name: Prepare Rust
+        run: |
+          rustup toolchain install stable --profile minimal
+          rustup default stable
+      - name: Check the OCCT-free crates
+        run: cargo check --manifest-path native/Cargo.toml -p craft-protocol -p craft-host --all-targets
+
+  m0-bench:
+    if: github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && inputs.run_bench)
+    runs-on: windows-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '26'
+      - name: Prepare Rust
+        run: |
+          rustup toolchain install stable --profile minimal
+          rustup default stable
+      - name: Cache pinned OCCT SDK
+        uses: actions/cache@v4
+        with:
+          path: native/.deps
+          key: occt-deps-${{ runner.os }}-${{ hashFiles('native/deps/deps-lock.json') }}
+      - name: Provision pinned native deps (OCCT 8.0.1 + oneTBB)
+        env:
+          OCCT_PREBUILT_URL: ${{ vars.OCCT_PREBUILT_URL }}
+        run: node scripts/setup-native-deps.mjs
+      - name: M0 vertical bench (opt-in feature m0-bench)
+        run: cargo test --manifest-path native/Cargo.toml -p craft-kernel --features m0-bench --test m0_vertical_bench -- --nocapture

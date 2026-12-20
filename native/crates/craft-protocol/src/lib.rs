@@ -7,5 +7,9 @@
 pub mod frame;
 pub mod rpc;
 
-pub use frame::{as_blob_ref, blob_ref, decode, encode, encode_owned, Blob, DType, FrameError, OwnedBlob, FLAG_ERROR, FLAG_PROGRESS, FLAG_RESPONSE, MAGIC, VERSION};
-pub use rpc::{method, RpcError, RpcRequest, RpcResponse};
+pub use frame::{
+    as_blob_ref, blob_ref, decode, encode, encode_owned, js_map, js_undefined, restore_sentinels,
+    Blob, DType, FrameError, OwnedBlob, FLAG_ERROR, FLAG_PROGRESS, FLAG_RESPONSE, MAGIC, MAP_KEY,
+    UNDEFINED_KEY, VERSION,
+};
+pub use rpc::{method, parse_locale, RpcError, RpcProgress, RpcRequest, RpcResponse};

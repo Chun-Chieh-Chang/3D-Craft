@@ -144,6 +144,7 @@ export const edit: Translation = {
   'worker.crashedAgain': 'The geometry kernel stopped again; it was replaced but will not recompute by itself: {why}. The view shows the last result; undo the last action, or suppress this feature, and try again',
   'worker.abandoned': 'The last rebuild took too long and was stopped; the geometry kernel was reloaded',
   'worker.heapRecycled': 'The geometry kernel had accumulated {mb} MB of memory (the booleans of threads and knurls leave memory behind that the library never returns), so the kernel was rebuilt and the part recalculated before it could run out',
+  'worker.nativeFallback': 'The native geometry engine is unavailable ({why}); continuing with the built-in engine',
 
   'pm.import.report': 'Diagnostic Report',
   'pm.import.contents': 'File contents: {solids} solid(s), {faces} face(s)',

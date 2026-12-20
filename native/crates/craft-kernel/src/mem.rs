@@ -41,7 +41,11 @@ impl std::error::Error for MemoryProbeError {}
 
 /// Decides whether the worker process has grown past `growth_limit_bytes` above `base_private_bytes`.
 /// Mirrors `apps/web/src/worker/heap.ts::shouldRestartHeap`.
-pub fn should_restart_process(current_private_bytes: u64, base_private_bytes: u64, growth_limit_bytes: u64) -> bool {
+pub fn should_restart_process(
+    current_private_bytes: u64,
+    base_private_bytes: u64,
+    growth_limit_bytes: u64,
+) -> bool {
     if base_private_bytes == 0 || current_private_bytes <= base_private_bytes {
         return false;
     }
@@ -131,7 +135,9 @@ mod os_impl {
             .unwrap_or(rss);
         let peak = parse_kib_field(&status, "VmHWM:").unwrap_or(rss);
         if private == 0 || rss == 0 {
-            return Err(MemoryProbeError("parsed zero memory from /proc/self/status".to_string()));
+            return Err(MemoryProbeError(
+                "parsed zero memory from /proc/self/status".to_string(),
+            ));
         }
         Ok(ProcessMemory {
             private_bytes: private,
@@ -146,7 +152,9 @@ mod os_impl {
     use super::{MemoryProbeError, ProcessMemory};
 
     pub fn read_process_memory() -> Result<ProcessMemory, MemoryProbeError> {
-        Err(MemoryProbeError("OS process memory probe not yet implemented on this target".to_string()))
+        Err(MemoryProbeError(
+            "OS process memory probe not yet implemented on this target".to_string(),
+        ))
     }
 }
 
@@ -181,9 +189,17 @@ impl CommittedBlock {
         }
         // SAFETY: `VirtualAlloc` commits fresh private pages; each 4 KiB page is touched once.
         unsafe {
-            let ptr = VirtualAlloc(std::ptr::null_mut(), bytes, MEM_COMMIT | MEM_RESERVE, PAGE_READWRITE);
+            let ptr = VirtualAlloc(
+                std::ptr::null_mut(),
+                bytes,
+                MEM_COMMIT | MEM_RESERVE,
+                PAGE_READWRITE,
+            );
             if ptr.is_null() {
-                return Err(MemoryProbeError(format!("VirtualAlloc failed: Win32 error {}", GetLastError())));
+                return Err(MemoryProbeError(format!(
+                    "VirtualAlloc failed: Win32 error {}",
+                    GetLastError()
+                )));
             }
             let mut offset = 0usize;
             while offset < bytes {
@@ -232,13 +248,20 @@ mod tests {
     fn ground_truth_memory_probe_observes_exact_32_mib_commit_and_release() {
         let base = process_memory().expect("OS memory probe must succeed");
         // AGENTS.md §3.1: mandatory ground-truth existence assertion (> 0).
-        assert!(base.private_bytes > 0, "base private_bytes must be strictly > 0");
-        assert!(base.working_set_bytes > 0, "base working_set_bytes must be strictly > 0");
+        assert!(
+            base.private_bytes > 0,
+            "base private_bytes must be strictly > 0"
+        );
+        assert!(
+            base.working_set_bytes > 0,
+            "base working_set_bytes must be strictly > 0"
+        );
 
         #[cfg(target_os = "windows")]
         {
             const BLOCK_BYTES: usize = 32 * 1024 * 1024; // 32 MiB
-            let block = CommittedBlock::allocate_and_touch(BLOCK_BYTES).expect("32 MiB VirtualAlloc");
+            let block =
+                CommittedBlock::allocate_and_touch(BLOCK_BYTES).expect("32 MiB VirtualAlloc");
             assert_eq!(block.len(), BLOCK_BYTES);
 
             let during = process_memory().expect("memory probe during allocation");
@@ -250,7 +273,7 @@ mod tests {
             );
             let delta_up = during.private_bytes - base.private_bytes;
             assert!(
-                delta_up >= 30 * 1024 * 1024 && delta_up <= 36 * 1024 * 1024,
+                (30 * 1024 * 1024..=36 * 1024 * 1024).contains(&delta_up),
                 "expected ~32 MiB PrivateUsage increase, observed {:.3} MiB",
                 (delta_up as f64) / (1024.0 * 1024.0)
             );

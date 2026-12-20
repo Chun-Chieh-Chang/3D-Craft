@@ -3719,7 +3719,11 @@ class AppStore {
 
   private startWorker(): void {
     const createWorker = () => new Worker(new URL('../worker/kernel.worker.ts', import.meta.url), { type: 'module' });
-    this.transport = new EngineTransport({ createWorker });
+    // Fail-safe (roadmap §4 rule 4, decision Q3): if the native engine fails, the transport falls back to WASM and reports it once.
+    this.transport = new EngineTransport({
+      createWorker,
+      onNativeUnavailable: (why) => this.notify(t('worker.nativeFallback', { why }), 'info'),
+    });
   }
 
   /** Loads the geometry kernel in the worker, then gives it the language and the imported data (posted before any rebuild request). */

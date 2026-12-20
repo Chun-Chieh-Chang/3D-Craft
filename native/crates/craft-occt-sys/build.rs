@@ -38,7 +38,10 @@ fn resolve_occt_root(manifest_dir: &Path) -> PathBuf {
         }
     }
     let default_sdk = manifest_dir.join("../../.deps/occt-8.0.1");
-    if default_sdk.join("include/opencascade/Standard_Version.hxx").exists() {
+    if default_sdk
+        .join("include/opencascade/Standard_Version.hxx")
+        .exists()
+    {
         let canon = fs::canonicalize(&default_sdk).unwrap_or(default_sdk);
         let s = canon.to_string_lossy();
         if let Some(stripped) = s.strip_prefix(r"\\?\") {
@@ -131,7 +134,11 @@ fn deploy_windows_runtime_dlls(occt_root: &Path, out_dir: &Path) {
             let _ = fs::remove_file(&dst);
             if fs::hard_link(&src, &dst).is_err() {
                 fs::copy(&src, &dst).unwrap_or_else(|e| {
-                    panic!("Failed to deploy runtime DLL {} -> {}: {e}", src.display(), dst.display())
+                    panic!(
+                        "Failed to deploy runtime DLL {} -> {}: {e}",
+                        src.display(),
+                        dst.display()
+                    )
                 });
             }
         }
@@ -204,7 +211,10 @@ fn main() {
     }
     let dst = cmake_cfg.build();
 
-    println!("cargo:rustc-link-search=native={}", dst.join("lib").display());
+    println!(
+        "cargo:rustc-link-search=native={}",
+        dst.join("lib").display()
+    );
     println!("cargo:rustc-link-lib=static=craft_occt_facade");
 
     // 3. Link pinned OCCT V8_0_1 shared import libraries + oneTBB.

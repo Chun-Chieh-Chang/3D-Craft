@@ -6,7 +6,7 @@
   "build": {
     "frontendDist": "../../web/dist",
     "devUrl": "http://127.0.0.1:5391",
-    "beforeDevCommand": "npm run dev -w @3db/web",
+    "beforeDevCommand": "npm run dev:before -w @3db/desktop",
     "beforeBuildCommand": "npm run prepare-bundle -w @3db/desktop"
   },
   "app": {
@@ -30,7 +30,8 @@
     "targets": ["nsis"],
     "externalBin": ["binaries/3d-builder-mcp"],
     "resources": {
-      "resources/mcp/": "mcp/"
+      "resources/mcp/": "mcp/",
+      "resources/native/": ""
     },
     "icon": ["icons/32x32.png", "icons/128x128.png", "icons/128x128@2x.png", "icons/icon.ico"],
     "windows": {

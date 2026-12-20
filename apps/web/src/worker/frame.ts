@@ -11,16 +11,23 @@
  *   8  4  meta_len u32
  *   12 4  blob_count u32
  *   16 N*24 blob table: [offset u64, byte_len u64, dtype u8, pad 7B]
- *   .. M  MessagePack metadata (rmpv::Value; Maps preserved, {"$blob": index} markers for raw data)
+ *   .. M  MessagePack metadata (rmpv::Value; plain objects stay plain maps, a real JS `Map` is
+ *         the tagged `{"$map": [[k, v], ...]}`, an explicit `undefined` is `{"$undefined": true}`,
+ *         `{"$blob": index}` markers point at raw data)
  *   .. P  zero padding to an 8-byte boundary
  *   .. ... raw blobs, each starting on an 8-byte boundary
+ *
+ * Type-restore rules (roadmap §1.2, 2026-12-20): MessagePack has one map type, so the distinction
+ * between a plain object and a `Map` (which Comlink's structured clone keeps) is carried by the
+ * `$map` tag, and `undefined` (which msgpackr would otherwise encode as a reserved extension type)
+ * by the `$undefined` tag. `prepare` adds the tags on encode; `restore` removes them on decode.
  */
 
 import { Encoder, Unpackr } from 'msgpackr';
 
-/** Little-endian, Map-preserving MessagePack — matches rmp-serde's map encoding. */
+/** Plain objects decode as plain objects; `$map` tags are restored to `Map` by `restore`. */
 const encoder = new Encoder({ useRecords: false, variableMapSize: true, structuredClone: false });
-const decoder = new Unpackr({ mapsAsObjects: false, useRecords: false });
+const decoder = new Unpackr({ mapsAsObjects: true, useRecords: false });
 
 export const MAGIC = 0x4643_4433; // "3DCF" read as u32 LE
 export const VERSION = 1;
@@ -36,6 +43,58 @@ export const MAX_BLOBS = 16 * 1024;
 export const MAX_META_BYTES = 64 * 1024 * 1024;
 /** Reserved metadata key marking a raw-blob reference. */
 export const BLOB_KEY = '$blob';
+/** Reserved metadata key wrapping a real JS `Map`: `{"$map": [[k, v], ...]}` (matches Rust `MAP_KEY`). */
+export const MAP_KEY = '$map';
+/** Reserved metadata key marking an explicit JS `undefined`: `{"$undefined": true}` (matches Rust `UNDEFINED_KEY`). */
+export const UNDEFINED_KEY = '$undefined';
+
+/**
+ * Convert a JS value into its wire form: `Map` → `{"$map": [[k, v], ...]}`, `undefined` →
+ * `{"$undefined": true}`, arrays and plain objects recursively, `Date` left to msgpackr's
+ * timestamp extension. Reserved `$`-prefixed keys are therefore not available to payload data.
+ */
+function prepare(value: unknown): unknown {
+  if (value === undefined) return { [UNDEFINED_KEY]: true };
+  if (value === null) return null;
+  if (value instanceof Map) {
+    const pairs: unknown[][] = [];
+    for (const [k, v] of value) pairs.push([prepare(k), prepare(v)]);
+    return { [MAP_KEY]: pairs };
+  }
+  if (Array.isArray(value)) return value.map(prepare);
+  if (value instanceof Date) return value;
+  if (typeof value === 'object') {
+    const out: Record<string, unknown> = {};
+    for (const [k, v] of Object.entries(value as Record<string, unknown>)) out[k] = prepare(v);
+    return out;
+  }
+  return value;
+}
+
+/** Inverse of `prepare`: `{"$map": [...]}` → `Map`, `{"$undefined": true}` → `undefined`. */
+function restore(value: unknown): unknown {
+  if (Array.isArray(value)) return value.map(restore);
+  if (value instanceof Date) return value;
+  if (value !== null && typeof value === 'object') {
+    if (value instanceof Map) return new Map([...value.entries()].map(([k, v]) => [restore(k), restore(v)]));
+    const obj = value as Record<string, unknown>;
+    const keys = Object.keys(obj);
+    if (keys.length === 1) {
+      const only = keys[0]!;
+      if (only === UNDEFINED_KEY && obj[only] === true) return undefined;
+      if (only === MAP_KEY && Array.isArray(obj[only])) {
+        const pairs = obj[only] as unknown[];
+        if (pairs.every((p) => Array.isArray(p) && p.length === 2)) {
+          return new Map(pairs.map((p) => { const [k, v] = p as [unknown, unknown]; return [restore(k), restore(v)] as [unknown, unknown]; }));
+        }
+      }
+    }
+    const out: Record<string, unknown> = {};
+    for (const k of keys) out[k] = restore(obj[k]);
+    return out;
+  }
+  return value;
+}
 
 /** Element type discriminant — must equal `DType` in the Rust crate. */
 export const DType = {
@@ -78,21 +137,30 @@ export interface BlobView {
 export interface DecodedFrame {
   version: number;
   flags: number;
-  /** MessagePack metadata; every map is a native JS `Map`. */
+  /** MessagePack metadata: plain objects stay plain objects, `Map`s are restored, `undefined` round-trips. */
   metadata: unknown;
   blobs: BlobView[];
 }
 
-/** Build a metadata value that points at raw blob `index` (matches Rust `blob_ref`). */
+/** Build a metadata value that points at raw blob `index` (matches Rust `blob_ref`; encodes as `$map`). */
 export function blobRef(index: number): Map<string, number> {
   if (!Number.isInteger(index) || index < 0) throw new RangeError(`blob index must be a non-negative integer: ${index}`);
   return new Map<string, number>([[BLOB_KEY, index]]);
 }
 
-/** Read a raw-blob reference from a decoded metadata value. Anything else is `null`. */
+/** Read a raw-blob reference from a decoded metadata value (a `Map` or a plain `{$blob}` object). Anything else is `null`. */
 export function asBlobRef(value: unknown): number | null {
-  if (!(value instanceof Map) || value.size !== 1) return null;
-  const n = value.get(BLOB_KEY);
+  let n: unknown;
+  if (value instanceof Map) {
+    if (value.size !== 1) return null;
+    n = value.get(BLOB_KEY);
+  } else if (value !== null && typeof value === 'object' && !Array.isArray(value)) {
+    const obj = value as Record<string, unknown>;
+    if (Object.keys(obj).length !== 1) return null;
+    n = obj[BLOB_KEY];
+  } else {
+    return null;
+  }
   return typeof n === 'number' && Number.isInteger(n) && n >= 0 ? n : null;
 }
 
@@ -118,7 +186,7 @@ export function blobOf(value: ArrayBufferView): BlobInput {
 
 const align8 = (n: number): number => (n + 7) & ~7;
 
-/** Encode a frame. `metadata` must be MessagePack-encodable (plain objects and Maps both become msgpack maps). */
+/** Encode a frame. `metadata` is prepared first: `Map` → `$map` tag, `undefined` → `$undefined` tag. */
 export function encodeFrame(metadata: unknown, blobs: BlobInput[], flags = 0): Uint8Array {
   if ((flags & ~KNOWN_FLAGS) !== 0) throw new RangeError(`unknown frame flags: ${flags}`);
   if (!Array.isArray(blobs) || blobs.length > MAX_BLOBS) throw new RangeError(`blob count out of range: ${blobs?.length}`);
@@ -132,7 +200,7 @@ export function encodeFrame(metadata: unknown, blobs: BlobInput[], flags = 0): U
     }
   }
 
-  const metaBytes = encoder.pack(metadata);
+  const metaBytes = encoder.pack(prepare(metadata));
   if (metaBytes.byteLength === 0 || metaBytes.byteLength > MAX_META_BYTES) {
     throw new RangeError(`metadata length out of range: ${metaBytes.byteLength}`);
   }
@@ -213,7 +281,7 @@ export function decodeFrame(input: ArrayBuffer | Uint8Array): DecodedFrame {
 
   let metadata: unknown;
   try {
-    metadata = decoder.unpack(bytes.subarray(tableEnd, metaEnd));
+    metadata = restore(decoder.unpack(bytes.subarray(tableEnd, metaEnd)));
   } catch (e) {
     throw new RangeError(`metadata decode failed: ${e instanceof Error ? e.message : String(e)}`);
   }

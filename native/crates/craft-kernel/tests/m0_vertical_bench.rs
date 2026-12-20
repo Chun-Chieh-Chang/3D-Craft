@@ -39,6 +39,7 @@ fn tooth_at(rb: f64, zc: f64, wb: f64, h: f64, a1: f64, a2: f64, e: f64) -> [[f6
 /// Closed-form volume added by fusing `starts` external threads onto cylinder radius `rb` over `[from, to]`.
 /// Profile part outside `r >= rb` is a trapezoid of base `w_rb = wb` (since tooth is drawn at `rb` with flanks `a1, a2` narrowing outward),
 /// top width `w_top = wb - h*(tan(a1) + tan(a2))` at `rb + h`.
+#[allow(clippy::too_many_arguments)]
 fn expected_external_thread_added_volume(
     rb: f64,
     wb: f64,
@@ -115,7 +116,10 @@ fn m0_vertical_benchmarks_and_ground_truth_verification() {
     assert_eq!(KernelContext::occt_version(), "8.0.1");
 
     let mem_init = process_memory().expect("initial OS memory probe");
-    assert!(mem_init.private_bytes > 0, "AGENTS.md §3.1 ground-truth check");
+    assert!(
+        mem_init.private_bytes > 0,
+        "AGENTS.md §3.1 ground-truth check"
+    );
 
     // =========================================================================
     // BENCHMARK 1: 4-start, 6-turn real helical thread + boolean fuse × 20
@@ -162,7 +166,13 @@ fn m0_vertical_benchmarks_and_ground_truth_verification() {
 
     for iter in 0..20 {
         let blank = ctx
-            .revolve_polygon(Frame::XZ, &blank_poly, [0.0, 0.0, 0.0], [0.0, 0.0, 1.0], 2.0 * PI)
+            .revolve_polygon(
+                Frame::XZ,
+                &blank_poly,
+                [0.0, 0.0, 0.0],
+                [0.0, 0.0, 1.0],
+                2.0 * PI,
+            )
             .expect("revolve cylinder blank");
         let tool = ctx
             .thread_tool(Frame::XZ, &tooth_poly, spec)
@@ -171,7 +181,10 @@ fn m0_vertical_benchmarks_and_ground_truth_verification() {
             .boolean(BoolOp::Fuse, &blank, &tool, true)
             .expect("fuse thread onto cylinder");
         if iter == 0 {
-            assert!(ctx.is_valid(&fused), "fused 4-start thread solid must pass BRepCheck");
+            assert!(
+                ctx.is_valid(&fused),
+                "fused 4-start thread solid must pass BRepCheck"
+            );
             let mp = ctx
                 .mass_props(&fused, Some(1e-9))
                 .expect("adaptive mass_props on thread");
@@ -213,7 +226,9 @@ fn m0_vertical_benchmarks_and_ground_truth_verification() {
     for rel in step_rel_paths {
         let p: PathBuf = root.join(Path::new(rel));
         let bytes = fs::read(&p).unwrap_or_else(|e| panic!("failed reading {}: {e}", p.display()));
-        let res = ctx.import_step(&bytes, 1e-3).expect("STEP import + repairImport");
+        let res = ctx
+            .import_step(&bytes, 1e-3)
+            .expect("STEP import + repairImport");
         assert!(res.valid_after, "repaired STEP fixture {rel} must be valid");
         let topo = ctx.topology(&res.shape).expect("STEP topology");
         let mp = ctx.mass_props(&res.shape, None).expect("STEP massProps");
@@ -239,7 +254,9 @@ fn m0_vertical_benchmarks_and_ground_truth_verification() {
     for pass in 0..10 {
         let mut tris = 0_u64;
         for (_, shape, _, _) in &imported {
-            let m = ctx.mesh(shape, fine_opts_parallel).expect("parallel TBB mesh");
+            let m = ctx
+                .mesh(shape, fine_opts_parallel)
+                .expect("parallel TBB mesh");
             assert!(m.triangle_count > 0 && m.vertex_count > 0);
             tris += m.triangle_count as u64;
         }
@@ -253,7 +270,9 @@ fn m0_vertical_benchmarks_and_ground_truth_verification() {
     let t_b2_ser = Instant::now();
     for _ in 0..2 {
         for (_, shape, _, _) in &imported {
-            let m = ctx.mesh(shape, fine_opts_serial).expect("serial native mesh");
+            let m = ctx
+                .mesh(shape, fine_opts_serial)
+                .expect("serial native mesh");
             assert!(m.triangle_count > 0);
         }
     }
@@ -266,7 +285,11 @@ fn m0_vertical_benchmarks_and_ground_truth_verification() {
         );
     }
     drop(imported);
-    assert_eq!(ctx.live_shapes(), 0, "all B2 STEP ShapeHandles must drop to 0");
+    assert_eq!(
+        ctx.live_shapes(),
+        0,
+        "all B2 STEP ShapeHandles must drop to 0"
+    );
 
     // =========================================================================
     // BENCHMARK 3: Closed B-spline pair `Located` + `BRepExtrema_DistShapeShape`
@@ -289,12 +312,16 @@ fn m0_vertical_benchmarks_and_ground_truth_verification() {
     let single_d0 = {
         let m0 = frame_motion_matrix(0);
         let moved0 = ctx.located(&cam_b, &m0).expect("located frame 0");
-        ctx.distance(&cam_a, &moved0).expect("distance frame 0").distance
+        ctx.distance(&cam_a, &moved0)
+            .expect("distance frame 0")
+            .distance
     };
     let single_d999 = {
         let m999 = frame_motion_matrix(999);
         let moved999 = ctx.located(&cam_b, &m999).expect("located frame 999");
-        ctx.distance(&cam_a, &moved999).expect("distance frame 999").distance
+        ctx.distance(&cam_a, &moved999)
+            .expect("distance frame 999")
+            .distance
     };
 
     let all_frames: Vec<[f64; 12]> = (0..12_720).map(frame_motion_matrix).collect();
@@ -306,7 +333,11 @@ fn m0_vertical_benchmarks_and_ground_truth_verification() {
         .expect("2,000-frame multi-core located distance sweep");
     let b3_2000_ms = t_b3_2000.elapsed().as_secs_f64() * 1000.0;
     let mem_b3_2000 = process_memory().expect("B3 2000-frame memory");
-    assert_eq!(ctx.live_shapes(), 2, "only cam_a and cam_b remain live during sweep");
+    assert_eq!(
+        ctx.live_shapes(),
+        2,
+        "only cam_a and cam_b remain live during sweep"
+    );
 
     let dist_frame_0 = dists_2000[0];
     let dist_frame_999 = dists_2000[999];
@@ -329,15 +360,42 @@ fn m0_vertical_benchmarks_and_ground_truth_verification() {
 
     // Hard assertions against WASM libcascade@3.0.2 (OCCT V8_0_1) oracle (relative error <= 1e-9)
     let rel_err = |a: f64, b: f64| ((a - b) / b).abs();
-    assert!(rel_err(b1_vol, 10915.536252529) <= 1e-9, "B1 volume parity vs WASM");
-    assert!(rel_err(b1_area, 4167.652804994) <= 1e-9, "B1 area parity vs WASM");
-    assert_eq!((b1_topo.faces, b1_topo.edges, b1_topo.vertices), (120, 294, 176));
-    assert!(rel_err(cam_mp.volume, 7845.830558139) <= 1e-9, "B3 cam volume parity vs WASM");
-    assert!(rel_err(dist_frame_0, 14.926591374854) <= 1e-9, "B3 d0 parity vs WASM");
-    assert!(rel_err(dist_frame_999, 8.907845559367) <= 1e-9, "B3 d999 parity vs WASM");
-    assert!(rel_err(dist_frame_12719, 8.665376423952) <= 1e-9, "B3 d12719 parity vs WASM");
-    assert!(rel_err(dist_sum_2000, 20617.026630670) <= 1e-9, "B3 sum2000 parity vs WASM");
-    assert!(rel_err(dist_sum_12720, 130659.080602343) <= 1e-9, "B3 sum12720 parity vs WASM");
+    assert!(
+        rel_err(b1_vol, 10915.536252529) <= 1e-9,
+        "B1 volume parity vs WASM"
+    );
+    assert!(
+        rel_err(b1_area, 4167.652804994) <= 1e-9,
+        "B1 area parity vs WASM"
+    );
+    assert_eq!(
+        (b1_topo.faces, b1_topo.edges, b1_topo.vertices),
+        (120, 294, 176)
+    );
+    assert!(
+        rel_err(cam_mp.volume, 7845.830558139) <= 1e-9,
+        "B3 cam volume parity vs WASM"
+    );
+    assert!(
+        rel_err(dist_frame_0, 14.926591374854) <= 1e-9,
+        "B3 d0 parity vs WASM"
+    );
+    assert!(
+        rel_err(dist_frame_999, 8.907845559367) <= 1e-9,
+        "B3 d999 parity vs WASM"
+    );
+    assert!(
+        rel_err(dist_frame_12719, 8.665376423952) <= 1e-9,
+        "B3 d12719 parity vs WASM"
+    );
+    assert!(
+        rel_err(dist_sum_2000, 20617.026630670) <= 1e-9,
+        "B3 sum2000 parity vs WASM"
+    );
+    assert!(
+        rel_err(dist_sum_12720, 130659.080602343) <= 1e-9,
+        "B3 sum12720 parity vs WASM"
+    );
 
     drop(cam_a);
     drop(cam_b);

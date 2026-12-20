@@ -8,3 +8,12 @@ description = "Safe Rust geometry kernel over craft-occt-sys with RAII ShapeHand
 [dependencies]
 craft-occt-sys = { path = "../craft-occt-sys" }
 cxx.workspace = true
+
+[features]
+# The M0 vertical bench runs for minutes; it is opt-in so `cargo test --workspace` stays fast
+# (roadmap M1b item 7). Run it with: cargo test -p craft-kernel --features m0-bench --test m0_vertical_bench
+m0-bench = []
+
+[[test]]
+name = "m0_vertical_bench"
+required-features = ["m0-bench"]

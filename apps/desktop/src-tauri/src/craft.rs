@@ -6,12 +6,27 @@
 //!
 //! The supervisor owns the persistent `craft-worker` (with warm-standby hot-swap), ephemeral job
 //! workers and the Job Object orphan defense. It is mounted once as Tauri managed state.
+//!
+//! Progress frames (`FLAG_PROGRESS`) that precede a response on the same pipe are forwarded to the
+//! page as `craft://progress` events carrying the page request `id` (M1b item 4).
 
 use std::sync::Arc;
 
 use craft_host::{Supervisor, DEFAULT_HEAP_GROWTH_LIMIT};
 use craft_protocol::frame::{self, decode, encode_owned, OwnedBlob, FLAG_ERROR, FLAG_RESPONSE};
-use craft_protocol::rpc::{RpcError, RpcRequest, RpcResponse};
+use craft_protocol::rpc::{RpcError, RpcProgress, RpcRequest, RpcResponse};
+use tauri::Emitter;
+
+/// Event name the page listens on for `FLAG_PROGRESS` frames.
+pub const PROGRESS_EVENT: &str = "craft://progress";
+
+/// Payload of a `craft://progress` event: the page request id, progress value and optional label.
+#[derive(Clone, serde::Serialize)]
+struct ProgressEvent {
+    id: u64,
+    value: f64,
+    label: Option<String>,
+}
 
 /// The shared supervisor mounted as Tauri state.
 pub struct CraftState {
@@ -22,7 +37,16 @@ impl CraftState {
     /// Build the state with the default worker locator and growth limit. Returns an error string
     /// (never panics) so a startup failure is reported instead of crashing the window.
     pub fn init() -> Result<Self, String> {
-        let supervisor = Supervisor::new(Supervisor::default_worker_path(), DEFAULT_HEAP_GROWTH_LIMIT)
+        let worker = Supervisor::default_worker_path();
+        if !worker.is_file() {
+            // Fail-safe (decision Q1/Q3): native routing is off by default and the page uses WASM.
+            // Report the missing binary loudly here so a packaging regression is visible at once.
+            eprintln!(
+                "craft-host: native worker not found at {}; the page will keep using the built-in WASM engine",
+                worker.display()
+            );
+        }
+        let supervisor = Supervisor::new(worker, DEFAULT_HEAP_GROWTH_LIMIT)
             .map_err(|e| format!("craft-host init failed: {e}"))?;
         Ok(Self { supervisor: Arc::new(supervisor) })
     }
@@ -57,14 +81,24 @@ fn decode_request(bytes: &[u8]) -> Result<(RpcRequest, Vec<OwnedBlob>), Vec<u8>>
     Ok((request, blobs))
 }
 
-/// Route one decoded request to the persistent worker and turn the routed reply into a frame.
-fn route(invoke: impl FnOnce(&str, Vec<rmpv::Value>, &[OwnedBlob]) -> std::io::Result<craft_host::RoutedReply>, request: RpcRequest, blobs: &[OwnedBlob]) -> Vec<u8> {
+/// Route one decoded request through `invoke` and turn the routed reply into a response frame.
+/// Progress frames are forwarded with the page request `id` through `emit_progress`.
+fn route(
+    request: RpcRequest,
+    blobs: &[OwnedBlob],
+    emit_progress: &mut dyn FnMut(u64, RpcProgress),
+    invoke: impl FnOnce(&str, Vec<rmpv::Value>, &[OwnedBlob], &mut dyn FnMut(RpcProgress)) -> std::io::Result<craft_host::RoutedReply>,
+) -> Vec<u8> {
     let id = request.id;
-    match invoke(&request.method, request.args, blobs) {
+    let mut forward = |p: RpcProgress| emit_progress(id, p);
+    match invoke(&request.method, request.args, blobs, &mut forward) {
         Ok(reply) => {
+            if reply.swap_exhausted {
+                eprintln!("craft-host: hot-swap budget exhausted; the worker keeps growing for this session");
+            }
             let response = reply.response;
             // Preserve the request id end-to-end even if a routed error carried another id.
-            let response = RpcResponse { id, result: response.result, error: response.error };
+            let response = RpcResponse { id, result: response.result, error: response.error, private_bytes: response.private_bytes };
             encode_reply(&response, &reply.blobs, reply.is_error || response.error.is_some())
                 .unwrap_or_else(|e| {
                     let mut fallback = encode_reply(&RpcResponse::err(id, RpcError::crash(e)), &[], true).unwrap_or_default();
@@ -81,21 +115,40 @@ fn route(invoke: impl FnOnce(&str, Vec<rmpv::Value>, &[OwnedBlob]) -> std::io::R
 
 /// Send a `CraftFrame` to the persistent kernel worker; returns the reply `CraftFrame` bytes.
 #[tauri::command]
-pub async fn craft_invoke(state: tauri::State<'_, CraftState>, request: tauri::ipc::Request<'_>) -> Result<tauri::ipc::Response, String> {
+pub async fn craft_invoke(
+    app: tauri::AppHandle,
+    state: tauri::State<'_, CraftState>,
+    request: tauri::ipc::Request<'_>,
+) -> Result<tauri::ipc::Response, String> {
     let tauri::ipc::InvokeBody::Raw(bytes) = request.body() else {
         return Err("TypeMismatchError: craft_invoke expects a binary CraftFrame body".into());
     };
     let bytes = bytes.clone();
     let supervisor = state.supervisor.clone();
     tauri::async_runtime::spawn_blocking(move || {
+        let mut emit_progress = move |page_id: u64, p: RpcProgress| {
+            let _ = app.emit(PROGRESS_EVENT, ProgressEvent { id: page_id, value: p.value, label: p.label });
+        };
         match decode_request(&bytes) {
-            Ok((request, blobs)) => route(|m, a, b| supervisor.invoke_with_blobs(m, a, b), request, &blobs),
+            Ok((request, blobs)) => route(request, &blobs, &mut emit_progress, |m, a, b, p| {
+                supervisor.invoke_with_progress(m, a, b, p)
+            }),
             Err(frame) => frame,
         }
     })
     .await
     .map(tauri::ipc::Response::new)
     .map_err(|e| format!("craft_invoke task failed: {e}"))
+}
+
+/// Cancel the persistent worker's current process (rebuild stalled). Kills without waiting for the
+/// supervisor lock, then replaces it so the next call succeeds.
+#[tauri::command]
+pub async fn craft_worker_cancel(state: tauri::State<'_, CraftState>) -> Result<(), String> {
+    let supervisor = state.supervisor.clone();
+    tauri::async_runtime::spawn_blocking(move || supervisor.cancel_active().map_err(|e| e.to_string()))
+        .await
+        .map_err(|e| format!("craft_worker_cancel task failed: {e}"))?
 }
 
 /// Spawn an ephemeral job worker; returns its numeric job handle for `craft_job_call`/cancel.
@@ -107,7 +160,8 @@ pub async fn craft_job_spawn(state: tauri::State<'_, CraftState>) -> Result<u64,
         .map_err(|e| format!("craft_job_spawn task failed: {e}"))?
 }
 
-/// Hard-kill (cancel) an ephemeral job worker: 0 residual threads and memory.
+/// Hard-kill (cancel) an ephemeral job worker: 0 residual threads and memory. Lands while the job
+/// is still running (the job call holds no supervisor lock).
 #[tauri::command]
 pub async fn craft_job_cancel(state: tauri::State<'_, CraftState>, job: u64) -> Result<(), String> {
     let supervisor = state.supervisor.clone();
@@ -117,16 +171,29 @@ pub async fn craft_job_cancel(state: tauri::State<'_, CraftState>, job: u64) -> 
 }
 
 /// Route a `CraftFrame` request to an ephemeral job worker (M2+ `JobApi`); returns the reply frame.
+/// Request blobs are forwarded to the job worker and progress frames go to `craft://progress`.
 #[tauri::command]
-pub async fn craft_job_call(state: tauri::State<'_, CraftState>, job: u64, request: tauri::ipc::Request<'_>) -> Result<tauri::ipc::Response, String> {
+pub async fn craft_job_call(
+    app: tauri::AppHandle,
+    state: tauri::State<'_, CraftState>,
+    job: u64,
+    request: tauri::ipc::Request<'_>,
+) -> Result<tauri::ipc::Response, String> {
     let tauri::ipc::InvokeBody::Raw(bytes) = request.body() else {
         return Err("TypeMismatchError: craft_job_call expects a binary CraftFrame body".into());
     };
     let bytes = bytes.clone();
     let supervisor = state.supervisor.clone();
-    tauri::async_runtime::spawn_blocking(move || match decode_request(&bytes) {
-        Ok((request, blobs)) => route(|m, a, _b| supervisor.job_call(job, m, a), request, &blobs),
-        Err(frame) => frame,
+    tauri::async_runtime::spawn_blocking(move || {
+        let mut emit_progress = move |page_id: u64, p: RpcProgress| {
+            let _ = app.emit(PROGRESS_EVENT, ProgressEvent { id: page_id, value: p.value, label: p.label });
+        };
+        match decode_request(&bytes) {
+            Ok((request, blobs)) => route(request, &blobs, &mut emit_progress, |m, a, b, p| {
+                supervisor.job_call_with_progress(job, m, a, b, p)
+            }),
+            Err(frame) => frame,
+        }
     })
     .await
     .map(tauri::ipc::Response::new)

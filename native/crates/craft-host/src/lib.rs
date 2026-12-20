@@ -6,4 +6,4 @@ mod job_object;
 pub mod pipe_shm;
 mod supervisor;
 
-pub use supervisor::{RoutedReply, Supervisor, DEFAULT_HEAP_GROWTH_LIMIT};
+pub use supervisor::{RoutedReply, Supervisor, DEFAULT_HEAP_GROWTH_LIMIT, DEFAULT_SWAP_BUDGET};

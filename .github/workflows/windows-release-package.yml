@@ -94,6 +94,27 @@ jobs:
           (Get-FileHash -LiteralPath $installer.FullName -Algorithm SHA256).Hash.ToLowerInvariant() + '  ' + $installer.Name |
             Set-Content -LiteralPath out/windows-release/SHA256SUMS.txt -Encoding utf8
           $env:GITHUB_SHA | Set-Content -LiteralPath out/windows-release/SOURCE_COMMIT.txt -Encoding utf8
+      - name: Verify the installed native worker starts
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $dir = Join-Path $env:LOCALAPPDATA '3D-Builder'
+          $worker = Join-Path $dir 'craft-worker.exe'
+          if (-not (Test-Path -LiteralPath $worker)) { throw "Installed native worker missing next to the exe: $worker" }
+          if (-not (Get-ChildItem -LiteralPath $dir -Filter 'TK*.dll' -File)) { throw "OCCT runtime DLLs missing next to $worker" }
+          if (-not (Test-Path -LiteralPath (Join-Path $dir 'tbb12.dll'))) { throw "tbb12.dll missing next to $worker" }
+          # Empty stdin is a clean shutdown (EOF). A missing OCCT DLL makes the process fail to start
+          # with a non-zero exit code, so this is the loadability check for the installed worker.
+          $psi = New-Object System.Diagnostics.ProcessStartInfo
+          $psi.FileName = $worker
+          $psi.WorkingDirectory = $dir
+          $psi.UseShellExecute = $false
+          $psi.RedirectStandardInput = $true
+          $psi.RedirectStandardError = $true
+          $process = [System.Diagnostics.Process]::Start($psi)
+          $process.StandardInput.Close()
+          if (-not $process.WaitForExit(15000)) { $process.Kill(); throw 'craft-worker did not exit on empty stdin' }
+          if ($process.ExitCode -ne 0) { throw "craft-worker exited with code $($process.ExitCode): $($process.StandardError.ReadToEnd())" }
       - name: Accept the installed MCP sidecar end to end
         shell: pwsh
         run: |
@@ -120,7 +141,7 @@ jobs:
           if (-not $uninstaller) { throw "No uninstaller found in $installDir" }
           $process = Start-Process -FilePath $uninstaller.FullName -ArgumentList '/S' -WindowStyle Hidden -Wait -PassThru
           if ($process.ExitCode -ne 0) { throw "Uninstaller exit code: $($process.ExitCode)" }
-          foreach ($left in @('3d-builder-mcp.exe', 'mcp/node.exe', 'mcp/dist/server.mjs')) {
+          foreach ($left in @('3d-builder-mcp.exe', 'craft-worker.exe', 'mcp/node.exe', 'mcp/dist/server.mjs')) {
             if (Test-Path -LiteralPath (Join-Path $installDir $left)) { throw "The uninstall left $left behind" }
           }
       - uses: actions/upload-artifact@v4

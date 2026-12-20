@@ -1,27 +1,30 @@
 /**
  * `EngineTransport`: the method-level dual-engine router between the page and the geometry kernel
- * (roadmap §1.1 / M1).
+ * (roadmap §1.1 / M1, revised by the 2026-12-20 review §1.2).
  *
  * Two engines can answer a call:
  *
  *  - **WASM** — the Comlink worker (`kernel.worker.ts`), always available (web build and the
- *    fallback on desktop).
+ *    fallback on desktop). It is the authoritative engine until the native path has passed
+ *    acceptance: the four session methods are **dual-written** to both engines and the page always
+ *    receives the WASM answer.
  *  - **Native** — the Tauri v2 `craft-host` supervisor + `craft-worker.exe`, reached through the
  *    raw binary `craft_invoke` command (a `CraftFrame` in, a `CraftFrame` out).
  *
- * In M1 only the first end-to-end stateless methods (`init`, `setLocale`, `setBlobs`, `addBlob`,
- * `echoBlobs`) are eligible for native routing ("dual-write": the WASM worker still receives them
- * so the editor state stays consistent and a later method can be cut over one at a time). Every
- * other method goes to WASM unchanged.
+ * Fail-safe (review §4 rule 4, decision Q3): any native failure switches native routing off for
+ * the rest of the run, reports it once through `onNativeUnavailable`, and every call falls back
+ * to WASM. The native path must never be able to keep the page from working.
  *
- * The transport also owns the `shadowVerify` hook: when set, a native-routed call is answered by
- * native and the WASM answer is computed alongside and compared, surfacing any mismatch instead
- * of silently trusting one engine.
+ * The master switch `NATIVE_ROUTING_ENABLED` stays off until M1b acceptance passes in the real
+ * desktop shell (decision Q1); tests pass `native: true` explicitly.
  */
 
 import * as Comlink from 'comlink';
 import type { KernelApi } from './protocol';
 import { FLAG_ERROR, FLAG_RESPONSE, blobOf, blobRef, decodeFrame, encodeFrame, DType, type BlobInput } from './frame';
+
+/** Master switch for native routing. Flip to `true` only after M1b acceptance (roadmap §4 M1b). */
+export const NATIVE_ROUTING_ENABLED = false;
 
 /** The minimal Tauri raw binary invoke surface we depend on (present as `globalThis.__TAURI_INTERNALS__`). */
 type TauriInvoke = (cmd: string, args?: unknown, options?: { headers: Record<string, string> }) => Promise<unknown>;
@@ -36,13 +39,22 @@ export function hasNativeBridge(): boolean {
   return tauriInvoke() !== null;
 }
 
-/** The methods routed to the native worker in M1 (roadmap §3: `init`, `setLocale`, `setBlobs`/`addBlob`). */
-const NATIVE_METHODS = new Set<string>(['init', 'setLocale', 'setBlobs', 'addBlob', 'echoBlobs']);
+/** The session methods written to BOTH engines in M1 (decision Q4: the WASM answer is returned). */
+export const DUAL_WRITE_METHODS: ReadonlySet<string> = new Set<string>(['init', 'setLocale', 'setBlobs', 'addBlob']);
+
+/** Every method the native worker can answer in M1 (dual-write methods plus the echo diagnostic). */
+const NATIVE_METHODS = new Set<string>([...DUAL_WRITE_METHODS, 'echoBlobs']);
 
 /** A structured kernel error rehydrated from an `RpcResponse.error` (keeps `KernelCrash` name for `isWorkerCrash`). */
-function rpcError(name: string, message: string): Error {
-  const e = new Error(message);
+function rpcError(name: string, message: string, code?: string, params?: unknown): Error {
+  const e = new Error(message) as Error & { code?: string; params?: unknown; reason?: string };
   e.name = name;
+  if (code !== undefined) {
+    e.code = code;
+    // `JobStopped` carries its reason as `code` on the wire; the page's job contract reads `.reason`.
+    if (name === 'JobStopped') e.reason = code;
+  }
+  if (params !== undefined) e.params = params;
   return e;
 }
 
@@ -65,14 +77,20 @@ async function nativeCall(invoke: TauriInvoke, id: number, method: string, args:
   // Pass the frame as the raw request body; Tauri returns the reply frame as an ArrayBuffer.
   const answer = (await invoke('craft_invoke', frame)) as ArrayBuffer | Uint8Array;
   const decoded = decodeFrame(answer);
-  if ((decoded.flags & FLAG_RESPONSE) === 0) throw rpcError('KernelCrash', 'reply frame is not marked as a response');
+  if ((decoded.flags & FLAG_RESPONSE) === 0) throw rpcError('ProtocolError', 'reply frame is not marked as a response');
   const meta = decoded.metadata;
+  const replyId = metaGet(meta, 'id');
+  if (replyId !== undefined && replyId !== id) {
+    throw rpcError('ProtocolError', `reply id ${String(replyId)} does not match request id ${id}`);
+  }
   const rawError = metaGet(meta, 'error');
   if (rawError) {
-    // `error` is a MessagePack map `{name, message}` (see craft-protocol `RpcError`).
+    // `error` is a MessagePack map `{name, message, code, params}` (see craft-protocol `RpcError`).
     const name = (metaGet(rawError, 'name') as string | undefined) ?? (decoded.flags & FLAG_ERROR ? 'KernelCrash' : 'Error');
     const message = (metaGet(rawError, 'message') as string | undefined) ?? 'native worker error';
-    throw rpcError(name, message);
+    const code = metaGet(rawError, 'code');
+    const params = metaGet(rawError, 'params');
+    throw rpcError(name, message, typeof code === 'string' ? code : undefined, params ?? undefined);
   }
   return { result: metaGet(meta, 'result'), blobs: decoded.blobs.map((b) => b.bytes) };
 }
@@ -111,13 +129,19 @@ export interface TransportOptions {
    * when provided (tests, or an embedding that drives the kernel module directly).
    */
   wasm?: (method: string, args: unknown[]) => Promise<unknown>;
-  /** Whether to consider native routing at all (defaults to `hasNativeBridge()`). */
+  /**
+   * Consider native routing at all. Defaults to `NATIVE_ROUTING_ENABLED && hasNativeBridge()`;
+   * tests that exercise the native leg pass `true` explicitly.
+   */
   native?: boolean;
+  /** Called once, the first time native routing is switched off at runtime (fail-safe). */
+  onNativeUnavailable?: (reason: string) => void;
   /** Called when a native call fails with a crash, mirroring the store's crash handling. */
   onCrash?: (e: Error) => void;
   /**
-   * Cross-check native answers against WASM. When provided, a native-routed call still runs on
-   * WASM too and `shadowVerify(method, nativeResult, wasmResult)` is asked to validate parity.
+   * Cross-check native answers against WASM: when both engines answer a dual-written call, and
+   * the native reply is not an error, `shadowVerify(method, nativeResult, wasmResult)` is asked to
+   * validate parity (development diagnostics).
    */
   shadowVerify?: (method: string, nativeResult: unknown, wasmResult: unknown) => void;
 }
@@ -128,6 +152,8 @@ export class EngineTransport {
   private readonly createWorker?: () => Worker;
   private readonly wasm?: (method: string, args: unknown[]) => Promise<unknown>;
   private readonly native: boolean;
+  private nativeOff: string | null = null;
+  private readonly onNativeUnavailable?: (reason: string) => void;
   private onCrash?: (e: Error) => void;
   private shadowVerify?: (method: string, nativeResult: unknown, wasmResult: unknown) => void;
   private nextId = 1;
@@ -138,7 +164,8 @@ export class EngineTransport {
     this.createWorker = options.createWorker;
     this.wasm = options.wasm;
     if (!this.createWorker && !this.wasm) throw new TypeError('EngineTransport needs a createWorker or a wasm responder');
-    this.native = options.native ?? hasNativeBridge();
+    this.native = options.native ?? (NATIVE_ROUTING_ENABLED && hasNativeBridge());
+    this.onNativeUnavailable = options.onNativeUnavailable;
     this.onCrash = options.onCrash;
     this.shadowVerify = options.shadowVerify;
     if (this.createWorker) this.spawn();
@@ -160,6 +187,16 @@ export class EngineTransport {
     this.worker?.terminate();
   }
 
+  /** Whether native routing is switched on and still healthy (bridge present, not switched off). */
+  get nativeActive(): boolean {
+    return this.native && this.nativeOff === null && tauriInvoke() !== null;
+  }
+
+  /** Why native routing was switched off at runtime, or `null` while it is still usable. */
+  get nativeDisabledReason(): string | null {
+    return this.nativeOff;
+  }
+
   /** The WASM engine's answer for one call (direct responder if given, else the Comlink worker). */
   private callWasm(method: string, args: unknown[]): Promise<unknown> {
     if (this.wasm) return this.wasm(method, args);
@@ -167,9 +204,22 @@ export class EngineTransport {
     return wasm[method]!(...args);
   }
 
-  /** Whether `method` is routed to the native worker when the bridge is present. */
+  /** Whether `method` is routed to the native worker when the switch is on and the bridge is present. */
   routesNative(method: string): boolean {
-    return this.native && NATIVE_METHODS.has(method) && tauriInvoke() !== null;
+    return this.nativeActive && NATIVE_METHODS.has(method);
+  }
+
+  /** Switch native routing off for the rest of the run; reported exactly once. */
+  private switchOffNative(reason: string): void {
+    if (this.nativeOff !== null) return;
+    this.nativeOff = reason;
+    this.onNativeUnavailable?.(reason);
+  }
+
+  private noteNativeFailure(e: unknown): void {
+    const err = e instanceof Error ? e : new Error(String(e));
+    this.switchOffNative(err.message || err.name);
+    if (err.name === 'KernelCrash') this.onCrash?.(err);
   }
 
   /** A `KernelApi`-shaped proxy that routes eligible methods to native and the rest to WASM. */
@@ -183,27 +233,36 @@ export class EngineTransport {
     });
   }
 
-  /** Route one method call to native (if eligible and the bridge is present) or to WASM. */
+  /**
+   * Route one method call: dual-written session methods go to both engines (WASM answer returned),
+   * other native methods go to native, everything else to WASM. Any native failure switches native
+   * routing off and falls back to WASM.
+   */
   async call(method: string, args: unknown[]): Promise<unknown> {
-    const invoke = tauriInvoke();
-    if (invoke && this.routesNative(method)) {
-      const id = this.nextId++;
-      const { args: metaArgs, blobs } = encodeNativeArgs(method, args);
-      const nativePromise = nativeCall(invoke, id, method, metaArgs, blobs).then((r) => r.result);
-      if (this.shadowVerify) {
-        const wasmPromise = this.callWasm(method, args);
-        const [nativeResult, wasmResult] = await Promise.all([nativePromise, wasmPromise]);
-        this.shadowVerify(method, nativeResult, wasmResult);
-        return nativeResult;
+    if (!this.routesNative(method)) return this.callWasm(method, args);
+    const invoke = tauriInvoke()!;
+    const id = this.nextId++;
+    const { args: metaArgs, blobs } = encodeNativeArgs(method, args);
+    const nativePromise = nativeCall(invoke, id, method, metaArgs, blobs).then((r) => r.result);
+
+    if (DUAL_WRITE_METHODS.has(method)) {
+      const wasmPromise = this.callWasm(method, args);
+      const [wasmOutcome, nativeOutcome] = await Promise.allSettled([wasmPromise, nativePromise]);
+      if (nativeOutcome.status === 'rejected') this.noteNativeFailure(nativeOutcome.reason);
+      if (wasmOutcome.status === 'rejected') throw wasmOutcome.reason;
+      if (this.shadowVerify && nativeOutcome.status === 'fulfilled') {
+        this.shadowVerify(method, nativeOutcome.value, wasmOutcome.value);
       }
-      try {
-        return await nativePromise;
-      } catch (e) {
-        if (e instanceof Error && e.name === 'KernelCrash') this.onCrash?.(e);
-        throw e;
-      }
+      return wasmOutcome.value;
     }
-    return this.callWasm(method, args);
+
+    // Native-only diagnostics (echoBlobs): there is nothing on WASM to fall back to, so report the failure.
+    try {
+      return await nativePromise;
+    } catch (e) {
+      this.noteNativeFailure(e);
+      throw e;
+    }
   }
 }
 

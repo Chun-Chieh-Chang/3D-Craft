@@ -352,7 +352,11 @@ impl KernelContext {
         height: f64,
     ) -> Result<ShapeHandle, KernelError> {
         let flat = flatten_points_2d(points_2d);
-        self.wrap_shape(ffi::make_closed_bspline_prism(self.inner.occt(), &flat, height))
+        self.wrap_shape(ffi::make_closed_bspline_prism(
+            self.inner.occt(),
+            &flat,
+            height,
+        ))
     }
 
     pub fn thread_tool(
@@ -482,12 +486,8 @@ impl KernelContext {
         for m in frames_row_major_3x4 {
             flat.extend_from_slice(m);
         }
-        let out = ffi::sweep_located_distances(
-            self.inner.occt(),
-            stationary_a.raw,
-            moving_b.raw,
-            &flat,
-        );
+        let out =
+            ffi::sweep_located_distances(self.inner.occt(), stationary_a.raw, moving_b.raw, &flat);
         check_status(out.status)?;
         Ok(out.distances)
     }
@@ -520,7 +520,10 @@ mod tests {
     #[test]
     fn occt_version_is_pinned_8_0_1() {
         let ver = KernelContext::occt_version();
-        assert_eq!(ver, "8.0.1", "Native OCCT version must strictly match WASM V8_0_1");
+        assert_eq!(
+            ver, "8.0.1",
+            "Native OCCT version must strictly match WASM V8_0_1"
+        );
     }
 
     #[test]
@@ -541,8 +544,16 @@ mod tests {
 
         // Reuse the freed slot with a different shape: generation must increment and old raw ID must fail!
         let c1 = ctx.make_cylinder(5.0, 12.0).expect("valid cylinder");
-        assert_eq!(c1.slot_index(), slot0, "free-list should reuse released slot 0");
-        assert_eq!(c1.generation(), gen0 + 1, "generation must advance on release");
+        assert_eq!(
+            c1.slot_index(),
+            slot0,
+            "free-list should reuse released slot 0"
+        );
+        assert_eq!(
+            c1.generation(),
+            gen0 + 1,
+            "generation must advance on release"
+        );
         assert_eq!(ctx.live_shapes(), 1);
 
         let err = ctx
@@ -562,7 +573,9 @@ mod tests {
         let ctx = KernelContext::new();
 
         // 1. Zero / negative box dimensions throw Standard_ConstructionError inside OCCT BRepPrimAPI_MakeBox
-        let err_zero_box = ctx.make_box(0.0, 10.0, 10.0).expect_err("zero dx box must fail");
+        let err_zero_box = ctx
+            .make_box(0.0, 10.0, 10.0)
+            .expect_err("zero dx box must fail");
         assert!(
             matches!(err_zero_box, KernelError::OcctRefusal { .. }),
             "zero-dimension box must trigger caught OCCT Standard_Failure, got {err_zero_box:?}"
@@ -587,7 +600,10 @@ mod tests {
             .fillet_edges(&box_solid, &[0, 1, 2, 3], 50.0)
             .expect_err("impossible 50 mm fillet on 10 mm box must fail");
         assert!(
-            matches!(err_huge_fillet, KernelError::OcctRefusal { .. } | KernelError::InvalidInput(_)),
+            matches!(
+                err_huge_fillet,
+                KernelError::OcctRefusal { .. } | KernelError::InvalidInput(_)
+            ),
             "oversized fillet must return structured Err without crashing, got {err_huge_fillet:?}"
         );
 
@@ -615,11 +631,7 @@ mod tests {
         assert!(matches!(err_overlap_thread, KernelError::InvalidInput(_)));
 
         // 4. Non-rigid / mirror matrix in `located` must be explicitly rejected
-        let mirror_mat: [f64; 12] = [
-            -1.0, 0.0, 0.0, 0.0,
-             0.0, 1.0, 0.0, 0.0,
-             0.0, 0.0, 1.0, 0.0,
-        ];
+        let mirror_mat: [f64; 12] = [-1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0];
         let err_mirror = ctx
             .located(&box_solid, &mirror_mat)
             .expect_err("reflection matrix must be rejected by located");
@@ -631,6 +643,10 @@ mod tests {
         assert!(matches!(err_sweep_mirror, KernelError::InvalidInput(_)));
 
         drop(box_solid);
-        assert_eq!(ctx.live_shapes(), 0, "all shapes must be cleanly released after error tests");
+        assert_eq!(
+            ctx.live_shapes(),
+            0,
+            "all shapes must be cleanly released after error tests"
+        );
     }
 }

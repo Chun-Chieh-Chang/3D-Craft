@@ -8,32 +8,41 @@ import {
   encodeFrame,
   FLAG_RESPONSE,
   frameToHex,
+  MAP_KEY,
+  UNDEFINED_KEY,
 } from '../src/worker/frame';
 
 /**
  * These vectors are emitted by `cargo run -p craft-protocol --example golden` from the Rust codec.
  * Decoding them here proves the TypeScript reader matches the Rust writer byte-for-byte; encoding
  * the same structures and comparing hex proves the reverse direction.
+ *
+ * Type-restore rules (roadmap §1.2, 2026-12-20): a JS `Map` is the tagged `{"$map": [[k, v], ...]}`
+ * form, an explicit `undefined` is `{"$undefined": true}`; plain objects stay plain maps.
  */
 const VECTOR1 =
-  '33444346010001002f0000000100000058000000000000000800000000000000060000000000000082a66d6574686f64a96563686f426c6f6273a6706172616d7382a9706f736974696f6e7381a524626c6f6200a16e07000000c03f000010c0';
+  '3344434601000100360000000100000060000000000000000800000000000000060000000000000082a66d6574686f64a96563686f426c6f6273a6706172616d7382a9706f736974696f6e7381a4246d61709192a524626c6f6200a16e0700000000c03f000010c0';
 const VECTOR2 =
-  '3344434601000000110000000000000082a26f6bc3a36d617082a16101a162a17a00000000000000';
+  '3344434601000000190000000000000082a26f6bc3a36d617081a4246d61709292a1610192a162a17a00000000000000';
+const VECTOR3 =
+  '33444346010000006e000000000000008aa17581aa24756e646566696e6564c3a16ec0a36e616ecb7ff8000000000000a3696e66cb7ff0000000000000a166cb3ff8000000000000a16903a36e6567fba8656d7074794d617081a4246d617090a8656d7074794f626a80a3617272930181aa24756e646566696e6564c3030000';
 
 const fromHex = (hex: string): Uint8Array => new Uint8Array(hex.match(/../g)!.map((b) => parseInt(b, 16)));
 
 describe('CraftFrame cross-language golden vectors', () => {
-  it('decodes the Rust-authored vector with nested Maps, blob markers and F32 data', () => {
+  it('decodes the Rust-authored vector: plain objects stay objects, a Map is restored, F32 data intact', () => {
     const frame = decodeFrame(fromHex(VECTOR1));
     expect(frame.version).toBe(1);
     expect(frame.flags & FLAG_RESPONSE).toBe(FLAG_RESPONSE);
-    const meta = frame.metadata as Map<string, unknown>;
-    expect(meta).toBeInstanceOf(Map);
-    expect(meta.get('method')).toBe('echoBlobs');
-    const params = meta.get('params') as Map<string, unknown>;
-    expect(params).toBeInstanceOf(Map);
-    expect(params.get('n')).toBe(7);
-    const positions = params.get('positions') as Map<string, number>;
+    const meta = frame.metadata as Record<string, unknown>;
+    expect(meta).not.toBeInstanceOf(Map);
+    expect(meta.constructor).toBe(Object);
+    expect(meta.method).toBe('echoBlobs');
+    const params = meta.params as Record<string, unknown>;
+    expect(params).not.toBeInstanceOf(Map);
+    expect(params.n).toBe(7);
+    const positions = params.positions as Map<string, number>;
+    expect(positions).toBeInstanceOf(Map);
     expect(asBlobRef(positions)).toBe(0);
     expect(frame.blobs).toHaveLength(1);
     expect(frame.blobs[0]!.dtype).toBe(DType.F32);
@@ -41,28 +50,90 @@ describe('CraftFrame cross-language golden vectors', () => {
   });
 
   it('re-encodes vector 1 to the identical bytes', () => {
-    const metadata = new Map<string, unknown>([
-      ['method', 'echoBlobs'],
-      ['params', new Map<string, unknown>([['positions', blobRef(0)], ['n', 7]])],
-    ]);
+    const metadata = {
+      method: 'echoBlobs',
+      params: { positions: blobRef(0), n: 7 },
+    };
     const f32 = new Float32Array([1.5, -2.25]);
     const bytes = encodeFrame(metadata, [blobOf(f32)], FLAG_RESPONSE);
     expect(frameToHex(bytes)).toBe(VECTOR1);
   });
 
-  it('decodes and re-encodes vector 2 (empty blobs, map values preserved)', () => {
+  it('decodes and re-encodes vector 2 (a real Map next to a plain object, empty blobs)', () => {
     const frame = decodeFrame(fromHex(VECTOR2));
-    const meta = frame.metadata as Map<string, unknown>;
-    expect(meta).toBeInstanceOf(Map);
-    expect(meta.get('ok')).toBe(true);
-    const inner = meta.get('map') as Map<string, unknown>;
+    const meta = frame.metadata as Record<string, unknown>;
+    expect(meta).not.toBeInstanceOf(Map);
+    expect(meta.ok).toBe(true);
+    const inner = meta.map as Map<string, unknown>;
     expect(inner).toBeInstanceOf(Map);
     expect([...inner.entries()]).toEqual([['a', 1], ['b', 'z']]);
-    const metadata = new Map<string, unknown>([
-      ['ok', true],
-      ['map', new Map<string, unknown>([['a', 1], ['b', 'z']])],
-    ]);
+    const metadata = { ok: true, map: new Map<string, unknown>([['a', 1], ['b', 'z']]) };
     expect(frameToHex(encodeFrame(metadata, []))).toBe(VECTOR2);
+  });
+
+  it('round-trips the value domain: undefined, null, NaN, Infinity, int vs float, empty containers', () => {
+    const metadata = {
+      u: undefined,
+      n: null,
+      nan: Number.NaN,
+      inf: Number.POSITIVE_INFINITY,
+      f: 1.5,
+      i: 3,
+      neg: -5,
+      emptyMap: new Map<string, unknown>(),
+      emptyObj: {},
+      arr: [1, undefined, 3],
+    };
+    const frame = decodeFrame(fromHex(VECTOR3));
+    const meta = frame.metadata as Record<string, unknown>;
+    expect('u' in meta).toBe(true);
+    expect(meta.u).toBeUndefined();
+    expect(meta.n).toBeNull();
+    expect(Number.isNaN(meta.nan)).toBe(true);
+    expect(meta.inf).toBe(Number.POSITIVE_INFINITY);
+    expect(meta.f).toBe(1.5);
+    expect(meta.i).toBe(3);
+    expect(meta.neg).toBe(-5);
+    expect(meta.emptyMap).toBeInstanceOf(Map);
+    expect((meta.emptyMap as Map<string, unknown>).size).toBe(0);
+    expect(meta.emptyObj).not.toBeInstanceOf(Map);
+    expect(Object.keys(meta.emptyObj as object)).toHaveLength(0);
+    expect(meta.arr).toEqual([1, undefined, 3]);
+    expect(frameToHex(encodeFrame(metadata, []))).toBe(VECTOR3);
+  });
+
+  it('keeps plain objects and Maps apart in a round trip, nested and in arrays', () => {
+    const metadata = {
+      plain: { a: 1, nested: { b: 2 } },
+      real: new Map<string, unknown>([['x', { inside: 1 }]]),
+      list: [{ p: 1 }, new Map([['k', 'v']])],
+      missing: undefined,
+    };
+    const frame = decodeFrame(encodeFrame(metadata, []));
+    const meta = frame.metadata as typeof metadata;
+    expect(meta.plain).not.toBeInstanceOf(Map);
+    expect(meta.plain.nested).toEqual({ b: 2 });
+    expect(meta.real).toBeInstanceOf(Map);
+    expect(meta.real.get('x')).toEqual({ inside: 1 });
+    expect((meta.real.get('x') as object)).not.toBeInstanceOf(Map);
+    expect(meta.list[0]).not.toBeInstanceOf(Map);
+    expect(meta.list[1]).toBeInstanceOf(Map);
+    expect((meta.list[1] as Map<string, string>).get('k')).toBe('v');
+    expect('missing' in meta).toBe(true);
+    expect(meta.missing).toBeUndefined();
+    // The reserved tag keys are what carries the distinction on the wire.
+    expect(MAP_KEY).toBe('$map');
+    expect(UNDEFINED_KEY).toBe('$undefined');
+  });
+
+  it('asBlobRef reads both a Map and a plain {$blob} object, and refuses anything else', () => {
+    expect(asBlobRef(new Map([['$blob', 2]]))).toBe(2);
+    expect(asBlobRef({ $blob: 3 })).toBe(3);
+    expect(asBlobRef({ $blob: -1 })).toBeNull();
+    expect(asBlobRef({ $blob: 1, extra: true })).toBeNull();
+    expect(asBlobRef([1])).toBeNull();
+    expect(asBlobRef('$blob')).toBeNull();
+    expect(asBlobRef(null)).toBeNull();
   });
 });
 
@@ -93,6 +164,7 @@ describe('CraftFrame zero-copy round-trip', () => {
     const encoded = encodeFrame(metadata, blobs, FLAG_RESPONSE);
     const decoded = decodeFrame(encoded);
 
+    expect(decoded.metadata).toBeInstanceOf(Map);
     expect(decoded.blobs).toHaveLength(6);
     expect(decoded.blobs.map((b) => b.dtype)).toEqual([
       DType.F32, DType.F32, DType.U32, DType.I32, DType.F32, DType.I32,
@@ -116,7 +188,7 @@ describe('CraftFrame zero-copy round-trip', () => {
   });
 
   it('rejects corruption explicitly instead of coercing', () => {
-    const good = encodeFrame(new Map([['n', 1]]), [blobOf(new Float32Array([1, 2]))]);
+    const good = encodeFrame({ n: 1 }, [blobOf(new Float32Array([1, 2]))]);
     const cases: Array<[string, (b: Uint8Array) => void]> = [
       ['bad magic', (b) => { b[0] = 0x58; }],
       ['bad version', (b) => { new DataView(b.buffer, b.byteOffset).setUint16(4, 9, true); }],

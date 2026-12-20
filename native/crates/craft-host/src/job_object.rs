@@ -146,18 +146,35 @@ type libc_long = std::ffi::c_long;
 
 #[cfg(target_os = "linux")]
 unsafe extern "C" {
-    fn prctl(option: i32, arg2: std::ffi::c_long, arg3: std::ffi::c_long, arg4: std::ffi::c_long, arg5: std::ffi::c_long) -> i32;
+    fn prctl(
+        option: i32,
+        arg2: std::ffi::c_long,
+        arg3: std::ffi::c_long,
+        arg4: std::ffi::c_long,
+        arg5: std::ffi::c_long,
+    ) -> i32;
 }
 
 #[cfg(target_os = "linux")]
-unsafe fn libc_prctl(option: i32, arg2: std::ffi::c_long, arg3: std::ffi::c_long, arg4: std::ffi::c_long, arg5: std::ffi::c_long) -> i32 {
+unsafe fn libc_prctl(
+    option: i32,
+    arg2: std::ffi::c_long,
+    arg3: std::ffi::c_long,
+    arg4: std::ffi::c_long,
+    arg5: std::ffi::c_long,
+) -> i32 {
     prctl(option, arg2, arg3, arg4, arg5)
 }
 
 #[cfg(windows)]
 unsafe extern "system" {
     fn CreateJobObjectW(attributes: *mut std::ffi::c_void, name: *const u16) -> isize;
-    fn SetInformationJobObject(job: isize, class: u32, info: *mut std::ffi::c_void, length: u32) -> i32;
+    fn SetInformationJobObject(
+        job: isize,
+        class: u32,
+        info: *mut std::ffi::c_void,
+        length: u32,
+    ) -> i32;
     fn AssignProcessToJobObject(job: isize, process: isize) -> i32;
     fn OpenProcess(desired_access: u32, inherit_handle: i32, process_id: u32) -> isize;
     fn CloseHandle(handle: isize) -> i32;

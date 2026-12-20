@@ -107,6 +107,7 @@ fn main() {
             mcp_launcher_info,
             dwg_convert,
             craft::craft_invoke,
+            craft::craft_worker_cancel,
             craft::craft_job_spawn,
             craft::craft_job_cancel,
             craft::craft_job_call,
