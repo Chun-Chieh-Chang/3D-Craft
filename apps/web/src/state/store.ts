@@ -91,6 +91,7 @@ import { meshMarkOf, meshRefOfHit } from '../meshPicking';
 import { captureVertexAnchor, resolveVertexAnchor } from './measureAnchors';
 import type { CavityGraphic, JobApi, KernelApi, MainViewChoice, PartExportOptions, PartIgesOptions, StlExportOptions, MeshExportOptions, ProbeApi, RebuildPayload, SketchSolvePayload, SketchSolveRequest, SourceFileData } from '../worker/protocol';
 import { isWorkerCrash } from '../worker/crash';
+import { EngineTransport } from '../worker/transport';
 import { shouldRestartHeap } from '../worker/heap';
 import { JobStopped, startJob, type RunningJob } from '../worker/job';
 import { SketchController, type ControllerView, type SketchHost } from '../sketcher/controller';
@@ -653,8 +654,8 @@ class AppStore {
     }))(this);
   /** What the rest of the program calls: always the current worker, which is replaced when a rebuild stalls (`restartWorker`). */
   private api: Comlink.Remote<KernelApi>;
-  private worker!: Worker;
-  private remote!: Comlink.Remote<KernelApi>;
+  /** Method-level dual-engine router (WASM worker + native `craft-host` bridge, M1). Owns the worker. */
+  private transport!: EngineTransport;
   /** Counts the workers started: an answer or a failure from an earlier one is ignored. */
   private workerGeneration = 0;
   /** The document a worker was replaced for after a trap taken as a refusal: if that document traps in the new worker too, replacing it again would only go round (ADR 0242). */
@@ -728,7 +729,7 @@ class AppStore {
     if (typeof document !== 'undefined') document.addEventListener('visibilitychange', () => document.visibilityState === 'hidden' && void this.autosave.flush());
     this.api = new Proxy({} as Comlink.Remote<KernelApi>, {
       // never `then` (the proxy is not a promise) and no symbols: only the methods of the worker's API
-      get: (_target, name) => (typeof name === 'symbol' || name === 'then' ? undefined : (...args: unknown[]) => this.watchingForCrash((this.remote as unknown as Record<string, (...a: unknown[]) => unknown>)[name]!(...args))),
+      get: (_target, name) => (typeof name === 'symbol' || name === 'then' ? undefined : (...args: unknown[]) => this.watchingForCrash(this.transport.call(String(name), args))),
     });
     this.savedText = serializePart(this.history.doc);
     this.state = {
@@ -3717,8 +3718,8 @@ class AppStore {
   // ------------------------------------------------------------ the worker
 
   private startWorker(): void {
-    this.worker = new Worker(new URL('../worker/kernel.worker.ts', import.meta.url), { type: 'module' });
-    this.remote = Comlink.wrap<KernelApi>(this.worker);
+    const createWorker = () => new Worker(new URL('../worker/kernel.worker.ts', import.meta.url), { type: 'module' });
+    this.transport = new EngineTransport({ createWorker });
   }
 
   /** Loads the geometry kernel in the worker, then gives it the language and the imported data (posted before any rebuild request). */
@@ -3737,11 +3738,10 @@ class AppStore {
    * lost but the time. What the document asked for is left as it is for the user to undo.
    */
   private restartWorker(): void {
-    this.worker.terminate();
+    this.transport.restart();
     this.workerGeneration += 1;
     this.inFlight = false;
     this.pending = false;
-    this.startWorker();
     this.assembly?.workerReplaced();
     this.sketchRunner.abandon();
     this.set({ bootMs: null, rebuilding: false });
@@ -3810,7 +3810,7 @@ class AppStore {
   async shutdown(): Promise<void> {
     if (this.state.shuttingDown) return;
     this.set({ shuttingDown: true });
-    this.worker?.terminate();
+    this.transport?.terminate();
     try {
       await fetch('/__3db/shutdown', { method: 'POST' });
     } catch {

@@ -1,0 +1,519 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>3D-Craft M1 收尾與後續：待決定事項</title>
+<style>
+  :root {
+    --bg: #f5f6f8;
+    --panel: #ffffff;
+    --ink: #1b1f24;
+    --muted: #5b6470;
+    --line: #dfe3e8;
+    --accent: #1a66d6;
+    --accent-soft: #e8f0fd;
+    --good: #17794a;
+    --good-soft: #e4f4ec;
+    --warn: #9a5b00;
+    --warn-soft: #fdf1dc;
+    --radius: 14px;
+    --shadow: 0 1px 2px rgba(16, 24, 40, .06), 0 1px 3px rgba(16, 24, 40, .08);
+  }
+  * { box-sizing: border-box; }
+  html { scroll-behavior: smooth; }
+  body {
+    margin: 0;
+    background: var(--bg);
+    color: var(--ink);
+    font: 16px/1.65 "Noto Sans TC", "Microsoft JhengHei", "PingFang TC", "Heiti TC", system-ui, -apple-system, "Segoe UI", sans-serif;
+    -webkit-font-smoothing: antialiased;
+  }
+  .wrap { max-width: 920px; margin: 0 auto; padding: 28px 20px 120px; }
+
+  header.top { padding: 8px 0 20px; }
+  .eyebrow { font-size: 13px; letter-spacing: .06em; color: var(--muted); font-weight: 600; }
+  h1 { font-size: 30px; line-height: 1.25; margin: 6px 0 10px; letter-spacing: -.01em; }
+  .lede { color: var(--muted); margin: 0; max-width: 72ch; }
+
+  .callout {
+    margin: 20px 0 8px; padding: 16px 18px; border-radius: var(--radius);
+    background: var(--warn-soft); border: 1px solid #f0d9ae; color: #4a3200;
+  }
+  .callout strong { color: #3a2700; }
+  .callout ul { margin: 8px 0 0; padding-left: 20px; }
+  .callout li + li { margin-top: 4px; }
+
+  .howto { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; margin: 18px 0 6px; }
+  .btn {
+    font: inherit; font-size: 14px; font-weight: 600; cursor: pointer;
+    border-radius: 10px; padding: 9px 14px; border: 1px solid var(--line);
+    background: var(--panel); color: var(--ink); transition: .15s ease;
+  }
+  .btn:hover { border-color: #b9c2cd; background: #fafbfc; }
+  .btn.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
+  .btn.primary:hover { background: #1557b8; }
+  .btn:focus-visible, .opt:focus-visible { outline: 3px solid #9cc0f7; outline-offset: 2px; }
+  .hint { font-size: 13px; color: var(--muted); }
+
+  .progress { display: inline-flex; align-items: center; gap: 8px; font-size: 13px; color: var(--muted); }
+  .bar { width: 120px; height: 6px; border-radius: 99px; background: #e3e7ec; overflow: hidden; }
+  .bar > i { display: block; height: 100%; width: 0; background: var(--accent); transition: width .2s ease; }
+
+  .section-title { display: flex; align-items: baseline; gap: 10px; margin: 34px 0 12px; }
+  .section-title h2 { font-size: 19px; margin: 0; letter-spacing: -.005em; }
+  .section-title span { color: var(--muted); font-size: 13px; }
+
+  .card {
+    background: var(--panel); border: 1px solid var(--line); border-radius: var(--radius);
+    box-shadow: var(--shadow); padding: 20px 20px 16px; margin-bottom: 16px;
+  }
+  .card.answered { border-color: #bcd3f6; }
+  .q-head { display: flex; gap: 12px; align-items: flex-start; }
+  .q-num {
+    flex: none; width: 30px; height: 30px; border-radius: 9px; display: grid; place-items: center;
+    background: var(--accent-soft); color: var(--accent); font-weight: 700; font-size: 14px; margin-top: 1px;
+  }
+  .q-title { font-size: 18px; font-weight: 700; margin: 2px 0 0; line-height: 1.4; }
+  .q-plain { margin: 10px 0 14px; color: #333b45; }
+  .q-plain b { color: var(--ink); }
+  .q-why { margin: -4px 0 14px; font-size: 13.5px; color: var(--muted); }
+
+  .opts { display: grid; gap: 9px; }
+  .opt {
+    display: grid; grid-template-columns: 22px 1fr; gap: 12px; align-items: start;
+    width: 100%; text-align: left; font: inherit; color: inherit; cursor: pointer;
+    background: #fbfcfd; border: 1.5px solid var(--line); border-radius: 11px; padding: 12px 14px;
+    transition: .12s ease;
+  }
+  .opt:hover { border-color: #b9c9dd; background: #fff; }
+  .opt .dot {
+    width: 20px; height: 20px; border-radius: 50%; border: 1.5px solid #b6bfca; margin-top: 2px;
+    display: grid; place-items: center; background: #fff; transition: .12s ease;
+  }
+  .opt .dot svg { width: 12px; height: 12px; opacity: 0; transform: scale(.6); transition: .12s ease; }
+  .opt[aria-checked="true"] { border-color: var(--accent); background: var(--accent-soft); }
+  .opt[aria-checked="true"] .dot { border-color: var(--accent); background: var(--accent); }
+  .opt[aria-checked="true"] .dot svg { opacity: 1; transform: scale(1); }
+  .opt .label { font-weight: 650; line-height: 1.45; }
+  .opt .desc { display: block; color: var(--muted); font-size: 14px; margin-top: 3px; }
+  .opt .badge {
+    display: inline-block; margin-left: 8px; vertical-align: 1px; font-size: 12px; font-weight: 700;
+    padding: 1px 8px; border-radius: 99px; background: var(--good-soft); color: var(--good);
+    border: 1px solid #bfe3d0; white-space: nowrap;
+  }
+  .opt .badge.later { background: #eef1f5; color: #4a5562; border-color: #d8dee6; }
+
+  .chosen-note { margin-top: 10px; font-size: 13px; color: var(--muted); min-height: 1.2em; }
+
+  /* 未做工作清單 */
+  .todo { background: var(--panel); border: 1px solid var(--line); border-radius: var(--radius); box-shadow: var(--shadow); overflow: hidden; }
+  .todo-row { display: grid; grid-template-columns: 44px 1fr auto; gap: 12px; padding: 12px 16px; border-top: 1px solid #eef1f4; align-items: start; }
+  .todo-row:first-child { border-top: 0; }
+  .todo-row .n { color: var(--muted); font-variant-numeric: tabular-nums; font-size: 13px; padding-top: 2px; }
+  .todo-row .t { font-weight: 600; }
+  .todo-row .d { display: block; font-weight: 400; color: var(--muted); font-size: 14px; margin-top: 2px; }
+  .tag { font-size: 12px; font-weight: 700; border-radius: 99px; padding: 2px 9px; white-space: nowrap; margin-top: 2px; }
+  .tag.block { background: var(--warn-soft); color: var(--warn); border: 1px solid #f0d9ae; }
+  .tag.norm { background: #eef1f5; color: #4a5562; border: 1px solid #d8dee6; }
+
+  /* 摘要 */
+  #summary { scroll-margin-top: 20px; }
+  .summary-box { background: var(--panel); border: 1px solid var(--line); border-radius: var(--radius); box-shadow: var(--shadow); padding: 18px; }
+  pre.out {
+    margin: 0 0 12px; padding: 14px 16px; border-radius: 11px; background: #0f1720; color: #e6edf5;
+    font: 13.5px/1.6 ui-monospace, "Cascadia Mono", Consolas, "Noto Sans Mono CJK TC", monospace;
+    white-space: pre-wrap; word-break: break-word; min-height: 120px;
+  }
+  .summary-actions { display: flex; gap: 10px; flex-wrap: wrap; align-items: center; }
+  .copied { color: var(--good); font-size: 13px; font-weight: 600; opacity: 0; transition: opacity .2s; }
+  .copied.on { opacity: 1; }
+
+  /* 底部固定列 */
+  .dock {
+    position: fixed; left: 0; right: 0; bottom: 0; background: rgba(255,255,255,.92);
+    backdrop-filter: blur(8px); border-top: 1px solid var(--line); z-index: 10;
+  }
+  .dock-in { max-width: 920px; margin: 0 auto; padding: 10px 20px; display: flex; gap: 12px; align-items: center; }
+  .dock .grow { flex: 1; min-width: 0; font-size: 13.5px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+
+  footer { margin-top: 26px; font-size: 13px; color: var(--muted); }
+  footer code { background: #eceff3; padding: 1px 6px; border-radius: 5px; font-size: 12.5px; }
+
+  @media (max-width: 620px) {
+    h1 { font-size: 24px; }
+    .wrap { padding: 18px 14px 120px; }
+    .todo-row { grid-template-columns: 32px 1fr; }
+    .todo-row .tag { grid-column: 2; justify-self: start; }
+    .dock .grow { display: none; }
+  }
+  @media print {
+    .dock, .howto, .summary-actions, .btn { display: none !important; }
+    body { background: #fff; }
+    .card, .todo, .summary-box { box-shadow: none; break-inside: avoid; }
+    .wrap { padding-bottom: 20px; }
+  }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header class="top">
+    <div class="eyebrow">3D-Craft · 2026-12-20 · 計畫審查後</div>
+    <h1>M1 收尾與後續：需要你決定的 10 件事</h1>
+    <p class="lede">每一題都有白話說明、可點的選項，以及我標了「建議」的答案。沒時間想的人按「全部採納建議」就好；想改哪一題，點那個選項即可。選完按最下方的「複製我的選擇」貼回來給我。</p>
+  </header>
+
+  <div class="callout">
+    <strong>先講重點：M1 還沒有真的完成。</strong> 上一輪回報的「M1 完成」是過度宣告，已收回。實際狀況是：
+    <ul>
+      <li>程式碼都寫了、單元測試也都過了，但<b>原生路徑從沒在真的桌面視窗裡跑過一次</b>。</li>
+      <li>現在這個狀態如果直接打包桌面版，<b>開機就會失敗</b>：開機的 <code>init()</code> 被送去原生，而原生執行檔沒有跟著打包，WASM 那一邊反而沒被初始化。</li>
+      <li>原生端的取消、崩潰後重生、熱替換流程也有實際找到的缺陷（詳見下方清單）。</li>
+    </ul>
+  </div>
+
+  <div class="howto">
+    <button class="btn primary" id="accept-all" type="button">全部採納建議</button>
+    <button class="btn" id="reset-all" type="button">重設</button>
+    <span class="progress"><span class="bar"><i id="bar"></i></span><span id="count">已選 0 / 10</span></span>
+  </div>
+
+  <div class="section-title"><h2>選擇題</h2><span>建議答案以綠色「建議」標示</span></div>
+  <div id="questions"></div>
+
+  <div class="section-title"><h2>未做的工作（M1b）</h2><span>不需決定，只是讓你知道有哪些；第 2 題決定要做多少</span></div>
+  <div class="todo" id="todo"></div>
+
+  <div class="section-title"><h2>已定案、不用選</h2><span>審查時已直接寫回計畫的技術修正</span></div>
+  <div class="card" style="margin-bottom:0">
+    <div class="q-plain" style="margin:0">
+      <b>熱替換的基準改在回放後重新量測</b>（否則大型組件會被誤判為洩漏而迴圈替換）、<b>替換改為先回覆再背景執行</b>、<b>待命行程平時就存在</b>、<b>記憶體探針隨回應附帶</b>（不再每次多一趟）、<b>快取與 blobs 由父行程持有</b>（熱替換不流失）、<b>host 與頁面只由一方決定是否替換</b>、<b>說明書加上「完成的證據等級」與「原生失效即退回 WASM」兩條鐵律</b>。這些已寫入 <code>docs/3d-craft-roadmap.md</code>。
+    </div>
+  </div>
+
+  <div class="section-title" id="summary"><h2>我的選擇</h2><span>複製後貼回來給我即可</span></div>
+  <div class="summary-box">
+    <pre class="out" id="out"></pre>
+    <div class="summary-actions">
+      <button class="btn primary" id="copy" type="button">複製我的選擇</button>
+      <span class="copied" id="copied">已複製</span>
+    </div>
+  </div>
+
+  <footer>
+    依據：<code>docs/3d-craft-roadmap.md</code>（§1.2、§2.3、§4 M1／M1b、§5 風險 6–13、§6 審查修訂紀錄）、<code>handoff.md</code>、<code>DEV_LOG.md</code> 2026-12-20 條目。
+  </footer>
+</div>
+
+<div class="dock">
+  <div class="dock-in">
+    <div class="grow" id="dock-text">尚未選擇</div>
+    <button class="btn" id="jump" type="button">看我的選擇</button>
+    <button class="btn primary" id="copy2" type="button">複製我的選擇</button>
+  </div>
+</div>
+
+<script>
+(function () {
+  'use strict';
+
+  var QUESTIONS = [
+    {
+      id: 'next-step',
+      title: '桌面版下一步怎麼走？',
+      plain: '現在桌面版一開機就會失敗，因為開機的 <b>init()</b> 被送去原生，而原生執行檔沒跟著打包，WASM 那邊反而沒被初始化。這是「新引擎還沒接好、舊引擎又被繞過」的狀態。',
+      why: '這個決定影響「什麼時候可以再給人用桌面版」。',
+      options: [
+        { key: 'A', label: '先把原生路由關掉，桌面先回到 100% WASM；M1b 做完再打開', desc: '風險最低：桌面立刻恢復可用，原生路徑在後面修，修好才開開關。', recommended: true },
+        { key: 'B', label: '直接做 M1b，期間不發版、不合併，做完才開', desc: '快一點，但修好之前桌面版一直是壞的，不能給任何人用。' },
+        { key: 'C', label: '維持現況，只保留文件更正', desc: '桌面版繼續是壞的，只是文件說實話。不建議。' }
+      ]
+    },
+    {
+      id: 'm1b-scope',
+      title: 'M1b 的收尾工作要做多少？',
+      plain: 'M1b 是把 M1 沒驗收完的部分補完，共八項：<b>失效安全＋真雙寫</b>、<b>型別還原</b>、<b>host 修正</b>（取消、崩潰重生、狀態鏡像）、<b>協定補強</b>、<b>桌面打包</b>、<b>實機量測</b>、<b>原生 CI</b>、<b>補齊 Go/No-Go 測試</b>。',
+      why: '做得少，M2 一開工就會踩到 host 的取消與重生問題；做得多，要等 3–5 天。',
+      options: [
+        { key: 'A', label: '八項全做（約 3–5 個工作天）', desc: '一次把 M1 補到真的可以宣稱完成，M2 可以直接開工。', recommended: true },
+        { key: 'B', label: '只做 1、2、5 三項（約 1–2 天）：失效安全、型別還原、桌面打包', desc: '最低可接受的底線：桌面能開機、資料不損。host 的取消與重生等問題留到 M2 前再補。' },
+        { key: 'C', label: '只做 1、5 兩項，今天就能開機', desc: '最快看到桌面恢復，但型別問題（純物件變 Map、undefined 變 Ext）會讓後續原生方法一出錯就難查。' }
+      ]
+    },
+    {
+      id: 'fail-safe',
+      title: '原生引擎出問題時，頁面該怎麼辦？',
+      plain: '原生引擎可能崩潰、可能找不到執行檔、可能版本不合。這題問的是「那時候要讓使用者看到什麼」。',
+      why: '決定「出錯時是使用者被卡住，還是默默換引擎」。',
+      options: [
+        { key: 'A', label: '任何原生失敗都退回 WASM，跳一次提示，這次執行不再試原生', desc: '使用者不會被卡住，也知道剛剛換了引擎。', recommended: true },
+        { key: 'B', label: '只有失敗的那一次退回 WASM，下一次仍先試原生', desc: '恢復得快，但壞掉的原生會被反覆嘗試，錯誤訊息可能一直跳。' },
+        { key: 'C', label: '直接顯示錯誤，不退回（嚴格模式）', desc: '問題最快被看到，適合開發機，不適合給人用。' }
+      ]
+    },
+    {
+      id: 'dual-write',
+      title: 'init、setLocale、setBlobs、addBlob 同時送兩邊時，答案以誰為準？',
+      plain: '這四個方法要<b>同時</b>送給 WASM 與原生（畫面只能拿到一份答案）。現在真正在算圖的是 WASM，原生只是跟著同步。',
+      why: '決定哪一邊是「準的」；另一邊只確認有沒有收到。',
+      options: [
+        { key: 'A', label: '以 WASM 為準，原生只確認同步成功', desc: '和現在實際在算圖的引擎一致，最不容易出錯。', recommended: true },
+        { key: 'B', label: '以原生為準，WASM 失敗才退回', desc: '等於現在就開始把畫面交給原生，時機太早。' },
+        { key: 'C', label: '兩邊都算，不一致就報錯', desc: '抓錯最嚴，但每個呼叫都要跑兩次、還要維護比對規則。' }
+      ]
+    },
+    {
+      id: 'job-error',
+      title: '「工作被停止」的原因要怎麼傳回頁面？',
+      plain: '現在錯誤只有 <b>name</b> 與 <b>message</b> 兩個欄位，裝不下「取消／逾時／崩潰」三種原因，只能把原因寫進訊息文字，前端就得比對字串。',
+      why: '這是協定格式的決定，M2 的 JobApi 一上線就會用到。',
+      options: [
+        { key: 'A', label: '協定加上結構化的 code 與 params', desc: '前端用 code 判斷、用 params 顯示文字，不必比對字串；一勞永逸。', recommended: true },
+        { key: 'B', label: '繼續塞在 message 字串裡', desc: '不用改協定，但每種語言、每種寫法都可能讓判斷失效。' },
+        { key: 'C', label: '用不同的錯誤名稱區分（JobStoppedCancelled 等）', desc: '可用，但每多一種原因就多一個名稱，前端要列舉。' }
+      ]
+    },
+    {
+      id: 'bintools',
+      title: 'M2 的「形狀交接」如果失敗，怎麼改道？',
+      plain: 'M2 四個方法裡，只有 <b>motionSweep</b> 要把 WASM 算好的零件形狀交給原生，這依賴「兩邊的 B-Rep 二進位格式互通」這個<b>還沒驗證</b>的假設。開工第一天會先做探針驗證它。',
+      why: '決定「探針失敗時，M2 是縮小範圍還是換交接方式」。',
+      options: [
+        { key: 'A', label: '先做三個自包含的方法（probeIges、readStepAssembly、recognizeFeatures），motionSweep 延到 M4 原生 rebuild 之後', desc: '繞開假設：等形狀本來就在原生裡，就不需要交接。', recommended: true },
+        { key: 'B', label: '改用記憶體 STEP 交接，四個方法照做', desc: '可行但較慢（要多一次 STEP 序列化與解析），且要重測門檻。' },
+        { key: 'C', label: '在 WASM 端另寫原生可讀的形狀序列化格式', desc: '最費工，而且等於維護第三種格式。' }
+      ]
+    },
+    {
+      id: 'm4-scope',
+      title: 'M4（整個建模引擎改寫成 Rust）的時程與範圍怎麼定？',
+      plain: 'M4 要把約 <b>5.3 萬行</b>的參數化建模引擎、連同 <b>302 份</b>決策紀錄的行為細節改寫成 Rust。原估 6–10 週，等於每天 1,000 行逐字等價的程式，不太可信。',
+      why: '這是全計畫最大的一筆投入；現在定案或先量再定，差別很大。',
+      options: [
+        { key: 'A', label: 'M2、M3 照做；M4 時程先標「待實測重估」，M4b 結束再決定全做或停在 M2/M3', desc: '先用 M2、M3 拿到真實速度，再決定要不要跳進最大的坑。', recommended: true },
+        { key: 'B', label: '現在就定案：只做 M2、M3，桌面版 rebuild 永遠用 WASM，M4 取消', desc: '最省，但桌面版的重新計算永遠留在 WASM（慢、記憶體受限）。' },
+        { key: 'C', label: '現在就定案全做，把 M4 拆成 a／b／c／d 四個獨立可交付逐步上線', desc: '目標明確，但要接受時程很可能大幅延長，且要同步凍結 TS 引擎。' }
+      ]
+    },
+    {
+      id: 'web-position',
+      title: '瀏覽器（Web）版的長期定位？',
+      plain: 'M4 之後，幾何核心會有兩份實作：瀏覽器用的 WASM、桌面用的原生。每個幾何缺陷都要修兩次，兩邊也可能慢慢長得不一樣。',
+      why: '決定「Web 版是穩定舊版、並行產品，還是要走入歷史」。',
+      options: [
+        { key: 'A', label: '凍結功能、只修缺陷；新功能只進桌面原生版', desc: '最務實：Web 版繼續可用，但不再追新功能。', recommended: true },
+        { key: 'B', label: '雙軌維護，每個幾何缺陷修兩次', desc: '對 Web 使用者最友善，但長期成本最高。' },
+        { key: 'C', label: '逐步淘汰 Web 版，專注桌面與 CLI/MCP', desc: '資源最集中，但對現有 Web 使用者影響最大。' }
+      ]
+    },
+    {
+      id: 'commit',
+      title: 'M1 的程式碼要不要先 commit？',
+      plain: '目前 18 個新檔案／資料夾都還沒進版控（未 commit），誤刪就沒了；而且目前狀態是「未驗收」。',
+      why: '決定「要不要留一個可回溯的點」。',
+      options: [
+        { key: 'A', label: '先 commit 一個標明「M1 實作、未驗收」的 commit，M1b 修正另開 commit', desc: '保留回溯點，也讓「未驗收」留在歷史裡。', recommended: true },
+        { key: 'B', label: '等 M1b 完成再一次 commit', desc: '歷史乾淨，但這幾天的工作完全沒有備份。' },
+        { key: 'C', label: '不 commit，留在工作區', desc: '風險最高。' }
+      ]
+    },
+    {
+      id: 'native-ci',
+      title: '原生程式碼的 CI 什麼時候上線？',
+      plain: '現在 push 前的檢查（prepush）完全不跑 Rust；三個現有 workflow 也都沒有 cargo。原生程式碼壞了，要等到有人手動編譯才知道。',
+      why: '決定「Rust 端的回歸什麼時候開始被自動擋下來」。',
+      options: [
+        { key: 'A', label: '現在就建（Windows 跑 cargo test，三平台 cargo check）', desc: '最快擋住回歸；三平台檢查可提早發現只寫了 Windows 的程式碼。', recommended: true },
+        { key: 'B', label: '等 M2 有對照測試再一起建', desc: '少做一次，但 M1b 的修正這幾天沒有 CI 保護。' },
+        { key: 'C', label: '只在本地跑，不上 CI', desc: '省 CI 時間，但回歸只能靠人記得跑。' }
+      ]
+    }
+  ];
+
+  var TODO = [
+    { t: '失效安全與真雙寫', d: '原生不可用就全程退回 WASM；init／setLocale／setBlobs／addBlob 兩邊都送，答案以 WASM 為準。', tag: 'block' },
+    { t: '型別還原鐵律', d: 'Map 與純物件要能區分、undefined 不再變成保留型別、3.0 不再變成整數；補上值域黃金向量。', tag: 'block' },
+    { t: 'craft-host 修正', d: 'job 執行中可取消（不再被全域鎖卡住）、常駐 worker 崩潰後重生、setBlobs／retainParts 同步到 host、記憶體探針隨回應附帶、先回覆再替換、常駐 worker 取消命令。', tag: 'block' },
+    { t: '協定補強', d: '回應 id 兩端比對、錯誤加結構化 code／params、進度框規格、大框寫入不得死鎖。', tag: 'norm' },
+    { t: '桌面接線與打包', d: '開發與建置時把 craft-worker.exe 與 OCCT DLL 放到桌面程式旁邊，安裝包納入，release CI 驗證。', tag: 'block' },
+    { t: '真實桌面殼層量測', d: '在實機視窗量 10 萬三角形往返延遲（200 次取中位數與 P95），數據寫進 DEV_LOG。', tag: 'norm' },
+    { t: '原生測試進 CI', d: '新增 native-ci.yml：Windows 跑 cargo fmt／clippy／test，三平台 cargo check；6.5 分鐘基準改為手動開啟。', tag: 'norm' },
+    { t: '補齊 M1 Go/No-Go', d: '以真實 B-spline 布林驅動熱替換、崩潰注入、job 執行中取消、殺死 host 後孤兒行程為 0。', tag: 'norm' }
+  ];
+
+  var STORE_KEY = '3dcraft-m1b-choices-v1';
+  var state = {};
+
+  function el(tag, attrs, children) {
+    var node = document.createElement(tag);
+    if (attrs) Object.keys(attrs).forEach(function (k) {
+      if (k === 'html') node.innerHTML = attrs[k];
+      else if (k === 'text') node.textContent = attrs[k];
+      else if (k === 'class') node.className = attrs[k];
+      else node.setAttribute(k, attrs[k]);
+    });
+    (children || []).forEach(function (c) { if (c) node.appendChild(c); });
+    return node;
+  }
+
+  var CHECK = '<svg viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="M3.2 8.6l3 3 6.6-7" stroke="#fff" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/></svg>';
+
+  function load() {
+    try { var raw = localStorage.getItem(STORE_KEY); if (raw) state = JSON.parse(raw) || {}; } catch (e) { state = {}; }
+  }
+  function save() {
+    try { localStorage.setItem(STORE_KEY, JSON.stringify(state)); } catch (e) { /* 檔案模式可能停用儲存，忽略 */ }
+  }
+
+  function buildQuestions() {
+    var host = document.getElementById('questions');
+    host.innerHTML = '';
+    QUESTIONS.forEach(function (q, i) {
+      var card = el('section', { class: 'card', id: 'q-' + q.id, 'aria-labelledby': 't-' + q.id });
+      var head = el('div', { class: 'q-head' }, [
+        el('div', { class: 'q-num', text: String(i + 1) }),
+        el('h3', { class: 'q-title', id: 't-' + q.id, text: q.title })
+      ]);
+      card.appendChild(head);
+      card.appendChild(el('p', { class: 'q-plain', html: q.plain }));
+      if (q.why) card.appendChild(el('p', { class: 'q-why', text: q.why }));
+
+      var opts = el('div', { class: 'opts', role: 'radiogroup', 'aria-labelledby': 't-' + q.id });
+      q.options.forEach(function (o) {
+        var label = el('span', { class: 'label', html: o.label + (o.recommended ? '<span class="badge">建議</span>' : '') });
+        var btn = el('button', {
+          class: 'opt', type: 'button', role: 'radio', 'aria-checked': 'false', 'data-q': q.id, 'data-k': o.key
+        }, [
+          el('span', { class: 'dot', html: CHECK }),
+          el('span', {}, [label, el('span', { class: 'desc', text: o.desc })])
+        ]);
+        btn.addEventListener('click', function () { choose(q.id, o.key); });
+        opts.appendChild(btn);
+      });
+      card.appendChild(opts);
+      card.appendChild(el('div', { class: 'chosen-note', 'data-note': q.id }));
+      host.appendChild(card);
+    });
+  }
+
+  function buildTodo() {
+    var host = document.getElementById('todo');
+    host.innerHTML = '';
+    TODO.forEach(function (t, i) {
+      host.appendChild(el('div', { class: 'todo-row' }, [
+        el('div', { class: 'n', text: String(i + 1).padStart(2, '0') }),
+        el('div', {}, [el('span', { class: 't', text: t.t }), el('span', { class: 'd', text: t.d })]),
+        el('span', { class: 'tag ' + t.tag, text: t.tag === 'block' ? '阻斷開機或 M2' : '一般' })
+      ]));
+    });
+  }
+
+  function choose(qid, key) {
+    state[qid] = key;
+    save();
+    render();
+  }
+
+  function findOption(q, key) {
+    for (var i = 0; i < q.options.length; i++) if (q.options[i].key === key) return q.options[i];
+    return null;
+  }
+
+  function render() {
+    var answered = 0;
+    QUESTIONS.forEach(function (q) {
+      var key = state[q.id];
+      var opt = key ? findOption(q, key) : null;
+      if (opt) answered += 1;
+      var card = document.getElementById('q-' + q.id);
+      if (card) card.classList.toggle('answered', !!opt);
+      var btns = document.querySelectorAll('.opt[data-q="' + q.id + '"]');
+      Array.prototype.forEach.call(btns, function (b) {
+        b.setAttribute('aria-checked', b.getAttribute('data-k') === key ? 'true' : 'false');
+      });
+      var note = document.querySelector('.chosen-note[data-note="' + q.id + '"]');
+      if (note) {
+        if (opt) {
+          note.innerHTML = '你的選擇：<b>' + opt.key + '. ' + opt.label + '</b>' + (opt.recommended ? '（與建議一致）' : '（與建議不同：建議是 ' + recommendedKey(q) + '）');
+        } else {
+          note.textContent = '';
+        }
+      }
+    });
+    document.getElementById('count').textContent = '已選 ' + answered + ' / ' + QUESTIONS.length;
+    document.getElementById('bar').style.width = (answered / QUESTIONS.length * 100) + '%';
+    document.getElementById('out').textContent = summaryText();
+    var dock = document.getElementById('dock-text');
+    if (answered === 0) dock.textContent = '尚未選擇；可直接按「全部採納建議」';
+    else if (answered < QUESTIONS.length) dock.textContent = '已選 ' + answered + ' / ' + QUESTIONS.length + '，還有 ' + (QUESTIONS.length - answered) + ' 題';
+    else dock.textContent = '10 題都選好了，可以複製貼回';
+  }
+
+  function recommendedKey(q) {
+    for (var i = 0; i < q.options.length; i++) if (q.options[i].recommended) return q.options[i].key;
+    return '';
+  }
+
+  function summaryText() {
+    var lines = ['3D-Craft M1 收尾與後續：我的選擇（' + new Date().toLocaleString('zh-TW', { hour12: false }) + '）'];
+    QUESTIONS.forEach(function (q, i) {
+      var opt = state[q.id] ? findOption(q, state[q.id]) : null;
+      lines.push((i + 1) + '. ' + q.title);
+      lines.push(opt ? ('   → ' + opt.key + '. ' + stripTags(opt.label) + (opt.recommended ? '（建議）' : '（非建議）')) : '   → 未選（請照建議）');
+    });
+    return lines.join('\n');
+  }
+
+  function stripTags(s) { return s.replace(/<[^>]+>/g, ''); }
+
+  function acceptAll() {
+    QUESTIONS.forEach(function (q) { state[q.id] = recommendedKey(q); });
+    save();
+    render();
+  }
+  function resetAll() {
+    state = {};
+    save();
+    render();
+  }
+
+  function copy() {
+    var text = summaryText();
+    var done = function () {
+      var c = document.getElementById('copied');
+      c.classList.add('on');
+      setTimeout(function () { c.classList.remove('on'); }, 1800);
+    };
+    if (navigator.clipboard && navigator.clipboard.writeText) {
+      navigator.clipboard.writeText(text).then(done, function () { fallbackCopy(text, done); });
+    } else {
+      fallbackCopy(text, done);
+    }
+  }
+  function fallbackCopy(text, done) {
+    var ta = document.createElement('textarea');
+    ta.value = text;
+    ta.style.position = 'fixed';
+    ta.style.opacity = '0';
+    document.body.appendChild(ta);
+    ta.select();
+    try { document.execCommand('copy'); done(); } catch (e) { /* 手動選取 */ }
+    document.body.removeChild(ta);
+  }
+
+  load();
+  buildQuestions();
+  buildTodo();
+  render();
+
+  document.getElementById('accept-all').addEventListener('click', acceptAll);
+  document.getElementById('reset-all').addEventListener('click', resetAll);
+  document.getElementById('copy').addEventListener('click', copy);
+  document.getElementById('copy2').addEventListener('click', copy);
+  document.getElementById('jump').addEventListener('click', function () {
+    document.getElementById('summary').scrollIntoView({ behavior: 'smooth', block: 'start' });
+  });
+})();
+</script>
+</body>
+</html>

@@ -26,6 +26,7 @@
     "comlink": "^4.4.2",
     "jpeg-js": "^0.4.4",
     "libcascade": "3.0.2",
+    "msgpackr": "^1.11.2",
     "pdfjs-dist": "^6.5.438",
     "react": "^19.3.0",
     "react-dom": "^19.3.0"

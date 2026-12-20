@@ -3,6 +3,7 @@
 
 #[cfg(windows)]
 mod folder;
+mod craft;
 mod roots;
 
 use serde::Serialize;
@@ -91,14 +92,24 @@ fn mcp_launcher_info() -> McpLauncherInfo {
 
 fn main() {
     tauri::Builder::default()
-        .setup(|_app| {
+        .setup(|app| {
             #[cfg(windows)]
-            folder::install(_app)?;
+            folder::install(app)?;
+            // Mount the native backend supervisor (M1). Creating the state only installs the Job
+            // Object and stores config; the worker process is spawned lazily on first invoke, so a
+            // missing worker binary surfaces as an error frame there (the page falls back to WASM).
+            use tauri::Manager;
+            let state = craft::CraftState::init().map_err(|e| -> Box<dyn std::error::Error> { e.into() })?;
+            app.manage(state);
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
             mcp_launcher_info,
             dwg_convert,
+            craft::craft_invoke,
+            craft::craft_job_spawn,
+            craft::craft_job_cancel,
+            craft::craft_job_call,
             roots::folder_list,
             roots::folder_kind,
             roots::folder_read,

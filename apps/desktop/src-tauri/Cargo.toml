@@ -12,6 +12,9 @@ tauri-build = { version = "2", features = [] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 tauri = { version = "2", features = [] }
+craft-host = { path = "../../../native/crates/craft-host" }
+craft-protocol = { path = "../../../native/crates/craft-protocol" }
+rmpv = { version = "1", features = ["with-serde"] }
 
 # the versions tauri itself uses (the folder of an opened file, ADR 0277)
 [target.'cfg(windows)'.dependencies]

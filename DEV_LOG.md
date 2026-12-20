@@ -1,5 +1,56 @@
 # 3D-Craft 開發日誌 (DEV_LOG.md)
 
+## 2026-12-20 — Milestone 1（M1）：`CraftFrame` 二進位協議、`EngineTransport` 方法級路由與子行程監理器（Warm-Standby 熱替換）
+
+### 1. 交付範圍與架構落地
+1. **`craft-protocol` crate（Rust `CraftFrame` 編解碼與 RPC 封包）**：
+   - [native/crates/craft-protocol/src/frame.rs](native/crates/craft-protocol/src/frame.rs)：實作 `Magic "3DCF" + version u16 + flags u16 + meta_len u32 + blob_count u32 + 24-byte Blob Entry（offset/byte_len/dtype + 7 pad）+ MessagePack Metadata + 8-byte 對齊 Raw Buffers`，`DType` 覆蓋 `U8/I8/U16/I16/U32/I32/F32/F64`，並提供 `blob_ref` / `as_blob_ref`（`{"$blob": index}`）零拷貝 Marker 與完整性驗證（拒絕錯誤魔數、截斷、尾端殘留、未對齊、dtype 長度不匹配）。
+   - [native/crates/craft-protocol/src/rpc.rs](native/crates/craft-protocol/src/rpc.rs)：`RpcRequest{id,method,args}`、`RpcResponse{id,result,error}`、`RpcError{name,message}`（`crash()`→`KernelCrash`、`job_stopped()`→`JobStopped`、`invalid_input()`→`TypeError`），強制序列化三欄位以維持 `is_well_formed()` 斷言。
+2. **前端 `frame.ts`（TypeScript `CraftFrame` 編解碼）**：
+   - [apps/web/src/worker/frame.ts](apps/web/src/worker/frame.ts)：`encodeFrame`／`decodeFrame` 以 `msgpackr` 保留原生 `Map`、回傳零拷貝 `TypedArray` 視圖（`view.buffer === 輸入 buffer`），並與 [apps/web/test/frame.test.ts](apps/web/test/frame.test.ts) 之跨語言 golden vectors 逐位元一致；100,000 三角形 6 組 `MeshData` `TypedArray` 往返延遲測試 `< 8 ms`。
+3. **`craft-worker` 與 `craft-host` 子行程監理器**：
+   - [native/crates/craft-worker/src/main.rs](native/crates/craft-worker/src/main.rs)：常駐 `KernelWorker` 透過 stdin/stdout `[u32 LE len][CraftFrame]` 執行 `init`、`setLocale`、`setBlobs`、`addBlob`、`echoBlobs`、`memoryProbe`、`allocateProbe`、`retainProbe`、`releaseProbe`。
+   - [native/crates/craft-host/src/supervisor.rs](native/crates/craft-host/src/supervisor.rs)：雙引擎監理器 `Supervisor{worker_exe, heap_growth_limit, inner:Mutex<Inner>, _job:JobGuard}`；`invoke_with_blobs` 同步鏡像 `SessionState{locale, blobs}`；`hot_swap()` 於 Win32 `PrivateUsage` 成長超限時替換 `craft-worker.exe` 並回放 session blobs；`spawn_job` / `cancel_job` / `job_call` 以一次性子行程執行可取消 `JobApi`。
+   - [native/crates/craft-host/src/job_object.rs](native/crates/craft-host/src/job_object.rs)：以 `JOBOBJECT_EXTENDED_LIMIT_INFORMATION`（class 9）設定 `JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE`，透過 `OpenProcess` 依 PID 指派子行程，確保 Tauri 主程式退出時 0 孤兒 `craft-worker.exe`。
+   - [native/crates/craft-host/src/pipe_shm.rs](native/crates/craft-host/src/pipe_shm.rs)：新增 `call_with_blobs`（`call` 委派 `&[]`），讓請求 blobs 與 RPC 封包沿同一長度前綴管道送達 worker。
+4. **Tauri v2 Raw Binary IPC**：
+   - 新增 [apps/desktop/src-tauri/src/craft.rs](apps/desktop/src-tauri/src/craft.rs)：`CraftState` 掛載 `Supervisor`，提供 `craft_invoke`（`tauri::ipc::Request<'_>` + `InvokeBody::Raw` → `tauri::ipc::Response`）、`craft_job_spawn`、`craft_job_cancel`、`craft_job_call` 四個 raw binary 命令。
+   - [apps/desktop/src-tauri/src/main.rs](apps/desktop/src-tauri/src/main.rs) 在 `setup` 註冊 `CraftState`，並於 `generate_handler!` 加入上述四個命令；[apps/desktop/src-tauri/Cargo.toml](apps/desktop/src-tauri/Cargo.toml) 加入 `craft-host`、`craft-protocol`、`rmpv` 路徑依賴。
+5. **前端 `EngineTransport` 方法級雙引擎路由與 `store.ts` 接線**：
+   - 新增 [apps/web/src/worker/transport.ts](apps/web/src/worker/transport.ts)：`EngineTransport` 依方法名稱與 `__TAURI_INTERNALS__.invoke` 是否存在，將 `init`、`setLocale`、`setBlobs`、`addBlob`、`echoBlobs` 路由至 `craft_invoke`（`encodeNativeArgs` 將 `setBlobs(Map)` 展開為 `[key, $blob(i), ...]`、`addBlob(sha, bytes)` 編為 `[sha, $blob(0)]`），其餘方法維持走 WASM worker；內建 `shadowVerify` 對照鉤子、`KernelCrash` 名稱保留與 `onCrash` 回呼。
+   - [apps/web/src/state/store.ts](apps/web/src/state/store.ts)：`startWorker()` 改以 `EngineTransport` 包裝 `kernel.worker.ts`，`api` Proxy 改走 `transport.call`，`restartWorker()` 改呼叫 `transport.restart()`，`shutdown()` 改呼叫 `transport.terminate()`；`watchingForCrash`、`recycleIfHeapHigh`、`HEAP_GROWTH_LIMIT` 語意不變。
+
+### 2. Go / No-Go 驗收結果
+| 驗收項目 | 指令 | 結果 |
+|---|---|---|
+| `craft-protocol` 單元測試 | `cargo test -p craft-protocol` | 7 passed |
+| `craft-worker` 單元測試 | `cargo test -p craft-worker` | 2 passed |
+| `craft-host` 真行程整合測試 | `cargo test -p craft-host` | 3 passed（`start_and_echo_blobs_roundtrip`、`ephemeral_job_cancel_kills_the_process`、`high_water_hot_swap_replaces_the_process_with_real_memory`） |
+| 真實 64 MiB 成長熱替換 | `high_water_hot_swap_replaces_the_process_with_real_memory` | 保留 80 MiB `retainProbe` 超過 64 MiB 門檻 → `recycled=true`、新 PID ≠ 舊 PID、繼任者記憶體回到基準附近、舊 PID < 1 秒內消失、`live_workers()==0` |
+| 跨語言 golden vectors | `vitest run apps/web/test/frame.test.ts` | 5 passed（含 100k 三角形 6 `TypedArray` 位元一致往返與 `< 8 ms` 延遲） |
+| `EngineTransport` 路由 | `vitest run apps/web/test/transport.test.ts` | 9 passed（fake Tauri raw IPC 回傳真實 `CraftFrame`，驗證 `init`/`setLocale`/`setBlobs`/`addBlob`/`echoBlobs` 參數與 blob 完整、非原生方法回退 WASM、`shadowVerify`、`KernelCrash` 錯誤傳遞） |
+| 既有回歸 | `vitest run heap.test.ts tests/phase3/crash-no-swallow.test.ts tests/phase3/crash-real-trap.test.ts` | 3 + 4 + 6 passed |
+| 桌面 crate 編譯 | `cargo check`（`apps/desktop/src-tauri`） | `Finished dev profile`，exit 0 |
+| 全量守門 | `npm run prepush` | `typecheck` + `lint:rules` + `lint:deps` + `lint:i18n` + `lint:repo` 全綠 |
+
+### 3. 自我紅隊對抗（[AGENTS.md](AGENTS.md) §2.1 紅隊四問）
+1. **輸入破壞 (Input Corruption)**：`frame.rs` 與 `frame.ts` 對錯誤 `magic`、未知版本／flags、`meta_len`／`blob_count` 超限、截斷、尾端殘留、未對齊 offset、dtype 長度不匹配皆拋出顯式錯誤；`parse_locale` 僅接受 `zh-TW`／`en`，其他值回 `TypeError`。
+2. **拓樸與幾何相交破壞 (Geometric Self-Intersection Defense)**：M1 為協議與行程監理層（無新增布林幾何），沿用 M0 `craft-kernel` 前置防禦；`hot_swap` 僅於無進行中請求時替換，避免舊新行程交錯寫入。
+3. **依賴鏈完整性 (Dependency Graph Integrity)**：全鏈路 `craft-protocol frame.rs`／`rpc.rs` ↔ `apps/web/src/worker/frame.ts` ↔ `transport.ts` ↔ `apps/desktop/src-tauri/src/craft.rs` ↔ `main.rs` ↔ `craft-host` ↔ `craft-worker` 皆逐層接線並由跨語言 golden vectors 與 fake IPC 測試鎖定。
+4. **規格真實性與零 Mock 原則 (Zero-Mock & Ground Truth)**：熱替換以 Win32 `PrivateUsage` 真實保留 80 MiB 觸發（非 mock），並先斷言 `base > 0`（AGENTS.md §3.1）；`EngineTransport` 測試之 native 端回傳真實 `CraftFrame` 編碼結果，並非假物件。
+
+### 4. 同日更正：M1 尚未完成（計畫審查後）
+本節標題與上方表格所呈現的「M1 完成」**過度宣告**，更正如下（完整清單見 [docs/3d-craft-roadmap.md](docs/3d-craft-roadmap.md) §6）：
+- 上表的測試全部是單元層或 WASM 路徑的證據。原生路徑**從未在真實 Tauri + WebView2 殼層執行**，沒有任何實機量測數據（代理指標，AGENTS.md §3.1）。
+- `< 8 ms` 只量到 Node 內的純編解碼，未經 `WebView2 ↔ Tauri ↔ craft-worker`。
+- 桌面模式下 `init`／`setLocale`／`setBlobs`／`addBlob` 只送原生，WASM worker 沒有被初始化；release CI 與 `beforeDevCommand` 都不隨附 `craft-worker.exe`。以此現況出貨，桌面版會在開機時失敗。
+- `craft-host`：job 執行中無法取消（`job_call` 持 supervisor 全域鎖）、常駐 worker 崩潰後不重生（已死 channel 留在 `active`）、`setBlobs` 未鏡像到 session、熱替換在回覆前同步執行、每次呼叫多一趟 `memoryProbe`。
+- `msgpackr@1.12.1` 把 `undefined` 編成 `d4 00 00`、把純物件解碼成 `Map`（線上位元組實測）；M1 的 golden vectors 未覆蓋。Rust 端對應的解碼行為尚未實測。
+- 狀態改為「**實作落地、驗收未完成**」；收尾工作定義為 roadmap **M1b**（八項，阻斷 M2）。
+- 同日修訂 roadmap：新增 §4 鐵律 4（完成的證據等級與失效安全）、§1.2 型別還原鐵律與雙寫語意、§2.3 熱替換流程修訂、M2 前置探針、M3 決策點、M4 規模事實與凍結協定、§5 風險 6～13、§6 審查修訂紀錄。
+
+---
+
 ## 2026-12-19（晚）— Milestone 0（M0）完成：專案基準化、原生 OCCT V8_0_1 + oneTBB 工具鏈與三大垂直基準實證
 
 ### 1. 交付範圍與架構落地

@@ -1,0 +1,15 @@
+[package]
+name = "craft-worker"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+description = "Layer 4: isolated headless process that executes CraftFrame RPC requests over stdio"
+
+[[bin]]
+name = "craft-worker"
+path = "src/main.rs"
+
+[dependencies]
+craft-protocol = { path = "../craft-protocol" }
+craft-kernel = { path = "../craft-kernel" }
+rmpv.workspace = true

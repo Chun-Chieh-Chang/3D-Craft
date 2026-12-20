@@ -1,8 +1,11 @@
 [workspace]
 resolver = "2"
 members = [
+  "crates/craft-protocol",
   "crates/craft-occt-sys",
   "crates/craft-kernel",
+  "crates/craft-worker",
+  "crates/craft-host",
 ]
 
 [workspace.package]
@@ -14,3 +17,6 @@ publish = false
 cmake = "0.1"
 cxx = "1.0"
 cxx-build = "1.0"
+rmp-serde = "1"
+rmpv = { version = "1", features = ["with-serde"] }
+serde = { version = "1", features = ["derive"] }

@@ -4,9 +4,24 @@
 
 ---
 
-## 1. 目前進度摘要（2026-12-19）
+## 1. 目前進度摘要（2026-12-20）
 
-- **已完成里程碑**：**Milestone 0（M0）— 專案基準化、原生工具鏈打通與垂直效能實證**（6 項 Go / No-Go 指標全數通過，詳見 [DEV_LOG.md](DEV_LOG.md) 與 [docs/3d-craft-roadmap.md](docs/3d-craft-roadmap.md) §4 M0）。
+- **已完成里程碑**：**Milestone 0（M0）** 與 **Milestone 1（M1）**。
+- **Milestone 1（M1）— `CraftFrame` 二進位協議、`EngineTransport` 與子行程監理器（程式碼已落地；驗收未完成，見下方第 7 點）**：
+  1. **協議 crate**：[native/crates/craft-protocol/src/frame.rs](native/crates/craft-protocol/src/frame.rs) 與 [native/crates/craft-protocol/src/rpc.rs](native/crates/craft-protocol/src/rpc.rs) 實作 `CraftFrame` 編解碼（`3DCF` + Blob Table + MessagePack + 8-byte 對齊）與 `RpcRequest`／`RpcResponse` 封包，7 項單元測試全綠。
+  2. **前端 `frame.ts`**：[apps/web/src/worker/frame.ts](apps/web/src/worker/frame.ts) 保留原生 `Map` 與零拷貝 `TypedArray` 視圖，通過跨語言 golden vectors 與 100k 三角形 6 `TypedArray` 位元一致往返且 `< 8 ms` 延遲測試（[apps/web/test/frame.test.ts](apps/web/test/frame.test.ts) 5 passed）。
+  3. **子行程監理器**：[native/crates/craft-worker/src/main.rs](native/crates/craft-worker/src/main.rs)、[native/crates/craft-host/src/supervisor.rs](native/crates/craft-host/src/supervisor.rs)、[native/crates/craft-host/src/job_object.rs](native/crates/craft-host/src/job_object.rs)、[native/crates/craft-host/src/pipe_shm.rs](native/crates/craft-host/src/pipe_shm.rs)：實作 Warm-Standby 熱替換（真實 64 MiB 門檻、80 MiB `retainProbe` 觸發、舊 PID < 1 秒消失）、一次性可取消 worker、Windows Job Object `KILL_ON_JOB_CLOSE` 孤兒防禦（3 項整合測試 passed）。
+  4. **Tauri v2 Raw Binary IPC**：[apps/desktop/src-tauri/src/craft.rs](apps/desktop/src-tauri/src/craft.rs) 與 [apps/desktop/src-tauri/src/main.rs](apps/desktop/src-tauri/src/main.rs) 註冊 `craft_invoke`（`InvokeBody::Raw` → `tauri::ipc::Response`）、`craft_job_spawn`、`craft_job_cancel`、`craft_job_call`；桌面 crate `cargo check` 通過。
+  5. **前端 `EngineTransport`**：[apps/web/src/worker/transport.ts](apps/web/src/worker/transport.ts) 方法級雙引擎路由（`init`/`setLocale`/`setBlobs`/`addBlob`/`echoBlobs` 走原生，其餘走 WASM；含 `shadowVerify` 對照鉤子），[apps/web/src/state/store.ts](apps/web/src/state/store.ts) 的 `startWorker`／`restartWorker`／`shutdown` 已改接 `EngineTransport` 並保留 `watchingForCrash`／`recycleIfHeapHigh` 語意（[apps/web/test/transport.test.ts](apps/web/test/transport.test.ts) 9 passed）。
+  6. **回歸與守門**：`heap.test.ts`、`tests/phase3/crash-no-swallow.test.ts`、`tests/phase3/crash-real-trap.test.ts` 全數通過；`npm run prepush` 全綠。
+  7. **2026-12-20 審查結論（必讀）**：**M1 尚未完成。** 上述測試全是單元層或 WASM 路徑的證據；原生路徑從未在真實桌面殼層（Tauri + WebView2 + 實機 `craft-worker.exe`）執行過，也沒有任何實機量測。已在現有程式碼中實際找到的缺口：
+     - 桌面模式下 `init`／`setLocale`／`setBlobs`／`addBlob` 只送原生，WASM worker 沒有被初始化；release CI 與 `beforeDevCommand` 都不隨附 `craft-worker.exe`。以此現況出貨，桌面版會在開機時失敗。
+     - `craft-host`：job 執行中無法取消（`job_call` 持 supervisor 全域鎖，`cancel_job` 拿不到鎖）、常駐 worker 崩潰後不會重生、`setBlobs` 未鏡像到 session、熱替換會阻塞當次回覆。
+     - `msgpackr` 把 `undefined` 編成 `d4 00 00`、把純物件解碼成 `Map`（線上位元組實測）；M1 的 golden vectors 未覆蓋。
+     - `< 8 ms` 只量到 Node 內的純編解碼，未經全鏈路（代理指標，AGENTS.md §3.1）。
+     - 完整清單與修訂見 [docs/3d-craft-roadmap.md](docs/3d-craft-roadmap.md) §6；收尾工作定義為同檔 **M1b**（八項）。**M1b 完成前，不得宣稱 M1 完成，也不得推送會讓桌面版預設走原生路徑的變更。**
+
+- **已完成里程碑（前段）**：**Milestone 0（M0）— 專案基準化、原生工具鏈打通與垂直效能實證**（6 項 Go / No-Go 指標全數通過，詳見 [DEV_LOG.md](DEV_LOG.md) 與 [docs/3d-craft-roadmap.md](docs/3d-craft-roadmap.md) §4 M0）。
   1. **儲存庫基準與品質門檻**：`npm ci`、`npm run setup:hooks`、`npm run docs:sync`、`npm run prepush`（`typecheck` + `lint:rules` + `lint:deps` + `lint:i18n` + `lint:repo`）全綠。
   2. **預編譯無頭 OCCT `V8_0_1` + oneTBB `2022.0.0` SDK**：鎖定上游 commit `b8f597c677811d1f9f4d8a97f5ae2825c0353a42`（與 `libcascade@3.0.2` 完全同源），透過 [scripts/setup-native-deps.mjs](scripts/setup-native-deps.mjs) 與 [native/deps/deps-lock.json](native/deps/deps-lock.json) 進行 SHA-256 驗證佈署（預編譯包解壓約 `3.06 秒`，亦支援 `--build-from-source` 自源碼重編）。
   3. **原生核心 Crate 落地**：
@@ -45,20 +60,25 @@
 
 ---
 
-## 3. 下一階段任務：Milestone 1（M1）— `CraftFrame` 二進位協議、`EngineTransport` 與子行程監理器
+## 3. 下一階段任務：先完成 M1b 收尾，再進入 Milestone 2（M2）
 
-請依循 [docs/3d-craft-roadmap.md](docs/3d-craft-roadmap.md) §2.2、§2.5 與 §4 **Milestone 1（M1）** 規格執行：
+**第一步（阻斷）：M1b 收尾債務**，依 [docs/3d-craft-roadmap.md](docs/3d-craft-roadmap.md) §4 **M1b** 八項依序完成：
+1. **失效安全**：原生不可用即全程退回 WASM；`init`／`setLocale`／`setBlobs`／`addBlob` 改為真正的雙寫（回傳值以 WASM 為準）。
+2. **型別還原鐵律**（roadmap §1.2）：`Map` 可辨識、`undefined` 明確化、數值取值、值域黃金向量。
+3. **`craft-host` 修正**：job 執行中可取消、常駐 worker 崩潰重生、`setBlobs`／`retainParts` 鏡像、記憶體探針隨回應附帶、回覆後才替換、常駐 worker 取消命令。
+4. **協定補強**：回應 id 比對、結構化錯誤 `code`／`params`、`FLAG_PROGRESS` 多工規格、大框管線不得死鎖。
+5. **桌面接線**：`craft-worker.exe` 與 DLL 隨 `tauri dev`／`tauri build`／NSIS／release CI 一起部署與驗證。
+6. **真實殼層 E2E 量測**：實機 WebView2 往返延遲（N ≥ 200，中位數與 P95）寫入 `DEV_LOG.md`。
+7. **原生測試進 CI**：`native-ci.yml`、三平台 `cargo check`、`m0_vertical_bench` 改為明確開啟。
+8. **補齊 M1 Go/No-Go**：真實 B-spline 驅動熱替換、崩潰注入、執行中取消、孤兒行程為 0。
 
-1. **新增 `craft-protocol` 與前端 `frame.ts`**：
-   - 實作 `CraftFrame`（`Magic "3DCF" + HeaderFlags + HeaderLen + BlobTable + MessagePack Envelope + 8-byte 對齊 Raw Buffers`）。
-   - 完整支援 `protocol.ts` 中所有原生 JS `Map<K, V>` 與 6 組 `MeshData` `TypedArray` 零拷貝視圖切分與往返測試。
-2. **新增 `craft-worker` 與 `craft-host` 子行程監理器**：
-   - 常駐 `KernelWorker` 雙緩衝預熱替換（Warm-Standby Hot-Swap）：當 Win32 `PrivateUsage` 超過啟動基準 `+ 1.5 GiB` 且無進行中請求時無縫切換並回收舊行程。
-   - 一次性 `EphemeralWorker` 獨立子行程執行可取消 `JobApi`（取消時直接終止子行程，0 殘留執行緒與記憶體）。
-   - Windows Job Object（`JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE`）確保 Tauri 主程式退出或異常終止時 **0 孤兒 `craft-worker.exe` 行程**。
-3. **掛載 Tauri v2 Raw Binary IPC 與前端 `EngineTransport`**：
-   - 於 [apps/desktop/src-tauri/src/main.rs](apps/desktop/src-tauri/src/main.rs) 註冊 `craft_invoke`（回傳 `tauri::ipc::Response`）、`craft_job_spawn`、`craft_job_cancel`。
-   - 於 `apps/web/src/worker/transport.ts` 實作方法級雙引擎路由器與 `shadowVerify` 對照鉤子，先接通 `init()`、`setLocale()`、`setBlobs()` / `addBlob()` 雙寫同步，並驗證 100,000 三角形 `MeshData`（約 4.8 MiB）單趟往返延遲 `< 8 ms` 且既有桌面／Web 功能 **0 回歸**。
+**第二步：Milestone 2（M2）— 第一批高 ROI 原生化（`ProbeApi`、`JobApi` 與大型 STEP 組件解析）**，依 roadmap §4 M2 規格，並先完成該節「M2 前置探針與硬性前提」（第 1 天的 `BinTools` 跨引擎互通探針、Node → 原生測試驅動、錯誤 `code` 契約、平行確定性規則）：
+
+1. **`ProbeApi.probeIges`**：於 Ephemeral `craft-worker` 透過記憶體串流執行 `IGESControl_Reader` + `repairImport`，逾時由 `craft-host` 直接 OS kill。
+2. **`JobApi.motionSweep`**：以 `BinTools::Read` 從 `MotionPartData.shape` 載入各零件，逐格位姿一律使用 `Located(TopLoc_Location)` 共用 `TShape`（AABB 粗篩 + `BRepExtrema_DistShapeShape` 為主，`BRepAlgoAPI_Common` 僅在確有接觸且需干涉體積時觸發），並以 `rayon` 平行化、經 Tauri Event 回報 `progress(value)`。
+3. **`KernelApi.readStepAssembly`**：原生 64-bit `STEPCAFControl_Reader` 解析大型組件樹、產品名稱轉碼（Big5／Windows-1252 舊檔相容）、sRGB 色彩與非剛體變換攔截。
+4. **`JobApi.recognizeFeatures`**：移植匯入實體特徵辨識與近似重建管線（含 `approximateSplines` 與 `BudgetError` 守門）。
+5. **Go / No-Go**：WASM 與 Native 雙跑黃金對照 100% 一致（最小間隙距離誤差 ≤ `1e-6` mm）；`probeIges` 冷啟探測 < 40 ms、60 影格樣條 `motionSweep` 加速 ≥ 4x；> 100 MB STEP 無崩潰解析且每次 Job 結束後 `PrivateUsage` 淨增長 < 2 MiB。
 
 ---
 

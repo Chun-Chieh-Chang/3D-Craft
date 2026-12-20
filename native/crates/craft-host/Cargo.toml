@@ -1,0 +1,10 @@
+[package]
+name = "craft-host"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+description = "Layer 4: child-process supervisor with warm-standby hot-swap, ephemeral job workers and OS-level orphan defense"
+
+[dependencies]
+craft-protocol = { path = "../craft-protocol" }
+rmpv.workspace = true

@@ -73,9 +73,9 @@
 
 ## 鎖定依賴（含跨平台可選套件）
 
-npm lock條目：227，其中production標記119、development標記108。此處按lockfile記錄，不等同本機安裝數或實際bundle包含數。
+npm lock條目：236，其中production標記129、development標記107。此處按lockfile記錄，不等同本機安裝數或實際bundle包含數。
 
-Cargo.lock：417個package條目（含本專案）；`native/Cargo.lock`：35個package條目。Rust授權未由lockfile提供，不能套用舊人工掃描結論。
+Cargo.lock：423個package條目（含本專案）；`native/Cargo.lock`：44個package條目。Rust授權未由lockfile提供，不能套用舊人工掃描結論。
 
 | npm套件 | 鎖定版本 | lockfile授權欄 | 分類 |
 |---|---|---|---|
@@ -85,6 +85,12 @@ Cargo.lock：417個package條目（含本專案）；`native/Cargo.lock`：35個
 | @jridgewell/sourcemap-codec | 1.6.0 | MIT | development |
 | @jridgewell/trace-mapping | 0.3.31 | MIT | development |
 | @modelcontextprotocol/sdk | 1.32.2 | MIT | production |
+| @msgpackr-extract/msgpackr-extract-darwin-arm64 | 3.0.7 | MIT | production／optional |
+| @msgpackr-extract/msgpackr-extract-darwin-x64 | 3.0.7 | MIT | production／optional |
+| @msgpackr-extract/msgpackr-extract-linux-arm | 3.0.7 | MIT | production／optional |
+| @msgpackr-extract/msgpackr-extract-linux-arm64 | 3.0.7 | MIT | production／optional |
+| @msgpackr-extract/msgpackr-extract-linux-x64 | 3.0.7 | MIT | production／optional |
+| @msgpackr-extract/msgpackr-extract-win32-x64 | 3.0.7 | MIT | production／optional |
 | @napi-rs/canvas | 1.2.1 | MIT | production／optional |
 | @napi-rs/canvas-android-arm64 | 1.2.1 | MIT | production／optional |
 | @napi-rs/canvas-darwin-arm64 | 1.2.1 | MIT | production／optional |
@@ -181,7 +187,7 @@ Cargo.lock：417個package條目（含本專案）；`native/Cargo.lock`：35個
 | csstype | 3.2.3 | MIT | development |
 | debug | 4.4.3 | MIT | production |
 | depd | 2.0.0 | MIT | production |
-| detect-libc | 2.1.2 | Apache-2.0 | development |
+| detect-libc | 2.1.2 | Apache-2.0 | production |
 | dunder-proto | 1.0.1 | MIT | production |
 | ee-first | 1.1.1 | MIT | production |
 | encodeurl | 2.0.1 | MIT | production |
@@ -246,9 +252,12 @@ Cargo.lock：417個package條目（含本專案）；`native/Cargo.lock`：35個
 | mime-db | 1.54.0 | MIT | production |
 | mime-types | 3.0.2 | MIT | production |
 | ms | 2.1.3 | MIT | production |
+| msgpackr | 1.12.1 | MIT | production |
+| msgpackr-extract | 3.0.7 | MIT | production／optional |
 | nanoid | 3.3.19 | MIT | development |
 | negotiator | 1.1.0 | MIT | production |
 | content-type | 2.1.0 | MIT | production |
+| node-gyp-build-optional-packages | 5.2.2 | MIT | production／optional |
 | object-assign | 4.1.1 | MIT | production |
 | object-inspect | 1.13.4 | MIT | production |
 | obug | 2.2.1 | MIT | development |

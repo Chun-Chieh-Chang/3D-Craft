@@ -1,0 +1,11 @@
+[package]
+name = "craft-protocol"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+description = "Layer 0: CraftFrame binary codec and RPC envelope shared by craft-host, craft-worker and the Tauri bridge"
+
+[dependencies]
+rmp-serde.workspace = true
+rmpv.workspace = true
+serde.workspace = true
