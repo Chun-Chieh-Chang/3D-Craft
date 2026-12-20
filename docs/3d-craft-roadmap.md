@@ -337,7 +337,7 @@ C++ 例外一旦穿透 `extern "C"` / `cxx` 邊界進入 Rust stack frame 即屬
 
 **階段目標**：打通 `React UI ↔ EngineTransport ↔ Tauri v2 Raw IPC ↔ craft-host ↔ craft-worker.exe` 全鏈路二進位通訊與高水位自動熱替換機制，且對現有桌面與網頁功能保持 **0 回歸**。
 
-> **狀態（2026-12-20 M1b 執行後）：修正已落地，原生整合測試全綠，真實殼層 E2E 仍受環境阻塞。** M1b 八項中第 1～5、7、8 項已完成（詳見下方各項標註與 `DEV_LOG.md` 2026-12-20 M1b 節）；第 6 項「真實 WebView2 殼層量測」在本機無法執行——建置出的 `desktop.exe` 在 Tauri 建立設定視窗時即卡在 wry/WebView2 環境建立（`setup` 鉤子從未執行、WebView2 無 renderer 行程、CDP 頁面 target 永遠空白），發生在 M1b 任何程式碼之前；量測腳本 `scripts/measure-desktop-e2e.mjs` 已就緒並會快速失敗回報此狀態。**第 6 項與 GitHub Actions 實際跑過之前，不得宣稱 M1 驗收完成。**
+> **狀態（2026-12-20 M1b 執行後）：修正已落地，原生整合測試全綠，真實殼層 E2E 仍受環境阻塞。** M1b 八項中第 1～5、7、8 項已完成（詳見下方各項標註與 `DEV_LOG.md` 2026-12-20 M1b 節）；第 6 項「真實 WebView2 殼層量測」在本機無法執行——建置出的 `desktop.exe` 卡在 **Tauri/tao 事件迴圈啟動**（`app.run()` 後沒有任何 `RunEvent`、`setup` 鉤子從未執行、WebView2 無 renderer 行程、CDP 頁面 target 永遠空白），以不含 M1b 程式碼的最小 Tauri 示範程式亦能重現，發生在 M1b 任何程式碼之前；量測腳本 `scripts/measure-desktop-e2e.mjs` 已就緒並會快速失敗回報此狀態。**第 6 項與 GitHub Actions 實際跑過之前，不得宣稱 M1 驗收完成。**
 
 #### 具體檔案改動點
 - **新增**：
@@ -358,7 +358,7 @@ C++ 例外一旦穿透 `extern "C"` / `cxx` 邊界進入 Rust stack frame 即屬
 
 #### Go / No-Go 量化驗收指標
 - [ ] **二進位傳輸效能**：100,000 三角形之 `MeshData`（6 組 TypedArray，共約 4.8 MiB）跨 `WebView2 ↔ Tauri ↔ craft-worker` 單趟往返總延遲 **< 8 ms**，前端還原之 `Float32Array` / `Uint32Array` / `Int32Array` 與 `Map` 內容逐位元一致。
-  — **真實殼層未實測（環境阻塞）**。已完成的替代證據：(a) Node 內純編解碼 `< 8 ms`，且 6 組 TypedArray 逐位元一致（`apps/web/test/frame.test.ts` 8 passed）；(b) host↔worker 管道實測（release worker，N=20）：1 MiB `echoBlobs` 往返中位數 **1.74 ms**（P95 4.08 ms），worker spawn+init 中位數 **23.49 ms**（P95 25.41 ms），待命行程 spawn 中位數 24.36 ms；(c) `scripts/measure-desktop-e2e.mjs` 已寫好（CDP 驅動真實殼層頁面、N=200、量 `memoryProbe` 小呼叫與 4.8 MiB `echoBlobs`），但本機建置的 `desktop.exe` 在 wry/WebView2 環境建立即掛起（Tauri `setup` 鉤子從未執行、無 renderer 行程），無法量到 WebView2↔Tauri 段。**4.8 MiB 資料量下 1.74 ms 的管道成本顯示 `< 8 ms` 應可達成，但 WebView2 段仍是未量測的未知數，依 §4 鐵律 4 不得以代理指標宣稱達標。**
+  — **真實殼層未實測（環境阻塞）**。已完成的替代證據：(a) Node 內純編解碼 `< 8 ms`，且 6 組 TypedArray 逐位元一致（`apps/web/test/frame.test.ts` 8 passed）；(b) host↔worker 管道實測（release worker，N=20）：1 MiB `echoBlobs` 往返中位數 **1.74 ms**（P95 4.08 ms），worker spawn+init 中位數 **23.49 ms**（P95 25.41 ms），待命行程 spawn 中位數 24.36 ms；(c) `scripts/measure-desktop-e2e.mjs` 已寫好（CDP 驅動真實殼層頁面、N=200、量 `memoryProbe` 小呼叫與 4.8 MiB `echoBlobs`），但本機建置的 `desktop.exe` 在 Tauri/tao 事件迴圈啟動即掛起（`app.run()` 後沒有任何 `RunEvent`、`setup` 鉤子從未執行、無 renderer 行程），無法量到 WebView2↔Tauri 段。**4.8 MiB 資料量下 1.74 ms 的管道成本顯示 `< 8 ms` 應可達成，但 WebView2 段仍是未量測的未知數，依 §4 鐵律 4 不得以代理指標宣稱達標。**
 - [ ] **真實高水位重啟驗證（非 Mock）**：在整合測試中將 `heap_growth_limit` 設為 `64 MiB`，驅動 `craft-worker` 連續執行真實 B-spline 布林直至 `PrivateUsage - base > 64 MiB`，驗證：
   1. 當次結果完整回傳；
   2. 新接班子行程 `PrivateUsage` 降至啟動基準（`< base + 16 MiB`）；
@@ -571,7 +571,7 @@ C++ 例外一旦穿透 `extern "C"` / `cxx` 邊界進入 Rust stack frame 即屬
 |---|---|---|
 | `undefined` 以 `d4 00 00` 上線、純物件變 `Map`、`3.0` 變整數 | **已以設計消除並鎖定**：TS `prepare`／Rust `restore_sentinels` 以 `$map`／`$undefined` 哨兵與數值型別還原，`undefined` 不再走保留 Ext | `frame.test.ts` 8 項（含 VECTOR3 值域黃金向量逐位元重編碼）、`frame.rs` 6 項 |
 | timestamp Ext 的 Rust 解碼 | **仍未以跨語言向量鎖定**（`Date` 仍交給 msgpackr timestamp Ext；M2 前補一組向量） | `frame.ts` 註解與現有測試 |
-| 真實 WebView2 往返延遲 | **仍阻塞**：本機 `desktop.exe` 卡在 wry/WebView2 環境建立（`setup` 從未執行、無 renderer）；腳本 `scripts/measure-desktop-e2e.mjs` 就緒 | 見 M1b 第 6 項與 `DEV_LOG.md` |
+| 真實 WebView2 往返延遲 | **仍阻塞**：本機 `desktop.exe` 卡在 Tauri/tao 事件迴圈啟動（`app.run()` 後沒有任何 `RunEvent`、`setup` 從未執行、無 renderer）；以最小 Tauri 示範程式重現，與 M1b 程式碼無關；腳本 `scripts/measure-desktop-e2e.mjs` 就緒 | 見 M1b 第 6 項與 `DEV_LOG.md` |
 | 行程 spawn 與 DLL 映射耗時 | **已實測**（release worker，N=20）：spawn+init 中位數 23.49 ms、P95 25.41 ms；待命 24.36 ms；1 MiB `echoBlobs` 1.74 ms | `native/crates/craft-host/examples/spawn_cost.rs`、`DEV_LOG.md` |
 | Job Object 在 host 被殺死時的清理 | **已實測**：`killing_the_host_leaves_no_worker` 強殺 helper host，worker 2 秒內消失 | `supervisor_integration.rs`（13 項全綠） |
 | GitHub Actions（`native-ci.yml`、release workflow 新步驟） | **尚未在 GitHub 上實際執行**（本地等價指令全綠） | 待推送後觀察首次 run |

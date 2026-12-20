@@ -46,7 +46,12 @@
   - CDP `/json` 只有一個 `type=page`、`url=""`、`title=""` 的 target，`Runtime.evaluate` 永遠不回應；
   - 卡點在 Tauri `setup()` 建立設定視窗的 `WebviewWindowBuilder::from_config(...).build()` → wry `create_environment`／`init_webview`，**早於 M1b 任何程式碼**（`CraftState::init`、`folder::install` 都尚未執行）。
 - **已排除**：sandbox 限制（`dangerouslyDisableSandbox` 結果相同）、profile 損壞（`%LOCALAPPDATA%\app.3dcraft.desktop\EBWebView` 為本日 11:43 首次建立，全新 profile 結果相同）、殘留 WebView2 行程（已全部清除）、環境變數（最小環境相同）、遠端偵錯參數、Vite 未啟動。
-- **可能方向（未證實）**：本機 WebView2 Runtime `159.0.4402.55` 與 wry `0.57.0` 的環境建立交握（wry `wait_with_pump` 等待 completion handler）在此機器上不完成；同機其他 WebView2 應用（LINE、SearchHost）有 renderer 正常運作。`wry` 0.57.1～0.58.2 changelog 無相關修正記載；`tauri` 最新穩定版為 `2.13.1`（本專案為 `2.12.1`），未嘗試升級（不在 M1b 範圍）。
+- **補充診斷（2026-12-20 12:12，與 M1b 程式碼無關）**：另建一個**最小 Tauri 示範程式**（`tauri.conf.json` 的 `windows: []`，setup 內才建立一個 WebView2 視窗；不含 `craft-host`、不含 `folder::install`、不含 M1b 任何程式碼）並以檔案追蹤每個階段，結果同樣：`Builder::build()` 成功，但 `app.run()` 之後**沒有收到任何 `RunEvent`（連 `Ready` 都沒有）**，`setup` 鉤子從未執行；同時獨立的計時執行緒仍每 2 秒寫入 tick，證明不是整個行程死結，而是 tao 事件迴圈在本機沒有發出 `NewEvents(Init)`。代表卡點在 **Tauri/tao 事件迴圈啟動**，不是 wry 的 WebView2 環境建立（原先說法據此修正），更不是 M1b 程式碼。
+  - 隔離實驗：以 Python `IsProcessInJob` 檢查，命令殼層的 Job Object 只有 `KILL_ON_JOB_CLOSE`（`LimitFlags=0x2000`），沒有 UI／行程數／記憶體限制；`CREATE_BREAKAWAY_FROM_JOB` 後子行程仍在 job 內，故此路徑無法排除 job，但 job 本身無限制。
+  - 對照實驗：同一殼層、同一 Job Object 內，Microsoft Edge（同為 Chromium 159）以 `--headless=new --dump-dom http://127.0.0.1:5391/` 成功輸出 380 KB DOM（`<title>3D-Builder</title>`），代表 Chromium renderer 在此環境可正常啟動；問題集中在 Tauri/tao 的事件迴圈與 WebView2 承載路徑。
+  - 依賴版本比對：wry `0.57.0` 與最新版 `0.58.2` 的 `create_environment`／`create_controller` 皆以 `webview2_com::wait_with_pump` 等待 completion handler，升級 wry 本身不會改變等待機制；本機 `tauri 2.12.1`（最新穩定 `2.13.1`）未升級（不在 M1b 範圍）。
+  - 所有臨時探針檔案（probe.conf.json、wv_probe、追蹤檔）已移除，工作樹乾淨。
+- **可能方向（未證實）**：本機 Tauri/tao 事件迴圈在遠端偵錯旗標或特定 WebView2 環境下不發出初始事件；同一台機器的其他 WebView2 應用（LINE、SearchHost）有 renderer 正常運作，但都是由使用者工作階段啟動，非本代理殼層。`wry` 0.57.1～0.58.2 changelog 無相關修正記載。
 - **交付狀態**：`scripts/measure-desktop-e2e.mjs` 已完成且會快速失敗回報上述狀態；待桌面殼層能在實機啟動後直接執行 `npm run measure:desktop-e2e -- --n 200 --warmup 10` 即可取得數據。**在取得真實殼層數據前，M1 Go/No-Go 的 `< 8 ms` 全鏈路門檻維持「未驗證」，不以管道 1.74 ms 或 Node 編解碼數據宣稱達標（AGENTS.md §3.1）。**
 
 ### 5. 自我紅隊與規格真實性
