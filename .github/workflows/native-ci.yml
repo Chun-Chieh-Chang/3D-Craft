@@ -12,11 +12,13 @@ on:
   push:
     paths:
       - 'native/**'
+      - 'scripts/setup-native-deps.mjs'
       - 'apps/desktop/src-tauri/src/craft.rs'
       - '.github/workflows/native-ci.yml'
   pull_request:
     paths:
       - 'native/**'
+      - 'scripts/setup-native-deps.mjs'
       - 'apps/desktop/src-tauri/src/craft.rs'
       - '.github/workflows/native-ci.yml'
   workflow_dispatch:
