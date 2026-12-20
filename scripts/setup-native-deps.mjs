@@ -155,7 +155,12 @@ function sdkLooksComplete(lock) {
     const meta = JSON.parse(readFileSync(READY_MARKER, 'utf8'));
     if (meta.commit !== lock.occt.commit) return false;
     const winPrebuiltSha = lock.platforms?.['x86_64-pc-windows-msvc']?.prebuilt?.sha256;
-    if (platform() === 'win32' && winPrebuiltSha && meta.prebuiltSha256 && meta.prebuiltSha256 !== winPrebuiltSha) {
+    // A source-built SDK is reproducible from the pinned commit; its freshly packaged zip is not
+    // byte-identical to the canonical prebuilt archive, so its digest must not be compared to the
+    // lockfile's prebuilt SHA (CI has no OCCT_PREBUILT_URL by default and builds from source).
+    // Markers without `provision` are legacy prebuilt extractions and keep the strict check.
+    const fromPrebuilt = meta.provision !== 'source';
+    if (fromPrebuilt && platform() === 'win32' && winPrebuiltSha && meta.prebuiltSha256 && meta.prebuiltSha256 !== winPrebuiltSha) {
       return false;
     }
   } catch {
@@ -313,6 +318,7 @@ function buildFromSourceWindows(lock, winSpec, tools) {
   writeFileSync(READY_MARKER, JSON.stringify({
     version: lock.occt.version,
     commit: lock.occt.commit,
+    provision: 'source',
     prebuiltSha256,
     installedAt: new Date().toISOString(),
   }, null, 2) + '\n');
