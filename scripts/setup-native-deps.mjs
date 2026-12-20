@@ -50,7 +50,7 @@ function runQuiet(cmd, args) {
   return spawnSync(cmd, args, { encoding: 'utf8', cwd: ROOT, shell: false });
 }
 
-function ensureArchive({ filename, url, sha256 }) {
+function ensureArchive({ filename, url, sha256, skipMismatchedLocal = false }) {
   mkdirSync(DOWNLOADS_DIR, { recursive: true });
   let cacheReady = false;
   try {
@@ -69,7 +69,11 @@ function ensureArchive({ filename, url, sha256 }) {
     if (existsSync(candidate)) {
       const actual = sha256File(candidate);
       if (sha256 && actual !== sha256) {
-        throw new Error(`SHA-256 mismatch for ${candidate}: expected ${sha256}, got ${actual}`);
+        if (!skipMismatchedLocal) {
+          throw new Error(`SHA-256 mismatch for ${candidate}: expected ${sha256}, got ${actual}`);
+        }
+        console.log(`[setup-native-deps] Ignoring cached ${candidate}: SHA-256 ${actual} does not match pinned ${sha256}.`);
+        continue;
       }
       if (cacheReady && candidate !== join(CACHE_DIR, filename)) {
         try { copyFileSync(candidate, join(CACHE_DIR, filename)); } catch { /* ignore */ }
@@ -192,6 +196,7 @@ function tryExtractPrebuilt(lock, prebuiltSpec) {
       filename: prebuiltSpec.filename,
       url: process.env.OCCT_PREBUILT_URL || prebuiltSpec.url,
       sha256: prebuiltSpec.sha256,
+      skipMismatchedLocal: true,
     });
   }
   if (!archivePath) return false;
