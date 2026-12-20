@@ -1,13 +1,13 @@
 # 3D-Craft 開發日誌 (DEV_LOG.md)
 
-## 2026-12-20（M2 day-1 探針與 GitHub Actions 實測）— `BinTools` 跨引擎互通通過、Native CI 常規檢查綠燈、`m0-bench` 手動觸發
+## 2026-12-20（M2 day-1 探針與 GitHub Actions 實測）— `BinTools` 跨引擎互通通過、Native CI 所有 job 綠燈（含手動 `m0-bench`）
 
 > 使用者於決策頁（`docs/next-decisions.html`，本機未提交）全選 A：真實殼層 E2E 由使用者在其桌面或另一台實機執行；M2 day-1 互通探針並行；文件同步後提交推送；手動觸發 `m0-bench` 觀察（不阻擋其他項）；Windows release 依 2026-12-20 指示暫緩；原生路由維持預設關閉（待 M1 真實 E2E 通過後再開）。本節對應之原生 FFI／探針程式碼為本機未提交變更（本次只提交三份文件，見 `handoff.md` §3）。
 
 ### 1. GitHub Actions 實測
 - **原生 CI（`native-ci.yml`）**：
   - run `50586653492`（commit `632e088`，push）：`windows-format-lint-test` **success**（1m29s）；`cross-platform-check`（ubuntu／windows／macos）皆 **success**；`m0-bench` 依事件條件 **skipped**。
-  - run `50587978221`（同 commit `632e088`，手動 `workflow_dispatch` + `run_bench=true`）：`windows-format-lint-test` **success**（05:50:45→05:52:36Z，1m51s；cache hit，provisioning 1s）；三平台 `cross-platform-check` 皆 **success**（ubuntu 14s、windows 43s、macos 16s）；`m0-bench`（job `156095384626`）於 05:50:46Z 起執行中（05:51:17Z 起進入 `cargo test -p craft-kernel --features m0-bench --test m0_vertical_bench` 步驟，workflow timeout 90 分鐘；截至 06:01Z 尚未完成，結果待完成後確認；若紅燈依 AGENTS.md §3.6 當輪修掉或取得使用者延後同意）。
+  - run `50587978221`（同 commit `632e088`，手動 `workflow_dispatch` + `run_bench=true`）：`windows-format-lint-test` **success**（05:50:45→05:52:36Z，1m51s；cache hit，provisioning 1s）；三平台 `cross-platform-check` 皆 **success**（ubuntu 14s、windows 43s、macos 16s）；`m0-bench`（job `156095384626`，05:50:46→06:03:49Z，13m03s）**success**：`m0_vertical_benchmarks_and_ground_truth_verification` **1 passed、0 failed**（測試本身 698.80s，debug profile）。實測輸出摘要：基準 1 總耗時 `26,866.37 ms`（每輪 `1,343.32 ms`）、`PrivateUsage` `5.65→134.27 MiB`（`+128.62`，`6.431 MiB/次`）；基準 2 匯入 5 檔 `13,130.17 ms`、平行 10 輪 `136,128.73 ms`（每輪 `13,612.87 ms`，單執行緒對照每輪 `23,761.97 ms`、`6,890,742` 三角形）；基準 3 `2,000` 格 `72,322.28 ms`、`12,720` 格 `474,969.54 ms`、記憶體成長 `+0.30`／`+0.50 MiB`。此為 GitHub runner 的 debug profile 數值，不與 M0 release 基準表直接比較速度倍率；所有測試內門檻斷言皆通過。
 - Windows release workflow（`windows-release-package.yml`）依使用者指示暫緩，未觸發；不宣稱其封裝與安裝後檢查已驗收。
 
 ### 2. M2 day-1 `BinTools` 跨引擎互通探針（通過）
