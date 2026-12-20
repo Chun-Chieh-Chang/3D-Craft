@@ -6,15 +6,19 @@
 
 ## 1. 目前進度摘要（2026-12-20）
 
-- **已完成里程碑**：**Milestone 0（M0）**；**Milestone 1（M1）** 實作與 M1b 修正已完成，**驗收待兩件事**：真實殼層 E2E 量測（本機 WebView2 阻塞）與 GitHub Actions 首次實際執行。
+- **已完成里程碑**：**Milestone 0（M0）**；**Milestone 1（M1）** 實作與 M1b 修正已完成，Native CI 已於 GitHub 實測全綠（run `50586653492`；手動 `run_bench=true` 的 run `50587978221` 之 Windows 測試與三平台 `cargo check` 亦為 success，`m0-bench` 結果見 `DEV_LOG.md`）；**驗收僅餘真實殼層 E2E 量測**（本機 Tauri/tao 事件迴圈阻塞，由使用者在其桌面或另一台實機執行）。**M2 day-1 `BinTools` 跨引擎互通探針已實測通過**（6/6 樣本，體積／表面積差 `0`、質心最大差 `4.72e-18` mm，三角網格與拓樸計數全同），M2 可依 `BinTools` 路徑開工。**Windows release package 依使用者 2026-12-20 指示暫緩，待專案完成後再按需求處理。**
 - **Milestone 1（M1）＋ M1b — `CraftFrame` 二進位協議、`EngineTransport` 與子行程監理器**：
   1. **協議 crate**：[native/crates/craft-protocol/src/frame.rs](native/crates/craft-protocol/src/frame.rs) 與 [native/crates/craft-protocol/src/rpc.rs](native/crates/craft-protocol/src/rpc.rs)：`CraftFrame` 編解碼（`3DCF` + Blob Table + MessagePack + 8-byte 對齊）、`$map`／`$undefined` 哨兵還原、`RpcError{name,message,code,params}`、`RpcProgress`；11 項單元測試全綠。
   2. **前端 `frame.ts`／`transport.ts`／`store.ts`**：[apps/web/src/worker/frame.ts](apps/web/src/worker/frame.ts) 型別還原鐵律與跨語言黃金向量（[apps/web/test/frame.test.ts](apps/web/test/frame.test.ts) 8 passed）；[apps/web/src/worker/transport.ts](apps/web/src/worker/transport.ts) 原生路由**預設關閉**、原生失敗即退回 WASM 並只回報一次、`init`/`setLocale`/`setBlobs`/`addBlob` 真正雙寫（回傳以 WASM 為準）、回應 id 比對與結構化錯誤還原（[apps/web/test/transport.test.ts](apps/web/test/transport.test.ts) 12 passed）；[apps/web/src/state/store.ts](apps/web/src/state/store.ts) 已改接。
-  3. **子行程監理器**：[native/crates/craft-worker/src/main.rs](native/crates/craft-worker/src/main.rs)、[native/crates/craft-host/src/supervisor.rs](native/crates/craft-host/src/supervisor.rs)、[native/crates/craft-host/src/pipe_shm.rs](native/crates/craft-host/src/pipe_shm.rs)、[native/crates/craft-host/src/job_object.rs](native/crates/craft-host/src/job_object.rs)：常駐 worker 平時即有預熱待命行程、回覆後背景熱替換（真實 B-spline 布林驅動）、session 鏡像與回放、替換預算、崩潰復活、常駐取消命令 `craft_worker_cancel`、job channel 獨立（執行中可取消）、`FLAG_PROGRESS` 進度框多工、大框平行寫入；`craft-worker` 5 項 + `craft-host` 13 項整合測試全綠。
+  3. **子行程監理器**：[native/crates/craft-worker/src/main.rs](native/crates/craft-worker/src/main.rs)、[native/crates/craft-host/src/supervisor.rs](native/crates/craft-host/src/supervisor.rs)、[native/crates/craft-host/src/pipe_shm.rs](native/crates/craft-host/src/pipe_shm.rs)、[native/crates/craft-host/src/job_object.rs](native/crates/craft-host/src/job_object.rs)：常駐 worker 平時即有預熱待命行程、回覆後背景熱替換（真實 B-spline 布林驅動）、session 鏡像與回放、替換預算、崩潰復活、常駐取消命令 `craft_worker_cancel`、job channel 獨立（執行中可取消）、`FLAG_PROGRESS` 進度框多工、大框平行寫入；`craft-worker` 5 項 + `craft-host` 14 項整合測試全綠。
   4. **Tauri v2 Raw Binary IPC**：[apps/desktop/src-tauri/src/craft.rs](apps/desktop/src-tauri/src/craft.rs) 與 [apps/desktop/src-tauri/src/main.rs](apps/desktop/src-tauri/src/main.rs) 註冊 `craft_invoke`、`craft_worker_cancel`、`craft_job_spawn`、`craft_job_cancel`、`craft_job_call`，進度框轉為 `craft://progress` 事件；桌面 crate `cargo check` 通過。
   5. **桌面接線與原生 CI**：新增 [apps/desktop/scripts/stage-native.mjs](apps/desktop/scripts/stage-native.mjs)（dev 與 release staging，worker + 46 個 DLL）、[.github/workflows/native-ci.yml](.github/workflows/native-ci.yml)（Windows fmt/clippy/test、三平台 `cargo check`、排程 `m0-bench`）；release workflow 新增安裝後 worker 啟動檢查。
-  6. **量測**：release worker spawn+init 中位數 **23.49 ms**（P95 25.41 ms）、1 MiB `echoBlobs` 管道往返 **1.74 ms**（P95 4.08 ms）（`native/crates/craft-host/examples/spawn_cost.rs`）；真實殼層 E2E 腳本 [scripts/measure-desktop-e2e.mjs](scripts/measure-desktop-e2e.mjs) 就緒，但本機 `desktop.exe` 卡在 Tauri/tao 事件迴圈啟動（`app.run()` 後沒有任何 `RunEvent`、`setup` 從未執行、無 renderer 行程；以最小 Tauri 示範程式重現），**數據尚未取得**。
-  7. **尚未驗收的兩件事（必讀）**：真實 WebView2 往返延遲（`< 8 ms` 門檻）尚未量到；`native-ci.yml` 與 release workflow 新步驟尚未在 GitHub 實際跑過。詳見 [docs/3d-craft-roadmap.md](docs/3d-craft-roadmap.md) §4 M1b 與 §6「M1b 執行結果與裁決紀錄」。**這兩件事完成前不得宣稱 M1 驗收完成；原生路由維持預設關閉（裁決 Q1）。**
+  6. **量測**：release worker spawn+init 中位數 **23.49 ms**（P95 25.41 ms）、1 MiB `echoBlobs` 管道往返 **1.74 ms**（P95 4.08 ms）（`native/crates/craft-host/examples/spawn_cost.rs`）；真實殼層 E2E 腳本 [scripts/measure-desktop-e2e.mjs](scripts/measure-desktop-e2e.mjs) 就緒，但本機 `desktop.exe` 卡在 Tauri/tao 事件迴圈啟動（`app.run()` 後沒有任何 `RunEvent`、`setup` 從未執行、無 renderer 行程；以最小 Tauri 示範程式重現，與 M1b 程式碼無關），**數據尚未取得，依使用者裁決改由使用者在可啟動桌面殼層的實機執行**（指令見 §3）。
+  7. **驗收狀態（必讀）**：
+     - 真實 WebView2 往返延遲（`< 8 ms` 門檻）尚未量到，詳見 [docs/3d-craft-roadmap.md](docs/3d-craft-roadmap.md) §4 M1b 與 §6「M1b 執行結果與裁決紀錄」。
+     - Native CI 已於 GitHub 實測綠燈：run `50586653492`（Windows job 1m29s；還原 `occt-deps-*` 快取後 provisioning 1s；`craft-host` 14 + `craft-protocol` 11 + `craft-worker` 5 tests passed；三平台 `cargo check` 通過；`m0-bench` 依事件條件 skipped）；手動 `run_bench=true` 的 run `50587978221`（同 commit `632e088`）之 `windows-format-lint-test` 1m51s success、三平台 `cross-platform-check` success，`m0-bench` 執行結果見 `DEV_LOG.md` 2026-12-20（M2 day-1 探針與 CI 實測）。先前已修正並驗證的三個 CI 根因：Cargo 1.100 測試執行檔位於 `target/<profile>/build/<pkg>/<hash>/out/` 導致 `worker_path()` 找錯位置；`actions/cache@v4` 在 job 失敗時不保存 OCCT source build（已拆成 restore／save，並在 provisioning 後立即保存）；Cargo 1.100 的 build script `OUT_DIR` 多一層導致 `build.rs` 的固定深度把 OCCT DLL 部署到 `target/<profile>/build` 而非 `target/<profile>`（已由 `profile_dir_from_out_dir()` 修正並加佈局測試）。完整紀錄見 `DEV_LOG.md` 2026-12-20（CI 修正）。
+     - **Windows release package**：依使用者 2026-12-20 指示暫緩至專案完成後再按需求處理；僅先前提交對齊了快取步驟，完整封裝流程未啟動或驗收，舊 `3D-Builder` 安裝檔／安裝目錄與前版 Release 假設留待屆時一併更新。
+     **真實殼層 E2E 數據前不得宣稱 M1 驗收完成；原生路由維持預設關閉（裁決 Q1）。**
   8. **2026-12-20 審查當時的缺口（已於 M1b 修正）**：桌面模式只送原生未雙寫、release CI 不隨附 worker、job 執行中不能取消、常駐 worker 崩潰不重生、`msgpackr` 型別值域流失、`< 8 ms` 僅 Node 編解碼等，完整清單見 roadmap §6。
 
 - **已完成里程碑（前段）**：**Milestone 0（M0）— 專案基準化、原生工具鏈打通與垂直效能實證**（6 項 Go / No-Go 指標全數通過，詳見 [DEV_LOG.md](DEV_LOG.md) 與 [docs/3d-craft-roadmap.md](docs/3d-craft-roadmap.md) §4 M0）。
@@ -56,13 +60,21 @@
 
 ---
 
-## 3. 下一階段任務：補完 M1 驗收（兩件事），再進入 Milestone 2（M2）
+## 3. 下一階段任務：補完 M1 驗收（僅剩真實殼層量測），再進入 Milestone 2（M2）
 
-**第一步（M1 驗收收尾）**：M1b 八項中第 1～5、7、8 項已完成並有測試證據（見 [docs/3d-craft-roadmap.md](docs/3d-craft-roadmap.md) §4 M1b）。剩下兩件事：
-1. **真實殼層 E2E 量測（阻塞中）**：在一台桌面殼層能正常啟動的實機上，先 `npm run build -w @3db/web`、`node apps/desktop/scripts/stage-native.mjs --dev`、建置 debug `desktop.exe`，啟動 Vite dev server（`http://127.0.0.1:5391`），再執行 `npm run measure:desktop-e2e -- --n 200 --warmup 10`（腳本：[scripts/measure-desktop-e2e.mjs](scripts/measure-desktop-e2e.mjs)，輸出 `out/e2e-desktop.json`），把中位數與 P95 寫入 `DEV_LOG.md`。本機目前 `desktop.exe` 卡在 **Tauri/tao 事件迴圈啟動**（`app.run()` 後沒有任何 `RunEvent`，`setup` 從未執行、無 renderer 行程；以不含 M1b 程式碼的最小 Tauri 示範程式重現；同殼層的 Edge headless 可正常渲染，Job Object 無限制），需先在可啟動桌面殼層的實機執行或釐清此環境問題。量到 `< 8 ms` 與否都依數據決定是否需要共用記憶體。完整診斷見 `DEV_LOG.md` 2026-12-20 M1b 第 4 節。
-2. **GitHub Actions 首次實際執行**：推送後確認 `native-ci.yml`（Windows fmt/clippy/test、三平台 `cargo check`）與 `windows-release-package.yml` 新增的「安裝後 worker 啟動」步驟通過。
+**第一步（M1 驗收收尾）**：M1b 八項中第 1～5、7、8 項已完成並有測試證據，Native CI 已於 run `50586653492` 與 run `50587978221` 實測綠燈（見 [DEV_LOG.md](DEV_LOG.md) 2026-12-20）。剩下：
+1. **真實殼層 E2E 量測（本機阻塞，改由使用者在實機執行）**：在一台桌面殼層能正常啟動的實機上依序執行：
+   1. `npm run build -w @3db/web`
+   2. `node apps/desktop/scripts/stage-native.mjs --dev`
+   3. 建置 debug `desktop.exe`（Tauri dev/debug 流程）
+   4. 啟動 Vite dev server（`http://127.0.0.1:5391`）
+   5. `npm run measure:desktop-e2e -- --n 200 --warmup 10`（腳本：[scripts/measure-desktop-e2e.mjs](scripts/measure-desktop-e2e.mjs)，輸出 `out/e2e-desktop.json`）
 
-**第二步：Milestone 2（M2）— 第一批高 ROI 原生化（`ProbeApi`、`JobApi` 與大型 STEP 組件解析）**，依 roadmap §4 M2 規格，並先完成該節「M2 前置探針與硬性前提」（第 1 天的 `BinTools` 跨引擎互通探針、Node → 原生測試驅動、錯誤 `code` 契約、平行確定性規則）。已定裁決：探針失敗則先做 3 個自足方法、`motionSweep` 延後至 M4（Q6）；M4 時程待實測重估並於 M4b 結束決策（Q7）；Web 版功能凍結只修 bug（Q8）。
+   把中位數與 P95 寫入 `DEV_LOG.md`，和 `< 8 ms` 門檻比較（未達標時依數據決定是否共用記憶體，不以 Node／管道代理數據宣稱達標）。本機目前 `desktop.exe` 卡在 **Tauri/tao 事件迴圈啟動**（`app.run()` 後連 `Ready` 都沒有、`setup` 從未執行、無 renderer 行程；以不含 M1b 程式碼的最小 Tauri 示範程式重現），需在可啟動桌面殼層的實機執行或釐清此環境問題。完整診斷見 `DEV_LOG.md` 2026-12-20 M1b 第 4 節。
+2. **Windows release package（暫緩）**：依使用者 2026-12-20 指示，待專案完成後再按需求處理；屆時一併更新 workflow 內舊 `3D-Builder` 名稱／前版 Release 假設與完整發行驗收，本階段不執行。
+
+**第二步：Milestone 2（M2）— 第一批高 ROI 原生化（`ProbeApi`、`JobApi` 與大型 STEP 組件解析）**，依 roadmap §4 M2 規格。**day-1 `BinTools` 跨引擎互通探針已於 2026-12-20 實測通過**：6 個含三角網格、環面圓角、B-spline 面、布林縫合面與 `seamless` 分割面的樣本做三跳往返，體積／表面積最大差 `0`、質心最大差 `4.72e-18` mm、拓樸與網格計數全同（詳 `DEV_LOG.md` 2026-12-20 M2 探針節）。**Q6 的 STEP 改道不觸發**，`motionSweep` 維持 `BinTools::Read` 記憶體進件。其餘已定裁決：M4 時程待實測重估並於 M4b 結束決策（Q7）；Web 版功能凍結只修 bug（Q8）；原生路由維持預設關閉，待 M1 真實 E2E 通過後再開（Q1）。
+**未提交的 M2 day-1 探針程式碼（僅文件已提交，程式等待使用者指示）**：本輪依授權只提交 `docs/3d-craft-roadmap.md`、`DEV_LOG.md`、`handoff.md`。工作樹仍有未提交變更：`native/crates/craft-occt-sys/include/occt_facade.h`、`native/crates/craft-occt-sys/src/occt_facade.cpp`、`native/crates/craft-occt-sys/src/lib.rs`、`native/crates/craft-kernel/src/lib.rs`（`BinTools` FFI、`shape_to_bytes`／`shape_from_bytes`／`triangulation_counts`）、新增 `native/crates/craft-kernel/examples/bintools_probe.rs`、`native/crates/craft-kernel/tests/bintools_roundtrip.rs`、`tests/native-parity/bintools-interop.probe.ts`、`tests/native-parity/vitest.probe.config.ts`，以及未追蹤的 `docs/next-decisions.html`。當地驗證：`cargo test -p craft-kernel --lib` 4 passed、`cargo test -p craft-kernel --test bintools_roundtrip` 1 passed、`cargo clippy -p craft-occt-sys -p craft-kernel --all-targets -- -D warnings` exit 0、`cargo fmt --check` exit 0、探針 `npx vitest run --config tests/native-parity/vitest.probe.config.ts` 1 passed（3.45 秒），探針輸出於 `out/bintools-probe.json`。下一工作階段應先詢問使用者是否提交這些程式碼，勿自行併入其他提交。
 
 1. **`ProbeApi.probeIges`**：於 Ephemeral `craft-worker` 透過記憶體串流執行 `IGESControl_Reader` + `repairImport`，逾時由 `craft-host` 直接 OS kill。
 2. **`JobApi.motionSweep`**：以 `BinTools::Read` 從 `MotionPartData.shape` 載入各零件，逐格位姿一律使用 `Located(TopLoc_Location)` 共用 `TShape`（AABB 粗篩 + `BRepExtrema_DistShapeShape` 為主，`BRepAlgoAPI_Common` 僅在確有接觸且需干涉體積時觸發），並以 `rayon` 平行化、經 Tauri Event 回報 `progress(value)`。

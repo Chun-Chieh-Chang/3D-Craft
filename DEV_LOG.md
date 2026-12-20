@@ -1,5 +1,86 @@
 # 3D-Craft 開發日誌 (DEV_LOG.md)
 
+## 2026-12-20（M2 day-1 探針與 GitHub Actions 實測）— `BinTools` 跨引擎互通通過、Native CI 常規檢查綠燈、`m0-bench` 手動觸發
+
+> 使用者於決策頁（`docs/next-decisions.html`，本機未提交）全選 A：真實殼層 E2E 由使用者在其桌面或另一台實機執行；M2 day-1 互通探針並行；文件同步後提交推送；手動觸發 `m0-bench` 觀察（不阻擋其他項）；Windows release 依 2026-12-20 指示暫緩；原生路由維持預設關閉（待 M1 真實 E2E 通過後再開）。本節對應之原生 FFI／探針程式碼為本機未提交變更（本次只提交三份文件，見 `handoff.md` §3）。
+
+### 1. GitHub Actions 實測
+- **原生 CI（`native-ci.yml`）**：
+  - run `50586653492`（commit `632e088`，push）：`windows-format-lint-test` **success**（1m29s）；`cross-platform-check`（ubuntu／windows／macos）皆 **success**；`m0-bench` 依事件條件 **skipped**。
+  - run `50587978221`（同 commit `632e088`，手動 `workflow_dispatch` + `run_bench=true`）：`windows-format-lint-test` **success**（05:50:45→05:52:36Z，1m51s；cache hit，provisioning 1s）；三平台 `cross-platform-check` 皆 **success**（ubuntu 14s、windows 43s、macos 16s）；`m0-bench`（job `156095384626`）於 05:50:46Z 起執行中（05:51:17Z 起進入 `cargo test -p craft-kernel --features m0-bench --test m0_vertical_bench` 步驟，workflow timeout 90 分鐘；截至 06:01Z 尚未完成，結果待完成後確認；若紅燈依 AGENTS.md §3.6 當輪修掉或取得使用者延後同意）。
+- Windows release workflow（`windows-release-package.yml`）依使用者指示暫緩，未觸發；不宣稱其封裝與安裝後檢查已驗收。
+
+### 2. M2 day-1 `BinTools` 跨引擎互通探針（通過）
+- **實作（本機未提交）**：
+  - `native/crates/craft-occt-sys`：`occt_facade.h`／`occt_facade.cpp`／`src/lib.rs` 新增 `FfiBytesOut`、`FfiTriangulationOut`、`bintools_write_bytes`（`BinTools::Write(shape, std::ostringstream)`，含三角形、不含法線，與 `Kernel.shapeBytes` 相同預設）、`bintools_read_bytes`（`BinTools::Read(TopoDS_Shape&, std::istringstream)`）與 `triangulation_counts`（逐面 `BRep_Tool::Triangulation` 計數，不重新網格化）。
+  - `native/crates/craft-kernel`：`KernelContext::{shape_to_bytes, shape_from_bytes, triangulation_counts}`；新增 `examples/bintools_probe.rs`（讀入位元組、量測、寫回，輸出 JSON）與整合測試 `tests/bintools_roundtrip.rs`（方塊 round trip、空位元組／亂數位元組拒絕）。
+  - 探針：`tests/native-parity/bintools-interop.probe.ts`＋`tests/native-parity/vitest.probe.config.ts`，以 WASM `Kernel.shapeBytes`／`Kernel.shapeFromBytes` 對原生 MSVC `BinTools` 做三跳往返，每跳比對體積、表面積、質心、實體／面／邊／頂點數、三角形數與節點數（門檻 `1e-9`）。輸出寫至 `out/bintools-probe.json`（Vitest 通過時不顯示 `console.log`，依 2026-11-26 規則寫檔）。
+- **樣本（皆先以 `Kernel.mesh` 產生三角網格，故網格也隨串流往返）**：`block`（平面方塊）、`filleted-disc`（R15×8 圓盤加 R2 圓角，環面圓角面）、`spline-prism`（含 B-spline 輪廓牆）、`fused-blocks`（布林 Fusion，縫合面）、`split-sphere`（`seamless` 分割球面）、`split-torus`（`seamless` 分割環面）。
+- **實測結果（`npx vitest run --config tests/native-parity/vitest.probe.config.ts`，1 passed，3.45 秒）**：
+  | 樣本 | 位元組（WASM／原生／WASM 再寫） | 位元內容相同（W→N、N→W） | 體積 | 面積 | 三角／節點（三跳皆同） | 拓樸（實體／面／邊／頂點） |
+  |---|---|---:|---:|---:|---:|---:|
+  | `block` | 5,092／5,092／5,092 | true／true | 14,400 全等 | 4,080 全等 | 12／24 | 1／6／12／8 |
+  | `filleted-disc` | 30,204／30,204／30,204 | false／true | 5,576.37327450704 全等 | 2,085.016638817583 全等 | 636／427 | 1／4／5／3 |
+  | `spline-prism` | 7,036／7,036／7,036 | true／true | 5,920.0265913360845 全等 | 2,315.57220381172 全等 | 58／69 | 1／6／12／8 |
+  | `fused-blocks` | 11,833／11,833／11,833 | true／true | 18,000 全等 | 5,040 全等 | 28／48 | 1／10／24／16 |
+  | `split-sphere` | 22,928／22,928／22,928 | true／true | 3,053.628059289279 全等 | 1,017.8760197630929 全等 | 574／324 | 1／2／6／2 |
+  | `split-torus` | 113,273／113,273／113,273 | true／true | 7,402.203300817017 全等 | 2,960.8813203268073 全等 | 3,132／1,700 | 1／4／8／4 |
+  - 全域最大差：體積 `0`、表面積 `0`、質心 `4.715952040064899e-18` mm。
+  - WASM 端在 `Kernel.shapeFromBytes` 後、呼叫 `Kernel.mesh`（會 clean 後重新網格化）之前，直接以 `BRep_Tool.Triangulation` 逐面計數，確認三角化確實隨原生寫出的位元組保留（6/6 樣本吻合）。
+  - 原生端空位元組與亂數位元組皆回傳結構化錯誤（`InvalidInput`／`OcctRefusal`），不崩潰；OCCT 對亂數位元組會在 stderr 印出 `BinTools_ShapeSet::Read: File was not written with this version of the topology`，屬預期診斷。
+  - 位元內容差異：`filleted-disc` 由原生 `BinTools::Write` 寫回的位元序列與 WASM 原始寫出不同（長度相同，幾何、拓樸與網格計數全同），不宣稱位元級等價。
+- **其他驗證**：`cargo test -p craft-kernel --lib -- --test-threads=2` 4 passed；`cargo test -p craft-kernel --test bintools_roundtrip` 1 passed；`cargo clippy -p craft-occt-sys -p craft-kernel --all-targets -- -D warnings` exit 0；`cargo fmt --all -- --check` exit 0；探針重跑 1 passed。
+- **紅隊插曲（已修）**：`bintools_roundtrip` 第一版放在 `craft-kernel` lib 單元測試，與既有 `mem::tests::ground_truth_memory_probe_observes_exact_32_mib_commit_and_release` 在 `--test-threads=2` 下並行時，OCCT 配置使後者量到 `37.426 MiB` 而非 ~32 MiB 而失敗。已移至獨立整合測試檔（各自行程），lib 測試恢復 4 passed；未放寬記憶體門檻。
+- **裁決影響**：Q6 的「探針失敗即改用 STEP、`motionSweep` 延後 M4」**不觸發**；M2 `motionSweep` 可續用 `BinTools::Read` 讀 `MotionPartData.shape` 記憶體 B-Rep。
+
+### 3. 真實殼層 E2E 與 release 狀態
+- 本機 `desktop.exe` 仍卡在 Tauri/tao 事件迴圈啟動（`app.run()` 後連 `Ready` 都沒有，最小 Tauri 示範程式可重現；與 M1b 程式碼無關），未取得 `out/e2e-desktop.json`；**不宣稱 M1 `< 8 ms` 達標**。
+- 依使用者裁決，改由使用者在可啟動桌面殼層的實機執行：`npm run build -w @3db/web` → `node apps/desktop/scripts/stage-native.mjs --dev` → 建置 debug `desktop.exe` → 啟動 Vite dev server（`http://127.0.0.1:5391`）→ `npm run measure:desktop-e2e -- --n 200 --warmup 10`，量測結果寫入 `out/e2e-desktop.json` 後回填 `DEV_LOG.md`。
+- Windows release package 依使用者指示暫緩，`windows-release-package.yml` 未執行。
+
+### 4. 文件提交
+- 本次授權只提交三份文件：`docs/3d-craft-roadmap.md`、`DEV_LOG.md`、`handoff.md`。原生 FFI、探針程式與 `docs/next-decisions.html` 留在工作樹，下次提交前先詢問使用者。
+
+---
+
+## 2026-12-20（CI 修正）— GitHub Actions Native CI 根因、快取實測與綠燈；release 工作流暫緩
+
+> 使用者指示（2026-12-20）：**發行部份先不在此時進行，待專案完成時再按需求做。** 本輪以 Native CI 綠燈與快取可重用為終止條件；`windows-release-package.yml` 僅有先前提交對齊 OCCT 快取的 restore／save 步驟，未啟動或驗收完整發行流程。
+
+### 1. 根因與實際執行
+1. **首次 provisioning 耗時與快取保存時機**：倉庫沒有 `OCCT_PREBUILT_URL` 變數、`native/deps/deps-lock.json` 的 `prebuilt.url` 為空，首次 provisioning 需從原始碼編譯 OCCT 8.0.1 + oneTBB，實測 run `50584134383` 花 23 分 27 秒（05:06:30→05:29:57Z）。`actions/cache@v4` 的 post step 只在整個 job 成功時才保存；先前 provisioning 成功後若測試失敗，這 23 分鐘的編譯成果不會被保存，且當時倉庫沒有任何 `occt-deps-*` 快取可還原。
+2. **Cargo 1.100 的 integration test 佈局**：CI 使用 stable `1.100.1`，測試執行檔位於 `target/<profile>/build/<pkg>/<hash>/out/`（本機 Cargo 1.99 為 `target/<profile>/deps/`）。原 `worker_path()` 假設測試檔在 `deps/`、往上一層就是 `target/<profile>/`，在 Cargo 1.100 下找不到 `craft-worker.exe`（run `50581533945`：13 項中 12 項失敗）。已改為沿 `current_exe()` 的祖先目錄尋找，並補上兩種佈局的回歸測試。
+3. **Cargo 1.100 的 build script `OUT_DIR` 多一層**：run `50584134383` 在 provisioning 成功且快取保存後，14 項 supervisor 測試仍有 12 項失敗，全部是 `UnexpectedEof`（`craft-worker.exe` 一啟動就結束）。根因是 `target/<profile>/build/<crate>/<hash>/out` 多了一層，`build.rs` 原本的 `out_dir.ancestors().nth(3)` 會解析成 `target/<profile>/build`，OCCT 執行期 DLL 因此被複製到錯誤目錄；`target/<profile>/craft-worker.exe` 找不到 `TK*.dll`／`tbb12.dll`，在進入主程式前即結束，父行程只看到管線 EOF。已新增 [native/crates/craft-occt-sys/src/build_layout.rs](native/crates/craft-occt-sys/src/build_layout.rs) 的 `profile_dir_from_out_dir()`（尋找最近的 `build` 祖先目錄並取其父目錄）與兩種 Cargo 佈局的單元測試，並讓 [native/crates/craft-occt-sys/build.rs](native/crates/craft-occt-sys/build.rs) 改用它部署 DLL。
+4. **快取實效（實測）**：run `50584134383` 於 05:29:57–05:30:00Z 保存 `occt-deps-Windows-0cbfd…`（59.99 MiB）；run `50586653492` 於 05:35:22→05:35:25Z 還原該快取，provisioning 只花 1 秒（05:35:25→05:35:26Z），save 步驟因 cache hit 正確略過，Windows job 全程 **1 分 29 秒**並通過。
+
+### 2. 修正內容
+1. **`worker_path()` 改為沿執行檔祖先目錄搜尋**（[native/crates/craft-host/tests/supervisor_integration.rs](native/crates/craft-host/tests/supervisor_integration.rs)）：以 `find_worker(exe, name)` 從 `current_exe()` 的父目錄逐層往上找 `craft-worker.exe`，不再假設固定深度；找不到時 panic 並列出所有搜尋路徑。
+2. **新增佈局回歸測試**：`worker_lookup_handles_both_cargo_test_layouts` 建立暫存目錄模擬 `target/<profile>/deps/` 與 `target/<profile>/build/craft-host/<hash>/out/` 兩種測試執行檔位置，確認都找得到 `target/<profile>/craft-worker.exe`，且無關路徑回傳 `None`。
+3. **Native CI 快取拆成 restore／save 兩步**（[.github/workflows/native-ci.yml](.github/workflows/native-ci.yml) 的 `windows-format-lint-test` 與 `m0-bench`）：
+   - 使用 `actions/cache/restore@v4`（id `occt-cache`）與 `actions/cache/save@v4`；
+   - 保存步驟放在 provisioning 成功後、format／test 之前，條件為 `success() && steps.occt-cache.outputs.cache-hit != 'true'`，因此後續測試失敗不會丟掉 source build；
+   - 快取鍵納入 `native/deps/deps-lock.json`、`native/deps/build-occt.cmake`、`scripts/setup-native-deps.mjs`。
+4. **Cargo 1.100 執行期 DLL 部署**（[native/crates/craft-occt-sys/src/build_layout.rs](native/crates/craft-occt-sys/src/build_layout.rs)、[native/crates/craft-occt-sys/build.rs](native/crates/craft-occt-sys/build.rs)）：由 `profile_dir_from_out_dir()` 解析真正的 `target/<profile>`，DLL 部署到 `target/<profile>` 與 `target/<profile>/deps`；無法解析時直接 panic，不再靜默跳過。
+5. **Windows release workflow**：先前提交只把 OCCT 快取鍵與 restore／save 步驟和 Native CI 對齊；未啟動該 workflow，也未修改或驗收封裝內容。完整發行流程與舊 `3D-Builder` 名稱／前版 Release 假設依指示待專案完成後再處理。
+
+### 3. 驗證結果
+| 項目 | 指令／實測 | 結果 |
+|---|---|---|
+| 格式 | `cargo fmt --manifest-path native/Cargo.toml --all -- --check` | 通過 |
+| Clippy | `cargo clippy --manifest-path native/Cargo.toml --workspace --all-targets -- -D warnings` | 通過 |
+| DLL 佈局單元測試 | `cargo test --manifest-path native/Cargo.toml -p craft-occt-sys --lib` | 2 passed |
+| 原生測試 | `cargo test --manifest-path native/Cargo.toml -p craft-protocol -p craft-worker -p craft-host -- --test-threads=2` | 14 + 11 + 5 passed |
+| 全量守門 | `npm run prepush` | 通過 |
+| **GitHub Native CI** | run `50586653492`（Windows `windows-format-lint-test` + 三平台 `cross-platform-check`） | **success**；Windows 1m29s、快取還原後 provisioning 1s、Test step 14 + 11 + 5 passed；三平台 check 通過；`m0-bench` 依事件條件 skipped |
+| **GitHub Repository integrity** | run `50584872240`（前一個提交） | success |
+
+### 4. 紅隊與限制
+- 未放寬任何測試門檻或 skip 測試；DLL 佈局測試覆蓋 Cargo 1.99 與 1.100 的實際路徑形式，且修正直接移除固定深度假設。
+- 快取僅在 provisioning 成功後保存；若 source build 本身失敗，不會保存半成品 SDK。快取鍵包含 provisioning 腳本與建置配方，任一變更會使快取失效並重新進行約 20 餘分鐘的 source build（屬預期行為）。
+- 完整 `windows-release-package.yml` 尚未實際執行與驗收；真實殼層 E2E 仍受本機 Tauri/tao 事件迴圈阻塞（見下節）。這兩項未完成前不宣稱 M1 驗收或 release 流程完成。
+
+---
+
 ## 2026-12-20（續）— Milestone 1b：M1 收尾修正落地、原生 Go / No-Go 整合測試全綠、真實殼層 E2E 受環境阻塞
 
 > 依 [docs/3d-craft-roadmap.md](docs/3d-craft-roadmap.md) §4 M1b 八項與使用者十題裁決（全選 A）執行。**未完成項**：第 6 項真實 WebView2 殼層量測（環境阻塞，見第 4 節）；`native-ci.yml` 與 release workflow 新步驟尚未在 GitHub 實際跑過。原生路由維持**預設關閉**（Q1），桌面版回歸 100% WASM。
