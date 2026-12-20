@@ -35,15 +35,22 @@ jobs:
       # The installer build compiles craft-worker.exe, whose build.rs needs the pinned OCCT 8.0.1 SDK.
       # Same provisioning as native-ci.yml: the prebuilt archive is used when OCCT_PREBUILT_URL is
       # configured; otherwise the SDK is built from the pinned source (about 15 minutes).
-      - name: Cache pinned OCCT SDK
-        uses: actions/cache@v4
+      - name: Restore cached pinned OCCT SDK
+        id: occt-cache
+        uses: actions/cache/restore@v4
         with:
           path: native/.deps
-          key: occt-deps-${{ runner.os }}-${{ hashFiles('native/deps/deps-lock.json') }}
+          key: occt-deps-${{ runner.os }}-${{ hashFiles('native/deps/deps-lock.json', 'native/deps/build-occt.cmake', 'scripts/setup-native-deps.mjs') }}
       - name: Provision pinned native deps (OCCT 8.0.1 + oneTBB)
         env:
           OCCT_PREBUILT_URL: ${{ vars.OCCT_PREBUILT_URL }}
         run: node scripts/setup-native-deps.mjs
+      - name: Save cached pinned OCCT SDK
+        if: success() && steps.occt-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: native/.deps
+          key: occt-deps-${{ runner.os }}-${{ hashFiles('native/deps/deps-lock.json', 'native/deps/build-occt.cmake', 'scripts/setup-native-deps.mjs') }}
       - name: Build Windows installer
         run: npm run build -w @3db/desktop -- --ci
       # after the build: tauri's context needs the web app's files (apps/web/dist)
