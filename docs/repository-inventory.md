@@ -66,6 +66,7 @@
 | `setup:dwg` | `node scripts/setup-dwg.mjs` |
 | `verify:dwg` | `vitest run --config tests/acceptance/vitest.dwg.config.ts` |
 | `check:perf` | `node scripts/check-perf.mjs` |
+| `measure:desktop-e2e` | `node scripts/measure-desktop-e2e.mjs` |
 | `check` | `npm run typecheck && npm run lint:rules && npm run lint:deps && npm run lint:i18n && npm run lint:repo && npm test` |
 | `docs:sync` | `node scripts/check-repository.mjs --write` |
 | `lint:repo` | `node scripts/check-repository.mjs` |

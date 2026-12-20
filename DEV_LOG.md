@@ -1,5 +1,61 @@
 # 3D-Craft 開發日誌 (DEV_LOG.md)
 
+## 2026-12-20（續）— Milestone 1b：M1 收尾修正落地、原生 Go / No-Go 整合測試全綠、真實殼層 E2E 受環境阻塞
+
+> 依 [docs/3d-craft-roadmap.md](docs/3d-craft-roadmap.md) §4 M1b 八項與使用者十題裁決（全選 A）執行。**未完成項**：第 6 項真實 WebView2 殼層量測（環境阻塞，見第 4 節）；`native-ci.yml` 與 release workflow 新步驟尚未在 GitHub 實際跑過。原生路由維持**預設關閉**（Q1），桌面版回歸 100% WASM。
+
+### 1. 交付範圍
+1. **失效安全與雙寫**（M1b-1）：[apps/web/src/worker/transport.ts](apps/web/src/worker/transport.ts) 原生路由預設關閉；原生任何失敗（找不到 worker、交握失敗、協定版號不符、`KernelCrash`）即退回 WASM、只回報一次、本次執行不再重試原生；`init`／`setLocale`／`setBlobs`／`addBlob` 同時送兩引擎、回傳值以 WASM 為準。
+2. **型別還原鐵律**（M1b-2）：[apps/web/src/worker/frame.ts](apps/web/src/worker/frame.ts) 以 `$map`／`$undefined` 哨兵與數值型別還原（`undefined` 不再以 `d4 00 00` 上線）；Rust [native/crates/craft-protocol/src/frame.rs](native/crates/craft-protocol/src/frame.rs) `restore_sentinels` 對應；跨語言黃金向量 `frame.test.ts` 8 項（VECTOR3 值域逐位元重編碼）。
+3. **`craft-host` 重寫**（M1b-3）：[native/crates/craft-host/src/supervisor.rs](native/crates/craft-host/src/supervisor.rs)、[pipe_shm.rs](native/crates/craft-host/src/pipe_shm.rs)、[craft-worker/src/main.rs](native/crates/craft-worker/src/main.rs)：平時預熱待命行程；回應先回、替換在背景（`recycled` 旗標）；session 鏡像 `setLocale`／`setBlobs`／`addBlob`／`removeBlobs`／`retainParts` 並於回放後重設基準；替換預算（預設 3）；崩潰復活；`cancel_active`／`craft_worker_cancel` 不需全域鎖；job channel 獨立（執行中可取消）；`private_bytes` 隨每個回應附帶（不再多一趟 `memoryProbe`）；新探針方法 `booleanProbe`（真實 4 線 6 圈螺牙 Fuse）、`crashProbe`、`spinProbe`、`progressProbe`、`sessionProbe`。
+4. **協定補強**（M1b-4）：[native/crates/craft-protocol/src/rpc.rs](native/crates/craft-protocol/src/rpc.rs) `RpcError{name,message,code,params}`、`RpcProgress`、`FLAG_PROGRESS` 多工；`transport.ts` 與 [craft.rs](apps/desktop/src-tauri/src/craft.rs) 兩端比對回應 id；`craft://progress` Tauri 事件；`call_streaming` 以獨立寫入執行緒送 stdin（大框不與讀取互鎖）。
+5. **桌面接線**（M1b-5）：新增 [apps/desktop/scripts/stage-native.mjs](apps/desktop/scripts/stage-native.mjs)（`--dev` → `target/debug/`；預設 release → `src-tauri/resources/native/`；實測 release staging：`craft-worker.exe` 0.5 MiB + 46 個 DLL）；[apps/desktop/package.json](apps/desktop/package.json) `dev:before`／`prepare-bundle`、[tauri.conf.json](apps/desktop/src-tauri/tauri.conf.json) `bundle.resources`、[.github/workflows/windows-release-package.yml](.github/workflows/windows-release-package.yml) 新增安裝後 worker 啟動檢查與卸載清單。
+6. **真實殼層 E2E 腳本**（M1b-6）：新增 [scripts/measure-desktop-e2e.mjs](scripts/measure-desktop-e2e.mjs)（`npm run measure:desktop-e2e`）：以 `WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS=--remote-debugging-port` 啟動 `desktop.exe`，CDP `Runtime.evaluate` 在頁面內以 `frame.ts` 建框呼叫 `craft_invoke`，量 `memoryProbe` 小呼叫與 4.8 MiB `echoBlobs`（N=200、warmup=10，中位數／P95，輸出 `out/e2e-desktop.json`）；頁面未載入時 30 秒內快速失敗並回報原因。**本機未能取得數據，見第 4 節。**
+7. **原生 CI**（M1b-7）：新增 [.github/workflows/native-ci.yml](.github/workflows/native-ci.yml)：Windows（`cargo fmt --check`、`cargo clippy --workspace --all-targets -- -D warnings`、`cargo build -p craft-worker`、`cargo test -p craft-protocol -p craft-worker -p craft-host -- --test-threads=2`）、三平台 `cargo check -p craft-protocol -p craft-host --all-targets`、排程／手動 `m0-bench`；[craft-kernel/Cargo.toml](native/crates/craft-kernel/Cargo.toml) 加 `m0-bench` feature 與 `required-features`。
+8. **Go/No-Go 補齊**（M1b-8）：[native/crates/craft-host/tests/supervisor_integration.rs](native/crates/craft-host/tests/supervisor_integration.rs) 重寫為 13 項真行程整合測試（見第 2 節）。
+
+### 2. 測試與量測結果
+| 項目 | 指令 | 結果 |
+|---|---|---|
+| `craft-protocol` 單元測試 | `cargo test -p craft-protocol` | 11 passed（frame 6、rpc 5） |
+| `craft-worker` 單元測試 | `cargo test -p craft-worker` | 5 passed（memoryProbe 真值、未知方法／壞 locale、進度框順序、session 鏡像、真實螺牙布林） |
+| `craft-host` 真行程整合測試 | `cargo test -p craft-host -- --test-threads=2` | **13 passed**（約 3.1 秒）：echoBlobs 與預熱待命、真實記憶體熱替換、job 取消、**job 執行中取消且常駐 worker 仍可回應**、**崩潰注入復活**、常駐取消、**session 鏡像跨替換**、替換預算、**真實螺牙布林驅動熱替換**、**進度框先於答案**、job 轉送 blobs 與進度、**殺死 host 後 worker 2 秒內消失（孤兒為 0）** |
+| 前端 frame 測試 | `vitest run apps/web/test/frame.test.ts` | 8 passed |
+| 前端 transport 測試 | `vitest run apps/web/test/transport.test.ts` | 12 passed |
+| 既有 WASM 回歸 | `heap.test.ts`、`tests/phase3/crash-*.test.ts` | 3 + 4 + 6 passed |
+| 原生格式與靜態檢查 | `cargo fmt --check`、`cargo clippy --workspace --all-targets -- -D warnings` | 全綠（修正 `manual_is_multiple_of`、`ptr_arg`、`too_many_arguments`、`manual_range_contains` 等） |
+| 桌面 crate 編譯 | `cargo check`（`apps/desktop/src-tauri`，`TAURI_CONFIG` 覆寫 externalBin/resources） | 通過 |
+| 全量守門 | `npm run prepush` | 全綠 |
+| **release worker spawn 成本** | `cargo run -p craft-host --example spawn_cost -- <release worker> 20` | 首次 warm-up 78.18 ms；spawn+init 中位數 **23.49 ms**（P95 25.41、最大 26.92）；待命 spawn 中位數 24.36 ms；1 MiB `echoBlobs` 往返中位數 **1.74 ms**（P95 4.08、最大 5.04）。debug worker：spawn 31.18 ms、echo 1.75 ms |
+| **真實殼層 E2E（4.8 MiB `echoBlobs`，N≥200）** | `npm run measure:desktop-e2e` | **阻塞，未取得數據**（見第 4 節） |
+
+### 3. 熱替換與韌性實測細節（皆為真實 `craft-worker.exe`，非 mock）
+- `real_thread_boolean_drives_hot_swap`：`heap_growth_limit = 8 MiB`，連續呼叫 `booleanProbe`（真實 `revolve_polygon` + `thread_tool` + `boolean(Fuse)`，每次驗 `valid=true`、`solids=1`、`volume>0`、`liveShapesAfterDrop=0`），8 次內觸發 `recycled=true`；由預熱待命 PID 接班、舊 PID 1 秒內消失、繼任者記憶體 `< 200 MiB`、替換後布林仍成功。
+- `high_water_hot_swap_replaces_the_process_with_real_memory`：64 MiB 門檻、`retainProbe` 保留 80 MiB 觸發；回覆 < 400 ms 且 `recycled=true`。
+- `crash_injection_resurrects_the_worker`：`crashProbe`（`std::process::abort`）→ `KernelCrash`、待命接班、下一呼叫成功。
+- `worker_cancel_stops_a_spinning_worker_and_replaces_it`：`spinProbe` 期間 `cancel_active` → `KernelCrash`（`code=cancelled`）、新 PID、可繼續使用。
+- `job_cancel_lands_while_the_job_is_running_and_the_resident_worker_stays_responsive`：10 秒 `spinProbe` job 執行中，常駐 `memoryProbe` < 1 秒、`cancel_job` 後收到 `JobStopped`（`code=cancelled`）< 2 秒。
+- `killing_the_host_leaves_no_worker`：父測試以 `TerminateProcess`（`child.kill()`）強殺 helper host（該 host 啟動 supervisor 並呼叫過一次），worker PID 在 2 秒內消失——驗證 Job Object `KILL_ON_JOB_CLOSE`。
+- `session_mirror_survives_hot_swap_and_replay_rebases_the_baseline`：`setLocale zh-TW`、`addBlob`／`setBlobs`／`removeBlobs`／`retainParts` 後觸發替換，`sessionProbe` 顯示 locale、blobs 清單、blobBytes 與 retainedParts 皆正確，且下一次呼叫不再被回收。
+- `swap_budget_stops_recycling_and_reports_it`：預算 1 時第二次超限回 `swap_exhausted=true` 且 PID 不變。
+
+### 4. 真實殼層 E2E 阻塞紀錄（`out/e2e-desktop.json` 未產生）
+- **現象**：建置 debug `desktop.exe`（`apps/desktop/src-tauri/target/debug/desktop.exe`，worker 與 DLL 已 staged 於同目錄），不論是否設定 `WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS=--remote-debugging-port`、是否啟動 Vite dev server（`http://127.0.0.1:5391`，已確認 200）、sandbox 內或外、全新 `WEBVIEW2_USER_DATA_FOLDER`、最小化環境變數、detached 啟動，結果一致：
+  - 視窗「3D-Craft」出現且 `Responding=True`，但 **Tauri `setup` 鉤子從未執行**（臨時在 `main.rs`／`folder.rs` 插 `eprintln!` 重建後 stderr 無任何輸出，已還原）；
+  - WebView2 只有 browser／crashpad／gpu／utility 行程，**沒有 renderer 行程**；
+  - CDP `/json` 只有一個 `type=page`、`url=""`、`title=""` 的 target，`Runtime.evaluate` 永遠不回應；
+  - 卡點在 Tauri `setup()` 建立設定視窗的 `WebviewWindowBuilder::from_config(...).build()` → wry `create_environment`／`init_webview`，**早於 M1b 任何程式碼**（`CraftState::init`、`folder::install` 都尚未執行）。
+- **已排除**：sandbox 限制（`dangerouslyDisableSandbox` 結果相同）、profile 損壞（`%LOCALAPPDATA%\app.3dcraft.desktop\EBWebView` 為本日 11:43 首次建立，全新 profile 結果相同）、殘留 WebView2 行程（已全部清除）、環境變數（最小環境相同）、遠端偵錯參數、Vite 未啟動。
+- **可能方向（未證實）**：本機 WebView2 Runtime `159.0.4402.55` 與 wry `0.57.0` 的環境建立交握（wry `wait_with_pump` 等待 completion handler）在此機器上不完成；同機其他 WebView2 應用（LINE、SearchHost）有 renderer 正常運作。`wry` 0.57.1～0.58.2 changelog 無相關修正記載；`tauri` 最新穩定版為 `2.13.1`（本專案為 `2.12.1`），未嘗試升級（不在 M1b 範圍）。
+- **交付狀態**：`scripts/measure-desktop-e2e.mjs` 已完成且會快速失敗回報上述狀態；待桌面殼層能在實機啟動後直接執行 `npm run measure:desktop-e2e -- --n 200 --warmup 10` 即可取得數據。**在取得真實殼層數據前，M1 Go/No-Go 的 `< 8 ms` 全鏈路門檻維持「未驗證」，不以管道 1.74 ms 或 Node 編解碼數據宣稱達標（AGENTS.md §3.1）。**
+
+### 5. 自我紅隊與規格真實性
+1. **輸入破壞**：worker 對未知方法、非法 locale 回 `TypeError`；`progressProbe` 只寫 `FLAG_PROGRESS` 框；`booleanProbe` 以 `BRepCheck` 驗證實體有效；整合測試先斷言記憶體基準 `> 0`（真值存在性）。
+2. **行程與鎖**：state 鎖不跨管道 I/O；每 slot 獨立 channel mutex；取消與 job 執行不互相阻塞（以 10 秒 `spinProbe` 實測）。
+3. **零 Mock**：所有 host 整合測試皆驅動真實 `craft-worker.exe` 與真實 OCCT 幾何；頁面端 `KernelCrash`／`JobStopped` 仍只以 fake IPC 驗證（真實 WebView2 阻塞，已如實標示）。
+
+---
+
 ## 2026-12-20 — Milestone 1（M1）：`CraftFrame` 二進位協議、`EngineTransport` 方法級路由與子行程監理器（Warm-Standby 熱替換）
 
 ### 1. 交付範圍與架構落地

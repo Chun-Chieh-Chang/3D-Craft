@@ -238,7 +238,7 @@ C++ 例外一旦穿透 `extern "C"` / `cxx` 邊界進入 Rust stack frame 即屬
    - **一次性 job 的鎖與取消**：job 執行期間不得持有 supervisor 全域鎖。現行 `job_call` 持鎖直到 job 結束，`cancel_job` 因此拿不到鎖——取消只有在 job 閑置時才成功，等於沒有取消；同時常駐 worker 的所有呼叫都會被執行中的 job 卡住。
 3. **孤兒行程零殘留防禦**：
    - Windows 上 `craft-host` 建立具 `JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE` 旗標的 **Win32 Job Object**，所有產生的常駐與一次性 `craft-worker.exe` 一律納入該 Job Object；即使 Tauri 主程式遭遇斷電或強制結束，Windows 核心保證自動清理全部子行程。Linux 對應設定 `prctl(PR_SET_PDEATHSIG, SIGKILL)`。
-   - **已知競態窗口**：現行實作在行程建立之後才以 PID 指派到 Job Object，兩者之間 host 若被殺死，該子行程可能成為孤兒。worker 不衍生子行程，窗口極短，可接受，但必須以「殺死 host 後 `craft-worker.exe` 數量為 0」的實測鎖定（M1 尚無此測試，列為 M1b 第 8 項）。
+   - **已知競態窗口**：現行實作在行程建立之後才以 PID 指派到 Job Object，兩者之間 host 若被殺死，該子行程可能成為孤兒。worker 不衍生子行程，窗口極短，可接受，但必須以「殺死 host 後 `craft-worker.exe` 數量為 0」的實測鎖定（M1b 第 8 項已以 `killing_the_host_leaves_no_worker` 實測：helper host 以 `TerminateProcess` 強殺後，worker PID 在 2 秒內消失）。
 
 ---
 
@@ -337,7 +337,7 @@ C++ 例外一旦穿透 `extern "C"` / `cxx` 邊界進入 Rust stack frame 即屬
 
 **階段目標**：打通 `React UI ↔ EngineTransport ↔ Tauri v2 Raw IPC ↔ craft-host ↔ craft-worker.exe` 全鏈路二進位通訊與高水位自動熱替換機制，且對現有桌面與網頁功能保持 **0 回歸**。
 
-> **狀態（2026-12-20 審查）：實作落地，驗收未完成。** 程式碼已齊備，但從未在真實桌面殼層執行過；桌面版若以現況出貨，會在開機時失敗（見下方 M1b）。M1b 的阻斷項完成前，不得宣稱 M1 完成。
+> **狀態（2026-12-20 M1b 執行後）：修正已落地，原生整合測試全綠，真實殼層 E2E 仍受環境阻塞。** M1b 八項中第 1～5、7、8 項已完成（詳見下方各項標註與 `DEV_LOG.md` 2026-12-20 M1b 節）；第 6 項「真實 WebView2 殼層量測」在本機無法執行——建置出的 `desktop.exe` 在 Tauri 建立設定視窗時即卡在 wry/WebView2 環境建立（`setup` 鉤子從未執行、WebView2 無 renderer 行程、CDP 頁面 target 永遠空白），發生在 M1b 任何程式碼之前；量測腳本 `scripts/measure-desktop-e2e.mjs` 已就緒並會快速失敗回報此狀態。**第 6 項與 GitHub Actions 實際跑過之前，不得宣稱 M1 驗收完成。**
 
 #### 具體檔案改動點
 - **新增**：
@@ -358,28 +358,38 @@ C++ 例外一旦穿透 `extern "C"` / `cxx` 邊界進入 Rust stack frame 即屬
 
 #### Go / No-Go 量化驗收指標
 - [ ] **二進位傳輸效能**：100,000 三角形之 `MeshData`（6 組 TypedArray，共約 4.8 MiB）跨 `WebView2 ↔ Tauri ↔ craft-worker` 單趟往返總延遲 **< 8 ms**，前端還原之 `Float32Array` / `Uint32Array` / `Int32Array` 與 `Map` 內容逐位元一致。
-  — **未實測**。M1 只在 Node 量到純編解碼 `< 8 ms`（[apps/web/test/frame.test.ts](../apps/web/test/frame.test.ts)），沒有經過 WebView2、Tauri 與 `craft-worker`；以編解碼耗時代替全鏈路延遲是代理指標（`AGENTS.md` §3.1）。
+  — **真實殼層未實測（環境阻塞）**。已完成的替代證據：(a) Node 內純編解碼 `< 8 ms`，且 6 組 TypedArray 逐位元一致（`apps/web/test/frame.test.ts` 8 passed）；(b) host↔worker 管道實測（release worker，N=20）：1 MiB `echoBlobs` 往返中位數 **1.74 ms**（P95 4.08 ms），worker spawn+init 中位數 **23.49 ms**（P95 25.41 ms），待命行程 spawn 中位數 24.36 ms；(c) `scripts/measure-desktop-e2e.mjs` 已寫好（CDP 驅動真實殼層頁面、N=200、量 `memoryProbe` 小呼叫與 4.8 MiB `echoBlobs`），但本機建置的 `desktop.exe` 在 wry/WebView2 環境建立即掛起（Tauri `setup` 鉤子從未執行、無 renderer 行程），無法量到 WebView2↔Tauri 段。**4.8 MiB 資料量下 1.74 ms 的管道成本顯示 `< 8 ms` 應可達成，但 WebView2 段仍是未量測的未知數，依 §4 鐵律 4 不得以代理指標宣稱達標。**
 - [ ] **真實高水位重啟驗證（非 Mock）**：在整合測試中將 `heap_growth_limit` 設為 `64 MiB`，驅動 `craft-worker` 連續執行真實 B-spline 布林直至 `PrivateUsage - base > 64 MiB`，驗證：
   1. 當次結果完整回傳；
   2. 新接班子行程 `PrivateUsage` 降至啟動基準（`< base + 16 MiB`）；
   3. 舊子行程 PID 在 1 秒內完全終止並向 OS 歸還記憶體。
-  — **部分完成**。已以 `retainProbe` 真實保留 80 MiB 觸發替換（`recycled=true`、新 PID、繼任者近基準、舊 PID 於 1 秒內消失），但**不是以真實 B-spline 布林驅動**，也沒有驗證「回覆不被替換阻塞」；`AGENTS.md` §3.5「洩漏先被餘裕吸收」的量測陷阱尚未在原生熱替換路徑上驗證。
+  — **已完成（測試注入較小門檻）**。`real_thread_boolean_drives_hot_swap` 以真實 4 線 6 圈螺牙布林（`booleanProbe`，每次呼叫皆驗 `valid`／`solids=1`／`volume>0`／`liveShapesAfterDrop=0`）搭配 `heap_growth_limit = 8 MiB` 驅動替換：當次結果完整回傳、`recycled=true`、由預熱待命行程接班、舊 PID 於 1 秒內消失、繼任者記憶體 `< 200 MiB`（門檻 8 MiB，非 64 MiB；原 64 MiB 門檻由 `high_water_hot_swap_replaces_the_process_with_real_memory` 以 `retainProbe` 80 MiB 覆蓋）。另 `invoke` 回覆在替換排程前即回傳（`recycled` 旗標、背景執行緒 `finish_swap`）。
 - [ ] **崩潰與強殺韌性驗證**：注入子行程致命退出與無限迴圈任務取消，確認前端精確收到 `KernelCrash` / `JobStopped('cancelled' | 'time')`；強制 `kill -9` / `TerminateProcess` 殺死主宿主行程後，系統中殘留之 `craft-worker.exe` 數量 **嚴格等於 0**。
-  — **未完成**。現有 3 項 `craft-host` 整合測試只涵蓋「取消閒置中的一次性 worker」；缺（a）常駐 worker 致命退出後頁面收到 `KernelCrash` 且原生子行程復活、（b）job **執行中**取消（現行 `job_call` 持有 supervisor 全域鎖直到 job 結束，取消拿不到鎖）、（c）殺死 host 後殘留 `craft-worker.exe` 為 0。頁面端的 `KernelCrash` 傳遞只以假橋接驗證過。
+  — **host 端全部完成；頁面端僅以 fake IPC 驗證**。整合測試（13 項全綠）：(a) `crash_injection_resurrects_the_worker`（`crashProbe` → `KernelCrash`、待命接班、下一呼叫成功）；(b) `job_cancel_lands_while_the_job_is_running_and_the_resident_worker_stays_responsive`（10 秒 `spinProbe` 執行中，常駐 `memoryProbe` < 1 秒、取消後收到 `JobStopped` 且 `code=cancelled`）；(c) `killing_the_host_leaves_no_worker`（helper host 以 `TerminateProcess` 強殺，worker 2 秒內消失）；另有 `worker_cancel_stops_a_spinning_worker_and_replaces_it`。頁面端 `KernelCrash`／`JobStopped` 還原由 `transport.test.ts` 的 fake IPC 覆蓋（真實 WebView2 阻塞，同第 6 項）。
 - [x] 既有 `apps/web/test/heap.test.ts`、`tests/phase3/crash-*.test.ts` 全數通過（WASM 路徑：3 + 4 + 6 項）。
-- [x] 單元層：`craft-protocol` 7 項、`craft-worker` 2 項、`craft-host` 3 項通過；桌面 crate `cargo check` 通過；`npm run prepush` 全綠。
+- [x] 單元層：`craft-protocol` 11 項、`craft-worker` 5 項、`craft-host` 13 項整合測試通過；桌面 crate `cargo check` 通過；`cargo fmt --check`、`cargo clippy --workspace --all-targets -- -D warnings` 通過；`npm run prepush` 全綠。
 
 #### M1b：M1 收尾債務（阻斷 M2）
 > 以下每一項都是 2026-12-20 審查在現有程式碼中**實際找到**的缺口，不是預防性建議。依序完成。
+>
+> **執行狀態（2026-12-20，依使用者十題裁決全部選 A）**：第 1、2、3、4、5、7、8 項已完成並有測試證據；第 6 項（真實殼層 E2E）受本機 WebView2 建立掛起阻塞，腳本就緒、數據未取得；第 5、7 項的 GitHub Actions workflow 已寫入但尚未在 GitHub 上實際執行。
 
-1. **失效安全（最高優先）**：`EngineTransport` 改為「原生不可用即全程 WASM」——找不到 `craft-worker.exe`、交握失敗、協定版號不符、原生呼叫回 `KernelCrash` 時，退回純 WASM 並保留診斷，桌面版不得因原生側問題而無法開機。同時把 `init`／`setLocale`／`setBlobs`／`addBlob` 改為 §1.2 的雙寫語意（兩個引擎都收到、回傳值以 WASM 為準）。
-2. **型別還原鐵律**（§1.2 新增小節）全部落地，並以跨語言黃金向量鎖定。
-3. **`craft-host` 修正**（§2.3）：job 執行中可取消（job channel 獨立持有，`job_call` 不佔全域鎖；`craft_job_call` 必須轉送請求 blobs，現行直接丟棄）；常駐 worker 崩潰後自動重生；`setBlobs`／`retainParts` 鏡像；記憶體探針隨回應附帶；替換改為回覆後背景執行，並由平時就存在的待命行程接班；新增常駐 worker 取消命令。
-4. **協定補強**：`RpcResponse.id` 與請求 id 在 `transport.ts` 與 `craft.rs` 兩端比對（現行兩端都不比對）；`RpcError` 增加結構化 `code` 與 `params`（`JobStopped` 的 `reason: 'cancelled' | 'time' | 'crashed'` 不得塞在 `message` 裡）；`FLAG_PROGRESS` 的多工規則（同一管道上進度框與最終回應交錯、以 id 對應、經 Tauri Event 轉送）寫成規格並實作；大框（> 1 MiB）寫入 stdin 時必須與讀取平行，避免子行程回寫時的管道死鎖。
-5. **桌面接線**：`beforeDevCommand`／`prepare-bundle` 建置 `craft-worker.exe`，連同 `TK*.dll`、`tbb12.dll` 置於 Tauri 執行檔同目錄；NSIS `bundle.resources` 納入；`.github/workflows/windows-release-package.yml` 驗證安裝後 `craft-worker.exe` 存在。現行 release CI 不建置 worker，而 `Supervisor::default_worker_path()` 在找不到檔案時仍回傳路徑而不報錯——若就此合併，安裝後的桌面版會在開機時失敗。
-6. **真實殼層 E2E 量測**：以 `npm run verify:ui` 的桌面流程或 Tauri 驅動腳本，在實機 WebView2 量測 100k 三角形 `MeshData`（`echoBlobs`）往返延遲（N ≥ 200，取中位數與 P95），寫入 `DEV_LOG.md`。量不到 `< 8 ms` 時，依數據決定是否需要共用記憶體，而不是預先假設。
-7. **原生測試進 CI**：新增 `.github/workflows/native-ci.yml`（自 M5 提前）。Windows 執行 `cargo fmt --check`、`cargo clippy -D warnings`、`cargo test -p craft-protocol -p craft-host -p craft-worker`；三平台 `cargo check` `craft-protocol` 與 `craft-host`（Win32 呼叫以 `cfg` 抽象化，避免到 M5 才發現無法編譯）。`m0_vertical_bench` 改為需明確開啟（`required-features`），預設 `cargo test --workspace` 不執行 6.5 分鐘基準，改由 Nightly 排程執行。
-8. **補齊 M1 Go / No-Go 第 2、3 項**：以真實 B-spline 布林驅動熱替換；常駐 worker 崩潰注入；job 執行中取消；殺死 host 後孤兒為 0。
+1. ✅ **失效安全（最高優先）**：`EngineTransport` 改為「原生不可用即全程 WASM」——找不到 `craft-worker.exe`、交握失敗、協定版號不符、原生呼叫回 `KernelCrash` 時，退回純 WASM 並保留診斷，桌面版不得因原生側問題而無法開機。同時把 `init`／`setLocale`／`setBlobs`／`addBlob` 改為 §1.2 的雙寫語意（兩個引擎都收到、回傳值以 WASM 為準）。
+   — 已實作於 [apps/web/src/worker/transport.ts](../apps/web/src/worker/transport.ts)；原生路由預設關閉（裁決 Q1），桌面版回歸 100% WASM；`transport.test.ts` 12 項覆蓋雙寫、回傳 WASM 答案、崩潰後停用一次並回報、id 不符視為協定失敗。
+2. ✅ **型別還原鐵律**（§1.2 新增小節）全部落地，並以跨語言黃金向量鎖定。
+   — [apps/web/src/worker/frame.ts](../apps/web/src/worker/frame.ts) 以 `$map`／`$undefined` 哨兵與數值型別還原；`frame.test.ts` 8 項（含 Rust 撰寫向量逐位元重編碼、值域 `undefined`/`null`/`NaN`/`Infinity`/int vs float、Map 與純物件分離、100k 三角形 6 組 TypedArray 位元一致）；Rust 端 `restore_sentinels` 測試（`frame.rs` 6 項）與 `rpc.rs` 5 項。
+3. ✅ **`craft-host` 修正**（§2.3）：job 執行中可取消（job channel 獨立持有，`job_call` 不佔全域鎖；`craft_job_call` 必須轉送請求 blobs，現行直接丟棄）；常駐 worker 崩潰後自動重生；`setBlobs`／`retainParts` 鏡像；記憶體探針隨回應附帶；替換改為回覆後背景執行，並由平時就存在的待命行程接班；新增常駐 worker 取消命令。
+   — [native/crates/craft-host/src/supervisor.rs](../native/crates/craft-host/src/supervisor.rs) 重寫；整合測試 13 項全綠（含 job 執行中取消、崩潰復活、session 鏡像跨替換回放、替換預算、進度框、`craft_worker_cancel`）。
+4. ✅ **協定補強**：`RpcResponse.id` 與請求 id 在 `transport.ts` 與 `craft.rs` 兩端比對（現行兩端都不比對）；`RpcError` 增加結構化 `code` 與 `params`（`JobStopped` 的 `reason: 'cancelled' | 'time' | 'crashed'` 不得塞在 `message` 裡）；`FLAG_PROGRESS` 的多工規則（同一管道上進度框與最終回應交錯、以 id 對應、經 Tauri Event 轉送）寫成規格並實作；大框（> 1 MiB）寫入 stdin 時必須與讀取平行，避免子行程回寫時的管道死鎖。
+   — `RpcError{name,message,code,params}`、`RpcProgress`、`FLAG_PROGRESS` 走 `craft://progress` 事件；`call_streaming` 以獨立寫入執行緒送 stdin；測試：`rpc.rs` 5 項、`progress_frames_arrive_before_the_answer`、`job_call_forwards_blobs_and_progress`、`transport.test.ts` 的 id 不符與結構化錯誤還原。
+5. ✅ **桌面接線**：`beforeDevCommand`／`prepare-bundle` 建置 `craft-worker.exe`，連同 `TK*.dll`、`tbb12.dll` 置於 Tauri 執行檔同目錄；NSIS `bundle.resources` 納入；`.github/workflows/windows-release-package.yml` 驗證安裝後 `craft-worker.exe` 存在。現行 release CI 不建置 worker，而 `Supervisor::default_worker_path()` 在找不到檔案時仍回傳路徑而不報錯——若就此合併，安裝後的桌面版會在開機時失敗。
+   — 新增 `apps/desktop/scripts/stage-native.mjs`（dev → `target/debug/`；release → `src-tauri/resources/native/`，實測 0.5 MiB worker + 46 個 DLL），`apps/desktop/package.json` 與 `tauri.conf.json` 接線，release workflow 新增安裝後 worker 啟動檢查；`CraftState::init` 找不到 worker 時印出明確診斷。**GitHub Actions 尚未實際跑過**（本地 staging 已驗證）。
+6. ⚠️ **真實殼層 E2E 量測（阻塞）**：以 `npm run verify:ui` 的桌面流程或 Tauri 驅動腳本，在實機 WebView2 量測 100k 三角形 `MeshData`（`echoBlobs`）往返延遲（N ≥ 200，取中位數與 P95），寫入 `DEV_LOG.md`。量不到 `< 8 ms` 時，依數據決定是否需要共用記憶體，而不是預先假設。
+   — 腳本已交付：`scripts/measure-desktop-e2e.mjs`（`npm run measure:desktop-e2e`；WebView2 remote debugging + CDP，頁面內以 `frame.ts` 建框呼叫 `craft_invoke`，量 `memoryProbe` 與 4.8 MiB `echoBlobs`，輸出 `out/e2e-desktop.json`）。**阻塞原因**：本機建置的 `desktop.exe`（debug，devUrl 指向 Vite）啟動後在 Tauri 建立設定視窗時即卡住——Tauri `setup` 鉤子從未執行（臨時插樁證實）、WebView2 無 renderer 行程、CDP 頁面 target 永遠空白、瀏覽器行程閒置等待；發生在 M1b 任何程式碼之前（`CraftState::init` 與 `folder::install` 都尚未執行），且 WebView2 profile 目錄在本日首次建立，顯示此機器從未成功啟動過桌面殼層。已排除：sandbox 內外、全新 profile、最小環境變數、detached 啟動、遠端偵錯開關。詳見 `DEV_LOG.md`。待桌面殼層能在實機啟動後直接執行腳本即可取得數據。
+7. ✅ **原生測試進 CI**：新增 `.github/workflows/native-ci.yml`（自 M5 提前）。Windows 執行 `cargo fmt --check`、`cargo clippy -D warnings`、`cargo test -p craft-protocol -p craft-host -p craft-worker`；三平台 `cargo check` `craft-protocol` 與 `craft-host`（Win32 呼叫以 `cfg` 抽象化，避免到 M5 才發現無法編譯）。`m0_vertical_bench` 改為需明確開啟（`required-features`），預設 `cargo test --workspace` 不執行 6.5 分鐘基準，改由 Nightly 排程執行。
+   — workflow 已寫入（Windows fmt/clippy/test + ubuntu/macos/windows `cargo check` + 排程 `m0-bench`）；本地以相同指令驗證全綠。**GitHub Actions 尚未實際跑過**。
+8. ✅ **補齊 M1 Go / No-Go 第 2、3 項**：以真實 B-spline 布林驅動熱替換；常駐 worker 崩潰注入；job 執行中取消；殺死 host 後孤兒為 0。
+   — 四項皆已以真實 `craft-worker.exe` 整合測試實測（見上方 Go/No-Go 第 2、3 項標註）。
 
 ---
 
@@ -398,11 +408,11 @@ C++ 例外一旦穿透 `extern "C"` / `cxx` 邊界進入 Rust stack frame 即屬
   - [THIRD_PARTY_NOTICES.md](../THIRD_PARTY_NOTICES.md)：新增原生 OCCT `V8_0_1` 與 `craft_planegcs.dll` 動態庫授權聲明與替換指引。
 
 #### M2 前置探針與硬性前提（2026-12-20 審查新增）
-- **`BinTools` 跨引擎互通探針（開工第 1 天，No-Go 即改道）**：整個 M2 建立在「WASM（emscripten 建置）`BinTools.Write` 的串流能被原生 MSVC 建置的 `BinTools::Read` 讀回、且幾何等價」這個**未驗證假設**上。先以含三角網格、圓角、縫合面與 `seamless` 分割邊的樣本做雙向往返，比對體積、表面積與拓樸計數（≤ `1e-9`）；失敗則改用記憶體 STEP 交接（`STEPControl_Reader::ReadStream`），並同步修訂 M3 的快照格式。
+- **`BinTools` 跨引擎互通探針（開工第 1 天，No-Go 即改道）**：整個 M2 建立在「WASM（emscripten 建置）`BinTools.Write` 的串流能被原生 MSVC 建置的 `BinTools::Read` 讀回、且幾何等價」這個**未驗證假設**上。先以含三角網格、圓角、縫合面與 `seamless` 分割邊的樣本做雙向往返，比對體積、表面積與拓樸計數（≤ `1e-9`）；失敗則改用記憶體 STEP 交接（`STEPControl_Reader::ReadStream`），並同步修訂 M3 的快照格式。**裁決（Q6，2026-12-20）**：若探針失敗，M2 先只做 3 個自足方法（`probeIges`、`readStepAssembly`、`recognizeFeatures`），`motionSweep` 延後至 M4。
 - **Node → 原生測試驅動**：`tests/native-parity/*.test.ts` 需要從 Vitest 直接驅動 `craft-worker`（stdio + `CraftFrame`），新增 `tests/native-parity/driver.ts`（或 `packages/kernel` 的 `engine: 'native'` 載入路徑）。M4 的「純 Native 下全量測試網 100% 通過」也依賴同一個驅動，不能等到 M5 的 `craft-cli`。**Windows CI 上找不到 `craft-worker.exe` 時 parity 測試必須失敗，不得 `skip`**（`AGENTS.md` §3.3）。
 - **錯誤與訊息契約**：原生端回傳穩定的錯誤 `code` 與 `params`，由前端以既有 `@3db/i18n` 渲染文字；不在 Rust 內複製一份訊息字串表（`lint:i18n` 不掃描 Rust，複製等於失去守門）。
 - **平行確定性**：`rayon` 只平行化「影格與影格之間」這類尷尬平行的工作。任何輸出會拿來與 WASM 單執行緒基準逐項比對的 OCCT 運算（`BRepExtrema_DistShapeShape` 的解點與面對、`TopExp` 列舉順序），一律關閉 OCCT 內部平行（`SetRunParallel(false)`／`BOPAlgo_Options::SetParallelMode(false)`），或定義唯一的平手裁決規則（例如以面索引字典序取最小）。M0 已開啟全域 `SetParallelMode(true)`，此處需以作用域守衛覆寫。
-- **`probeIges < 40 ms` 的量測定義**：以 N ≥ 100 次取中位數與 P95，量「spawn + DLL 映射 + 解析」，並註明防毒軟體首次掃描的影響。M1b 先量出 spawn 成本，再以證據決定此門檻（可在開工前修正目標，不得在失敗後放寬）。
+- **`probeIges < 40 ms` 的量測定義**：以 N ≥ 100 次取中位數與 P95，量「spawn + DLL 映射 + 解析」，並註明防毒軟體首次掃描的影響。M1b 先量出 spawn 成本，再以證據決定此門檻（可在開工前修正目標，不得在失敗後放寬）。**M1b 實測（2026-12-20，release `craft-worker.exe`，`cargo run -p craft-host --example spawn_cost`，N=20）**：spawn + `init` 中位數 **23.49 ms**（P95 25.41 ms、最大 26.92 ms；首次 warm-up 78.18 ms），待命行程 spawn 中位數 24.36 ms，1 MiB `echoBlobs` 管道往返中位數 **1.74 ms**（P95 4.08 ms）。`40 ms` 門檻意味解析預算約 16 ms，仍待 M2 開工以實測確認或依證據修訂。
 - **取消語意**：`JobApi` 的 `cancel()` 與逾時必須在 job 執行中可送達（M1b 第 3 項）；頁面收到 `JobStopped`，`reason` 為 `'cancelled' | 'time' | 'crashed'` 三者之一（`apps/web/src/worker/job.ts` 現行定義）。
 
 #### 核心工作項目
@@ -451,7 +461,9 @@ C++ 例外一旦穿透 `extern "C"` / `cxx` 邊界進入 Rust stack frame 即屬
 
 ---
 
-### Milestone 4（M4）：核心參數化建模引擎全量下沉 — `naming`、`model`、`sketch`、`regen`（預估 6～10 週）
+### Milestone 4（M4）：核心參數化建模引擎全量下沉 — `naming`、`model`、`sketch`、`regen`（原估 6～10 週，**時程待實測重估**）
+
+> **時程裁決（Q7，2026-12-20）**：M2、M3 依計畫推進；M4 的「6～10 週」標記為**待實測重估**，於 M4b 結束的決策點依 M2／M3 實際速度與 `rebuild`／`buildPart` 原生化可行性重新決定範圍與時程。
 
 **階段目標**：按耦合度由低至高分四個子階段（M4a～M4d）將整個參數化建模核心移入 Rust，讓 `KernelApi` 全部 37 個方法在原生端獨立閉環執行，移除 M3 過渡橋接。
 
@@ -473,6 +485,7 @@ C++ 例外一旦穿透 `extern "C"` / `cxx` 邊界進入 Rust stack frame 即屬
 需移植的 TS 核心約 **5.3 萬行**（`kernel` 14.7k、`regen` 14.6k、`model` 13.7k、`sketch` 6.6k、`assembly` 2.1k、`io` 1.7k、`naming` 0.24k），另有 `drawing` 13.3k 與 `autodraw` 2.8k 屬 M3／M4 範圍，並承載 302 份 ADR 的行為細節。「6～10 週」相當於每個工作日須完成約 1,000 行**逐字串等價**的 Rust 與 C++ Facade，沒有實測支持。修正如下：
 1. **以實測速度重估**：M2 結束時記錄「已移植行數／工作日」，據此重算 M4 時程並寫回本節，不得沿用原估計。
 2. **功能凍結與雙修規則**：M4a 開始起，TS 引擎（`packages/kernel`、`regen`、`sketch`、`naming`、`assembly`、`io`、`model`）進入功能凍結；凍結期間的每一項缺陷修正都必須同時落在 TS 與 Rust，並由 parity 測試鎖住。
+3. **Web 版定位（裁決 Q8，2026-12-20）**：Web 版**功能凍結，只修 bug**；新功能一律只進桌面原生路徑。
 3. **M4b 後的範圍決策點**：若 `rebuild`／`buildPart` 的命名 100% 等價無法在預算內達成，明確決定「桌面版保留 WASM 作為 `rebuild` 引擎」並停止 M4c／M4d，而不是無限期追趕；M5 的「桌面端 0 WASM」目標隨之改寫。
 4. **瀏覽器版本的長期定位**：純 Web 版永遠留在 WASM，代表 M4d 之後幾何核心有**兩份永久實作**，每個缺陷修兩次。必須在 M4a 之前決定：Web 版凍結功能（只修缺陷），或接受雙重維護；兩者都列入 §5 風險矩陣。
 
@@ -546,4 +559,19 @@ C++ 例外一旦穿透 `extern "C"` / `cxx` 邊界進入 Rust stack frame 即屬
 | 11 | M4「6～10 週」對應約 5.3 萬行逐字串等價移植；TS 引擎持續演進；Web 版永久留在 WASM | 以腳本統計 `packages/*/src` 行數、`docs/adr` 份數 | M4 規模事實、風險 11、12 |
 | 12 | 原生程式碼無 CI；`cargo test --workspace` 會連同 6.5 分鐘基準一起跑 | `grep` 三個 workflow 皆無 `cargo`；實務上工作區測試曾超過 7 分鐘未結束 | M1b 第 7 項、風險 13 |
 
-**未能驗證、保留為待測的事項**：原生端對 `d4 00 00` 與 timestamp Ext 的實際解碼行為；真實 WebView2 往返延遲；行程 spawn 與 DLL 映射的實際耗時；Job Object 在 host 被外力殺死時的實際清理結果。這些都是 M1b 的必測項，在量到之前不得當成已知。
+**未能驗證、保留為待測的事項（2026-12-20 審查當時）**：原生端對 `d4 00 00` 與 timestamp Ext 的實際解碼行為；真實 WebView2 往返延遲；行程 spawn 與 DLL 映射的實際耗時；Job Object 在 host 被外力殺死時的實際清理結果。這些都是 M1b 的必測項，在量到之前不得當成已知。
+
+#### M1b 執行結果與裁決紀錄（2026-12-20）
+
+**使用者裁決（十題全選 A／建議）**：Q1 原生路由預設關閉、桌面回歸 100% WASM，M1b 後再開；Q2 八項全做；Q3 原生任何失敗即退回 WASM、只提示一次、本次執行不再重試原生；Q4 `init`/`setLocale`/`setBlobs`/`addBlob` 雙寫、以 WASM 答案為準；Q5 `RpcError` 加結構化 `code` 與 `params`；Q6 `BinTools` 探針失敗則先做 3 個自足 M2 方法、`motionSweep` 延後至 M4；Q7 M2/M3 依計畫、M4 時程待實測重估並於 M4b 結束決策；Q8 Web 版功能凍結只修 bug；Q9 M1 先以「M1 實作、未驗收」提交，M1b 修正另開 commit；Q10 原生 CI 先行（Windows `cargo test`、三平台 `cargo check`）。
+
+**審查時「未能驗證」項目的更新狀態**：
+
+| 當時未驗證項 | 現在狀態 | 證據 |
+|---|---|---|
+| `undefined` 以 `d4 00 00` 上線、純物件變 `Map`、`3.0` 變整數 | **已以設計消除並鎖定**：TS `prepare`／Rust `restore_sentinels` 以 `$map`／`$undefined` 哨兵與數值型別還原，`undefined` 不再走保留 Ext | `frame.test.ts` 8 項（含 VECTOR3 值域黃金向量逐位元重編碼）、`frame.rs` 6 項 |
+| timestamp Ext 的 Rust 解碼 | **仍未以跨語言向量鎖定**（`Date` 仍交給 msgpackr timestamp Ext；M2 前補一組向量） | `frame.ts` 註解與現有測試 |
+| 真實 WebView2 往返延遲 | **仍阻塞**：本機 `desktop.exe` 卡在 wry/WebView2 環境建立（`setup` 從未執行、無 renderer）；腳本 `scripts/measure-desktop-e2e.mjs` 就緒 | 見 M1b 第 6 項與 `DEV_LOG.md` |
+| 行程 spawn 與 DLL 映射耗時 | **已實測**（release worker，N=20）：spawn+init 中位數 23.49 ms、P95 25.41 ms；待命 24.36 ms；1 MiB `echoBlobs` 1.74 ms | `native/crates/craft-host/examples/spawn_cost.rs`、`DEV_LOG.md` |
+| Job Object 在 host 被殺死時的清理 | **已實測**：`killing_the_host_leaves_no_worker` 強殺 helper host，worker 2 秒內消失 | `supervisor_integration.rs`（13 項全綠） |
+| GitHub Actions（`native-ci.yml`、release workflow 新步驟） | **尚未在 GitHub 上實際執行**（本地等價指令全綠） | 待推送後觀察首次 run |
