@@ -18,7 +18,7 @@ permissions:
 jobs:
   package:
     runs-on: windows-latest
-    timeout-minutes: 35
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@v4
         # the tags: a package built at its release tag shows the bare version, any other shows how far it is (docs/versioning.md)
@@ -32,6 +32,18 @@ jobs:
         run: rustup toolchain install stable --profile minimal
       - run: rustup default stable
       - run: npm ci
+      # The installer build compiles craft-worker.exe, whose build.rs needs the pinned OCCT 8.0.1 SDK.
+      # Same provisioning as native-ci.yml: the prebuilt archive is used when OCCT_PREBUILT_URL is
+      # configured; otherwise the SDK is built from the pinned source (about 15 minutes).
+      - name: Cache pinned OCCT SDK
+        uses: actions/cache@v4
+        with:
+          path: native/.deps
+          key: occt-deps-${{ runner.os }}-${{ hashFiles('native/deps/deps-lock.json') }}
+      - name: Provision pinned native deps (OCCT 8.0.1 + oneTBB)
+        env:
+          OCCT_PREBUILT_URL: ${{ vars.OCCT_PREBUILT_URL }}
+        run: node scripts/setup-native-deps.mjs
       - name: Build Windows installer
         run: npm run build -w @3db/desktop -- --ci
       # after the build: tauri's context needs the web app's files (apps/web/dist)
