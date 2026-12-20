@@ -5,7 +5,7 @@
 //! crash injection with resurrection, cancel while a job / rebuild is running, progress frame
 //! multiplexing, session mirroring across a swap, the swap budget, and the warm standby.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::thread;
 use std::time::{Duration, Instant};
@@ -17,26 +17,68 @@ use rmpv::Value;
 
 const MIB: u64 = 1024 * 1024;
 
+fn find_worker(exe: &Path, name: &str) -> Option<PathBuf> {
+    exe.ancestors()
+        .skip(1)
+        .map(|dir| dir.join(name))
+        .find(|candidate| candidate.is_file())
+}
+
 fn worker_path() -> PathBuf {
-    // Cargo builds the sibling binary into `native/target/<profile>/` before integration tests.
+    // Cargo keeps integration-test executables under `target/<profile>/deps/` (Cargo 1.99)
+    // or `target/<profile>/build/<pkg>/<hash>/out/` (Cargo 1.100), while the sibling worker
+    // binary always lands in `target/<profile>/`. Walk every ancestor instead of assuming
+    // a fixed depth.
     let exe = std::env::current_exe().expect("test exe path");
-    // Integration tests live in `target/<profile>/deps/`; the worker binary is in `target/<profile>/`.
-    let dir = exe
-        .parent()
-        .and_then(|p| p.parent())
-        .expect("target profile dir");
     let name = if cfg!(windows) {
         "craft-worker.exe"
     } else {
         "craft-worker"
     };
-    let candidate = dir.join(name);
-    assert!(
-        candidate.is_file(),
-        "worker binary missing at {}",
-        candidate.display()
+    if let Some(candidate) = find_worker(&exe, name) {
+        return candidate;
+    }
+    let searched = exe
+        .ancestors()
+        .skip(1)
+        .map(|dir| dir.join(name).display().to_string())
+        .collect::<Vec<_>>()
+        .join(", ");
+    panic!(
+        "worker binary {name} not found above {}; searched: {searched}",
+        exe.display()
     );
-    candidate
+}
+
+#[test]
+fn worker_lookup_handles_both_cargo_test_layouts() {
+    let root =
+        std::env::temp_dir().join(format!("craft-host-worker-lookup-{}", std::process::id()));
+    let profile = root.join("target").join("debug");
+    let name = if cfg!(windows) {
+        "craft-worker.exe"
+    } else {
+        "craft-worker"
+    };
+    let worker = profile.join(name);
+    std::fs::create_dir_all(&profile).expect("create profile dir");
+    std::fs::write(&worker, b"").expect("create worker placeholder");
+
+    let deps_layout = profile.join("deps").join("supervisor_integration-abc.exe");
+    let build_layout = profile
+        .join("build")
+        .join("craft-host")
+        .join("4fee615537419948")
+        .join("out")
+        .join("supervisor_integration-4fee615537419948.exe");
+    assert_eq!(find_worker(&deps_layout, name), Some(worker.clone()));
+    assert_eq!(find_worker(&build_layout, name), Some(worker.clone()));
+    assert_eq!(
+        find_worker(&root.join("missing").join("test.exe"), name),
+        None
+    );
+
+    std::fs::remove_dir_all(&root).expect("clean test temp dir");
 }
 
 fn map_get<'a>(value: &'a Value, key: &str) -> Option<&'a Value> {

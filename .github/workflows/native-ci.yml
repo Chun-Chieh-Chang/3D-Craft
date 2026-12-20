@@ -48,17 +48,26 @@ jobs:
         run: |
           rustup toolchain install stable --profile minimal --component rustfmt,clippy
           rustup default stable
-      - name: Cache pinned OCCT SDK
-        uses: actions/cache@v4
+      - name: Restore cached pinned OCCT SDK
+        id: occt-cache
+        uses: actions/cache/restore@v4
         with:
           path: native/.deps
-          key: occt-deps-${{ runner.os }}-${{ hashFiles('native/deps/deps-lock.json') }}
+          key: occt-deps-${{ runner.os }}-${{ hashFiles('native/deps/deps-lock.json', 'native/deps/build-occt.cmake', 'scripts/setup-native-deps.mjs') }}
       - name: Provision pinned native deps (OCCT 8.0.1 + oneTBB)
         # Set the repository variable OCCT_PREBUILT_URL to the published prebuilt archive matching
         # deps-lock.json's sha256 to skip the from-source bootstrap.
         env:
           OCCT_PREBUILT_URL: ${{ vars.OCCT_PREBUILT_URL }}
         run: node scripts/setup-native-deps.mjs
+      - name: Save cached pinned OCCT SDK
+        # Save as its own step right after provisioning succeeds, so a later failing test does
+        # not discard the ~20-minute source build (actions/cache's post step only runs on success).
+        if: success() && steps.occt-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: native/.deps
+          key: occt-deps-${{ runner.os }}-${{ hashFiles('native/deps/deps-lock.json', 'native/deps/build-occt.cmake', 'scripts/setup-native-deps.mjs') }}
       - name: Format check
         run: cargo fmt --manifest-path native/Cargo.toml --all -- --check
       - name: Clippy (warnings are errors)
@@ -98,14 +107,21 @@ jobs:
         run: |
           rustup toolchain install stable --profile minimal
           rustup default stable
-      - name: Cache pinned OCCT SDK
-        uses: actions/cache@v4
+      - name: Restore cached pinned OCCT SDK
+        id: occt-cache
+        uses: actions/cache/restore@v4
         with:
           path: native/.deps
-          key: occt-deps-${{ runner.os }}-${{ hashFiles('native/deps/deps-lock.json') }}
+          key: occt-deps-${{ runner.os }}-${{ hashFiles('native/deps/deps-lock.json', 'native/deps/build-occt.cmake', 'scripts/setup-native-deps.mjs') }}
       - name: Provision pinned native deps (OCCT 8.0.1 + oneTBB)
         env:
           OCCT_PREBUILT_URL: ${{ vars.OCCT_PREBUILT_URL }}
         run: node scripts/setup-native-deps.mjs
+      - name: Save cached pinned OCCT SDK
+        if: success() && steps.occt-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: native/.deps
+          key: occt-deps-${{ runner.os }}-${{ hashFiles('native/deps/deps-lock.json', 'native/deps/build-occt.cmake', 'scripts/setup-native-deps.mjs') }}
       - name: M0 vertical bench (opt-in feature m0-bench)
         run: cargo test --manifest-path native/Cargo.toml -p craft-kernel --features m0-bench --test m0_vertical_bench -- --nocapture
