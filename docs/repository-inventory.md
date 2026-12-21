@@ -6,8 +6,8 @@
 
 | 項目 | 程式來源值 |
 |---|---|
-| 零件／組合件／工程圖 Schema | 97／9／51 |
-| ADR 文件 | 302 |
+| 零件／組合件／工程圖 Schema | 98／9／51 |
+| ADR 文件 | 303 |
 | 瀏覽器檔案／可執行腳本／呼叫 | 248／243／305 |
 | 實機清單項目 | 101 |
 | 本地 wiki/ | 不存在；未假定另有遠端 wiki |
@@ -676,6 +676,7 @@ Cargo.lock：423個package條目（含本專案）；`native/Cargo.lock`：44個
 - [ADR 0301：組合件運動模擬（運動學）——驅動配合的起訖值、逐格求解、碰撞與餘隙報告](<adr/0301-assembly-motion-study.md>)
 - [ADR 0302：3D 視窗質感、設計 Token 刻度與圖示層次](<adr/0302-viewport-look-and-visual-tokens.md>)
 - [ADR 0303：現代淺灰 CAD 視覺語言、常駐可收合 SolidCraft Ribbon 與面板層次改造](<adr/0303-modern-cad-ribbon-and-light-gray-theme.md>)
+- [ADR 0304：曲面建模人體工學升級（草圖平坦曲面、逐邊填補連續性與縫織實體預設命名）](<adr/0304-surface-ergonomics-flat-sketch-fill-continuity-knit-name.md>)
 
 ### 架構路線圖
 

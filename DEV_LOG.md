@@ -1,5 +1,25 @@
 # 3D-Craft 開發日誌 (DEV_LOG.md)
 
+## 2026-12-21 — 第一次上游同步（3D-Builder `ea1ec1a7..87e7dfae`，依裁決 Q13）
+
+### 1. 分出點
+- 3D-Craft 是複製原始碼建立的，不是 git 分支。以上游提交逐一比對 3D-Craft 的第一個提交 `187624a`，在 `packages`／`apps/web`／`apps/mcp`／`tests` 範圍內：`3bd97bb9` 差 7 個檔、`ea1ec1a7` 差 3 個檔、`07974d64` 與 `e587ba9c` 各差 4 個檔。`ea1ec1a7`（F6）的 3 個差異只有改名與 CLI 檔權限，因此確定它是分出點，與上游備忘 `docs/archive/3d-craft-handoff-2026-12-21.md`（上游版本庫）「複製後套用 F6 修正」的記載一致。
+
+### 2. 帶進與略過
+- **帶進 6 個程式提交**（cherry-pick，各自保留原訊息並註明上游雜湊）：`331e7f53` 螺牙切刀兩端延伸、`85554008` offsetSurface 複製模式與 MCP featureMs、`04842ad9` flatSurface／fillSurface 逐邊連續／縫合實體命名（ADR 0304，**Schema 97 → 98**）、`424ae73b` 鏡射／陣列種子串接與 MCP 重建逾時、`9f5b05b5` flatSurface 可見性與面來源對應、`1f35fa6d` 草圖尺寸守門與尺寸顯示。
+- 各提交對 `DEV_LOG.md`、`handoff.md` 的修改不帶進（兩邊是各自專案的紀錄，衝突也只在這兩檔）；`docs/repository-inventory.md` 以 `npm run docs:sync` 重新產生。
+- **略過 5 個**：版號 `07974d64`、`fd2a7de3`（3D-Craft 桌面版維持 `0.12.0`，發行屬使用者另行決定的事項）；發行紀錄 `e587ba9c`、`87e7dfae`（記上游安裝包的發行與升級基準，含 release workflow 的基準版號）；`79ddb23f`（上游自己的 3D-Craft 交接備忘，內容已由本次同步取代）。
+- 帶進後逐檔與上游 `87e7dfae` 比對：40 個變更檔中 36 個與上游完全相同；其餘 4 個的差異全是 3D-Craft 自有內容（`store.ts` 的 M1 `EngineTransport`、`worker.nativeFallback` 字串兩語、MCP 版號 `0.12.0`）。
+
+### 3. 驗證
+- `npm run prepush`（typecheck、`lint:rules`／`lint:deps`／`lint:i18n`／`lint:repo`）通過。
+- 同步提交涉及的測試 10 個檔 141 項、MCP 測試 4 個檔 39 項（`feature-volumes`、`instructions-2d-flow`、`verify2d`、`verify2d-angles`）全過；`npm -w @3db/mcp run build` 成功。MCP 測試必須從儲存庫根目錄執行：在 `apps/mcp` 內執行時 `verify2d` 因找不到 `tests/golden` 失敗 5 項，屬執行位置錯誤，不是退步。
+- 所有引用 Schema 版本的測試檔（86 個檔、1310 項）全過。
+- **未跑**：完整 `npm test`、`verify:ui`、Native CI 以外的原生測試（本次未改 Rust）。上游 `1f35fa6d` 的作者建議推送前補跑 `verify:ui`（改到繪圖疊加層，`AGENTS.md` 2026-10-19 第 7 條），本次未執行。
+
+### 4. 對工作資料夾的影響
+- 主資料夾有另一個工作階段未提交的改名，其中 `apps/web/src/state/store.ts`、`packages/i18n/src/{en,zh-TW}/help.ts` 也被本次同步修改（改名的行與同步的行不同）。該工作階段 pull 前須先調和，提交時一併執行 `npm run docs:sync`。
+
 ## 2026-12-20（M2 day-1 探針與 GitHub Actions 實測）— `BinTools` 跨引擎互通通過、Native CI 所有 job 綠燈（含手動 `m0-bench`）
 
 > 使用者於決策頁（`docs/next-decisions.html`，本機未提交）全選 A：真實殼層 E2E 由使用者在其桌面或另一台實機執行；M2 day-1 互通探針並行；文件同步後提交推送；手動觸發 `m0-bench` 觀察（不阻擋其他項）；Windows release 依 2026-12-20 指示暫緩；原生路由維持預設關閉（待 M1 真實 E2E 通過後再開）。本節對應之原生 FFI／探針程式碼為本機未提交變更（本次只提交三份文件，見 `handoff.md` §3）。

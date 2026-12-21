@@ -486,7 +486,7 @@ C++ 例外一旦穿透 `extern "C"` / `cxx` 邊界進入 Rust stack frame 即屬
 #### 子階段拆解與檔案改動點
 1. **M4a — 拓樸持久命名、嚴格 Schema 模型與草圖即時求解（第 1～2 週）**：
    - 依 Q11，PlaneGCS 原生建置（`native/vendor/planegcs/`、`craft-gcs-sys`）與 `craft-sketch` 不再於 M2 先行，改在此從零開始；下方「補齊」應讀為「新增」。若 Q12 探針後選擇同行程 TS 引擎，本子階段整段依該路線改寫。
-   - 新增：`native/crates/craft-naming/{src/names.rs, src/resolve.rs}`、`native/crates/craft-model/`（支援 Part Schema v97、Assembly v9、Drawing v51 與歷史版本升級）、補齊 `native/crates/craft-sketch/` 全量約束（連動陣列 `patternPoint` 半角旋轉與弧規則精簡 ADR 0191、橢圓長軸種子播種 ADR 0195、插值／Bézier／NURBS 曲線端點 G1 導數、退化零長線段攔截 ADR 0211）。
+   - 新增：`native/crates/craft-naming/{src/names.rs, src/resolve.rs}`、`native/crates/craft-model/`（支援當時的 Part／Assembly／Drawing Schema 與歷史版本升級；2026-12-21 同步後為 Part v98、Assembly v9、Drawing v51，依 Q13 版號跟上游，開工時以 `packages/model` 的常數為準）、補齊 `native/crates/craft-sketch/` 全量約束（連動陣列 `patternPoint` 半角旋轉與弧規則精簡 ADR 0191、橢圓長軸種子播種 ADR 0195、插值／Bézier／NURBS 曲線端點 G1 導數、退化零長線段攔截 ADR 0211）。
    - 路由切換：`solveSketch`。
 2. **M4b — 基準幾何與基礎實體特徵（第 3～5 週）**：
    - 新增：`native/crates/craft-engine/src/features/{datum.rs, extrude.rs, revolve.rs, sweep.rs, loft.rs, hole.rs, fillet.rs, chamfer.rs, shell.rs, draft.rs, pattern.rs, mirror.rs, combine.rs}`。
@@ -517,7 +517,8 @@ C++ 例外一旦穿透 `extern "C"` / `cxx` 邊界進入 Rust stack frame 即屬
    - **凍結點**：自 M4a 開工起，上游只收缺陷修正；新功能停止進上游，避免 M4 的移植對象持續變動。凍結的實際日期在 M4a 開工時寫回本節。
    - **Schema 版號一律跟上游**：3D-Craft 不得自行升 Part／Assembly／Drawing Schema；需要新欄位時先在上游升版，再同步進來，確保兩邊讀寫同一份 `.3dbx`／`.3dba`／`.3dbd`。
    - **ADR 編號**：3D-Craft 自己的 ADR 從 `1000` 起（例如 `docs/adr/1000-<主題>.md`），維持四位數格式，讓 `lint:repo` 的撞號檢查與盤點計數照常生效；`0001`～`0999` 保留給上游同步進來的 ADR。
-   - **待辦（M2 開工前完成）**：第一次同步先確定分出點。3D-Craft 的桌面版本仍是 `0.12.0`，與上游 `ea1ec1a7`（F6）相同，但上游 `07974d64` 已升到 `0.13.0`；而 3D-Craft 是「複製必要原始碼」建立的，不是 git 分支，所以分出點不一定落在單一提交上。建議以 `ea1ec1a7` 為暫定基準，逐檔比對確認後，帶進其後的提交（至少包含 12-20～12-21 的 9 個，其中有 Schema 97 → 98 與 ADR 0304）。版本號類提交（`07974d64`、`fd2a7de3`）是否跟進，屬於發行決策，同步時另行確認。
+   - **第一次同步（2026-12-21 完成）**：分出點經逐檔比對確定為上游 `ea1ec1a7`（3D-Craft 基準與它在 `packages`／`apps/web`／`apps/mcp`／`tests` 只差 3 個檔、共 5 行，全是改名）。帶進 `ea1ec1a7..87e7dfae` 中的 6 個程式提交（`331e7f53`、`85554008`、`04842ad9`、`424ae73b`、`9f5b05b5`、`1f35fa6d`；含 Schema 97 → 98 與 ADR 0304）；略過 5 個發行與上游自身紀錄的提交（版號 `07974d64`、`fd2a7de3`，發行紀錄 `e587ba9c`、`87e7dfae`，上游對 3D-Craft 的交接備忘 `79ddb23f`）。下次同步從 `87e7dfae` 之後開始。詳見 `DEV_LOG.md` 2026-12-21。
+   - **原待辦內容（已完成，留作紀錄）**：第一次同步先確定分出點。3D-Craft 的桌面版本仍是 `0.12.0`，與上游 `ea1ec1a7`（F6）相同，但上游 `07974d64` 已升到 `0.13.0`；而 3D-Craft 是「複製必要原始碼」建立的，不是 git 分支，所以分出點不一定落在單一提交上。建議以 `ea1ec1a7` 為暫定基準，逐檔比對確認後，帶進其後的提交（至少包含 12-20～12-21 的 9 個，其中有 Schema 97 → 98 與 ADR 0304）。版本號類提交（`07974d64`、`fd2a7de3`）是否跟進，屬於發行決策，同步時另行確認。
    **原始審查發現**：3D-Builder 在 3D-Craft 分出後仍持續開發：12-20～12-21 已有 9 個提交（`packages`／`apps`／`tests` 共 48 個檔、+1,862 行），包含 Part Schema 由 97 升到 98、新的 ADR 0304（曲面）、MCP 草圖尺寸守門；3D-Builder 本身也寫了一份「3D-Craft 跨機交接與上游同步狀態」備忘。Q8 凍結的是 3D-Craft 的 Web 版，管不到上游。若不定規則：(a) TS 引擎同時在兩個版本庫演進，M4 的移植對象一直在變；(b) Schema 版號與 ADR 編號兩邊各自遞增、互相撞號（3D-Craft 目前停在 Schema 97、ADR 0303）。需裁決：上游是否繼續開發；若繼續，3D-Craft 以什麼頻率、由誰把上游提交帶進來，以及 3D-Craft 自己的 ADR 是否改用獨立編號區段（須先確認 `lint:repo` 是否接受）。
 
 #### Go / No-Go 量化驗收指標
