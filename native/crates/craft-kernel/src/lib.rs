@@ -204,6 +204,14 @@ pub struct TopologyCounts {
     pub vertices: u32,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct TriangulationCounts {
+    pub faces: u32,
+    pub meshed_faces: u32,
+    pub nodes: u32,
+    pub triangles: u32,
+}
+
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct MassProps {
     pub volume: f64,
@@ -435,6 +443,33 @@ impl KernelContext {
             healed: out.healed,
             sewn: out.sewn,
             valid_after: out.valid_after,
+        })
+    }
+
+    /// Reads a shape from OCCT binary B-rep bytes (`BinTools::Read`, same format as `Kernel.shapeBytes`).
+    pub fn shape_from_bytes(&self, bytes: &[u8]) -> Result<ShapeHandle, KernelError> {
+        self.wrap_shape(ffi::bintools_read_bytes(self.inner.occt(), bytes))
+    }
+
+    /// Writes a shape as OCCT binary B-rep bytes (`BinTools::Write`, triangles included).
+    pub fn shape_to_bytes(&self, shape: &ShapeHandle) -> Result<Vec<u8>, KernelError> {
+        let out = ffi::bintools_write_bytes(self.inner.occt(), shape.raw);
+        check_status(out.status)?;
+        Ok(out.bytes)
+    }
+
+    /// Counts triangulations stored on the shape's faces without meshing or cleaning.
+    pub fn triangulation_counts(
+        &self,
+        shape: &ShapeHandle,
+    ) -> Result<TriangulationCounts, KernelError> {
+        let out = ffi::triangulation_counts(self.inner.occt(), shape.raw);
+        check_status(out.status)?;
+        Ok(TriangulationCounts {
+            faces: out.faces,
+            meshed_faces: out.meshed_faces,
+            nodes: out.nodes,
+            triangles: out.triangles,
         })
     }
 

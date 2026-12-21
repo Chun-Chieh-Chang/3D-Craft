@@ -23,6 +23,8 @@ struct FfiDistanceOut;
 struct FfiSweepDistanceOut;
 struct FfiMeshOut;
 struct FfiStepImportOut;
+struct FfiBytesOut;
+struct FfiTriangulationOut;
 struct FfiFrame;
 struct FfiThreadSpec;
 
@@ -93,6 +95,9 @@ FfiStepImportOut import_step_bytes(
   rust::Slice<const std::uint8_t> step_bytes,
   double sew_tolerance
 );
+FfiBytesOut bintools_write_bytes(const OcctRegistry& reg, std::uint64_t handle);
+FfiShapeOut bintools_read_bytes(const OcctRegistry& reg, rust::Slice<const std::uint8_t> bytes);
+FfiTriangulationOut triangulation_counts(const OcctRegistry& reg, std::uint64_t handle);
 
 bool is_shape_valid(const OcctRegistry& reg, std::uint64_t handle);
 FfiTopologyOut topology_counts(const OcctRegistry& reg, std::uint64_t handle);

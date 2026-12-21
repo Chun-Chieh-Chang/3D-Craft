@@ -104,6 +104,21 @@ pub mod ffi {
         pub valid_after: bool,
     }
 
+    #[derive(Clone, Debug)]
+    pub struct FfiBytesOut {
+        pub status: FfiStatus,
+        pub bytes: Vec<u8>,
+    }
+
+    #[derive(Clone, Debug)]
+    pub struct FfiTriangulationOut {
+        pub status: FfiStatus,
+        pub faces: u32,
+        pub meshed_faces: u32,
+        pub nodes: u32,
+        pub triangles: u32,
+    }
+
     unsafe extern "C++" {
         include!("occt_facade.h");
 
@@ -160,6 +175,9 @@ pub mod ffi {
             step_bytes: &[u8],
             sew_tolerance: f64,
         ) -> FfiStepImportOut;
+        fn bintools_write_bytes(reg: &OcctRegistry, handle: u64) -> FfiBytesOut;
+        fn bintools_read_bytes(reg: &OcctRegistry, bytes: &[u8]) -> FfiShapeOut;
+        fn triangulation_counts(reg: &OcctRegistry, handle: u64) -> FfiTriangulationOut;
 
         fn is_shape_valid(reg: &OcctRegistry, handle: u64) -> bool;
         fn topology_counts(reg: &OcctRegistry, handle: u64) -> FfiTopologyOut;

@@ -17,6 +17,7 @@
 
 // Open CASCADE V8_0_1 headers (strictly isolated to this single translation unit)
 #include <BOPAlgo_Options.hxx>
+#include <BinTools.hxx>
 #include <BRepAlgoAPI_Common.hxx>
 #include <BRepAlgoAPI_Cut.hxx>
 #include <BRepAlgoAPI_Fuse.hxx>
@@ -1282,6 +1283,66 @@ FfiMeshOut mesh_shape(
     out.vertex_count = static_cast<std::uint32_t>(out.positions.size() / 3);
     out.triangle_count = static_cast<std::uint32_t>(out.indices.size() / 3);
     out.tolerance_used = tol;
+  OCCT_GUARD_END(out)
+  return out;
+}
+
+FfiBytesOut bintools_write_bytes(const OcctRegistry& reg, std::uint64_t handle) {
+  FfiBytesOut out{status_ok(), rust::Vec<std::uint8_t>()};
+  OCCT_GUARD_BEGIN
+    const TopoDS_Shape shape = reg.impl()->get(handle);
+    std::ostringstream stream(std::ios::out | std::ios::binary);
+    // Same defaults as BinTools.Write(shape, file): triangles included, normals omitted, current format version.
+    BinTools::Write(shape, stream);
+    if (!stream) {
+      throw InputError("BinTools::Write stream failed");
+    }
+    const std::string data = stream.str();
+    if (data.empty()) {
+      throw InputError("BinTools::Write produced no bytes");
+    }
+    out.bytes.reserve(data.size());
+    for (unsigned char c : data) {
+      out.bytes.push_back(c);
+    }
+  OCCT_GUARD_END(out)
+  return out;
+}
+
+FfiShapeOut bintools_read_bytes(const OcctRegistry& reg, rust::Slice<const std::uint8_t> bytes) {
+  FfiShapeOut out{status_ok(), 0};
+  OCCT_GUARD_BEGIN
+    if (bytes.empty()) {
+      throw InputError("BinTools::Read received empty bytes");
+    }
+    const std::string data(reinterpret_cast<const char*>(bytes.data()), bytes.size());
+    std::istringstream stream(data, std::ios::in | std::ios::binary);
+    TopoDS_Shape shape;
+    BinTools::Read(shape, stream);
+    if (shape.IsNull()) {
+      throw InputError("BinTools::Read did not produce a shape");
+    }
+    out.handle = reg.impl()->insert(shape);
+  OCCT_GUARD_END(out)
+  return out;
+}
+
+FfiTriangulationOut triangulation_counts(const OcctRegistry& reg, std::uint64_t handle) {
+  FfiTriangulationOut out{status_ok(), 0, 0, 0, 0};
+  OCCT_GUARD_BEGIN
+    const TopoDS_Shape shape = reg.impl()->get(handle);
+    ShapeIndexedMap faces;
+    TopExp::MapShapes(shape, TopAbs_FACE, faces);
+    out.faces = static_cast<std::uint32_t>(faces.Extent());
+    for (int fi = 1; fi <= faces.Extent(); ++fi) {
+      const TopoDS_Face face = TopoDS::Face(faces.FindKey(fi));
+      TopLoc_Location loc;
+      const occ::handle<Poly_Triangulation> tri = BRep_Tool::Triangulation(face, loc, 0);
+      if (tri.IsNull()) continue;
+      out.meshed_faces += 1;
+      out.nodes += static_cast<std::uint32_t>(tri->NbNodes());
+      out.triangles += static_cast<std::uint32_t>(tri->NbTriangles());
+    }
   OCCT_GUARD_END(out)
   return out;
 }
