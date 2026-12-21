@@ -9,9 +9,9 @@ import { ownerFeatures } from '@3db/naming';
 import { cubeFacets, Viewer, type DatumDisplay, type DisplayMode, type OverlayFill, type PlaneDisplay, type SectionPlane, type SketchOverlay, type StandardView } from '@3db/render';
 import { ACTIONS, shortcutOf } from '../actions';
 import { chosen, pickable, prompt } from '../state/datumSlots';
-import { sample } from '@3db/sketch/interact';
+import { layoutSketchDimensions, measuredText, sample } from '@3db/sketch/interact';
 import { sameContour } from '@3db/sketch/profiles';
-import { buildOverlay, SKETCH_COLORS } from '../sketcher/overlay';
+import { buildOverlay, dimensionLabel, SKETCH_COLORS } from '../sketcher/overlay';
 import type { EntryView } from '../sketcher/controller';
 import type { P2 } from '@3db/sketch';
 import { store, useSketcherView, useStore } from '../state/store';
@@ -450,6 +450,8 @@ export function Viewport() {
     // the one under the cursor, the chosen ones and the rest — with the same choices the list shows.
     const pickedFeature = contourPick ? doc.features.find((f) => f.id === contourPick.featureId) : undefined;
     const pickedContours = pickedFeature && 'contours' in pickedFeature ? pickedFeature.contours ?? null : null;
+    const params = new Parameters(doc);
+    const precision = settingsOf(doc).dimensionPrecision;
     for (const [id, geometry] of result?.sketchGeometry ?? []) {
       const frame = result?.frames.get(id);
       const forced = id === contourPick?.sketchId || activeAxis?.sketchId === id;
@@ -463,6 +465,29 @@ export function Viewport() {
           curves.push({ points: sample(g, px), color: curveColor, dashed: g.construction });
         }
       }
+      const labels: SketchOverlay['labels'] = [];
+      const sketchFeature = !forced ? doc.features.find((f) => f.id === id) : undefined;
+      if (sketchFeature?.type === 'sketch' && sketchFeature.constraints.some(isDimension)) {
+        const pts = [...geometry.values()].flatMap((g) => (g.type === 'point' ? [g.p] : []));
+        const center: P2 = pts.length ? [pts.reduce((s, p) => s + p[0], 0) / pts.length, pts.reduce((s, p) => s + p[1], 0) / pts.length] : [0, 0];
+        const layouts = layoutSketchDimensions(sketchFeature.constraints, geometry, px, center);
+        for (const c of sketchFeature.constraints) {
+          if (!isDimension(c)) continue;
+          const layout = layouts.get(c.id);
+          if (!layout) continue;
+          const evaluated = params.dimensionValue(sketchFeature, c);
+          const value = evaluated && 'value' in evaluated ? evaluated.value : undefined;
+          for (const [a, b] of layout.segments) curves.push({ points: [a, b], color: SKETCH_COLORS.dimension, fit: false });
+          labels.push({
+            key: `shown-dim:${id}:${c.id}`,
+            p: layout.text,
+            text: dimensionLabel(c, value, measuredText(c, geometry), precision),
+            className: `dimension shown-sketch-dim${c.driving === false ? ' driven' : ''}`,
+            interactive: false,
+            title: c.label ?? undefined,
+          });
+        }
+      }
       const fills: OverlayFill[] = [];
       if (forced && contourPick) {
         contourPick.outlines.forEach((o, i) => {
@@ -472,7 +497,7 @@ export function Viewport() {
           fills.push({ outer: o.outer, holes: o.holes, color: hovered ? SKETCH_COLORS.hover : on ? SKETCH_COLORS.selected : SKETCH_COLORS.preview, opacity: hovered ? 0.3 : on ? 0.26 : 0.14 });
         });
       }
-      overlays.push({ frame, curves, points: [], labels: [], ...(fills.length > 0 ? { fills } : {}) });
+      overlays.push({ frame, curves, points: [], labels, ...(fills.length > 0 ? { fills } : {}) });
     }
     v.setSketches(overlays);
   }, [doc, result, editing?.featureId, zoomBand, contourPick, contourHover, activeAxis]);

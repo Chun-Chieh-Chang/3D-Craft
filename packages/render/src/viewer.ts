@@ -888,6 +888,8 @@ export class Viewer {
   private picturesGroup: THREE.Group | null = null;
   /** `held`: being dragged, so the overlay redrawn meanwhile leaves its screen offset where the pointer put it. */
   private labels = new Map<string, { el: HTMLElement; world: THREE.Vector3; offset?: [number, number]; held?: boolean }>();
+  /** Read-only dimension labels for shown (non-edited) sketches. */
+  private sketchLabels = new Map<string, { el: HTMLElement; world: THREE.Vector3; offset?: [number, number] }>();
   /** What measuring has drawn (see setMeasureGraphics): its own, so that the sketch overlay does not clear it. */
   private measureGroup: THREE.Group | null = null;
   private measureMaterials: LineMaterial[] = [];
@@ -2593,19 +2595,42 @@ export class Viewer {
 
   // ---------------------------------------------------------------- shown sketches and the origin (D4.6)
 
-  /** Sketches to show in the graphics area, on top of the model. Only their lines and points are drawn. */
+  /** Sketches to show in the graphics area, on top of the model (lines, points and read-only dimension labels). */
   setSketches(sketches: SketchOverlay[]): void {
     if (this.sketchGroup) {
       this.overlayScene.remove(this.sketchGroup);
       disposeGroup(this.sketchGroup);
       this.sketchGroup = null;
     }
+    const keep = new Set<string>();
     if (sketches.length > 0) {
       const group = new THREE.Group();
       const px = this.pixelSize();
-      for (const s of sketches) group.add(buildOverlayObjects({ ...s, labels: [] }, px));
+      for (const s of sketches) {
+        group.add(buildOverlayObjects({ ...s, labels: [] }, px));
+        for (const l of s.labels) {
+          keep.add(l.key);
+          let entry = this.sketchLabels.get(l.key);
+          if (!entry) {
+            const el = document.createElement('div');
+            this.labelLayer.appendChild(el);
+            entry = { el, world: new THREE.Vector3() };
+            this.sketchLabels.set(l.key, entry);
+          }
+          entry.world.copy(toWorld(s.frame, l.p));
+          entry.el.className = `overlay-label ${l.className ?? ''}`;
+          entry.el.dataset.key = l.key;
+          if (entry.el.textContent !== l.text) entry.el.textContent = l.text;
+          entry.el.title = l.title ?? '';
+        }
+      }
       this.sketchGroup = group;
       this.overlayScene.add(group);
+    }
+    for (const [key, entry] of this.sketchLabels) {
+      if (keep.has(key)) continue;
+      entry.el.remove();
+      this.sketchLabels.delete(key);
     }
     this.requestRender();
   }
@@ -4166,7 +4191,7 @@ export class Viewer {
       r.render(this.overlayScene, this.camera);
     }
     const canvas = this.canvasSize();
-    for (const { el, world, offset } of [...this.labels.values(), ...this.measureLabels.values(), ...this.markers.values()]) {
+    for (const { el, world, offset } of [...this.labels.values(), ...this.sketchLabels.values(), ...this.measureLabels.values(), ...this.markers.values()]) {
       const v = world.clone().project(this.camera);
       const [ox, oy] = offset ?? [0, 0];
       el.style.transform = `translate(${((v.x + 1) / 2) * canvas.w + ox}px, ${((1 - v.y) / 2) * canvas.h + oy}px) translate(-50%, -50%)`;

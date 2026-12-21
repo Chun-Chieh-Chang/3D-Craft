@@ -301,4 +301,82 @@ describe('part_verify_against_2d (2D->3D projection back-verification)', () => {
       s.dispose();
     }
   }, 30_000);
+
+  it('rejects committing fix/block or undimensioned sketches via apply_commands while still allowing dry_run preview and hole-wizard point sketches', async () => {
+    const s = await CadSession.create({ root: GOLDEN, locale: 'zh-TW' });
+    try {
+      const fixOnlyBatch = [
+        {
+          type: 'insertFeature',
+          index: 0,
+          feature: {
+            id: 'fix_sk',
+            type: 'sketch',
+            name: 'Fix-only rectangle',
+            suppressed: false,
+            plane: { kind: 'datum', name: 'plane:front' },
+            entities: [
+              { id: 'p1', type: 'point', x: 0, y: 0 },
+              { id: 'p2', type: 'point', x: 40, y: 0 },
+              { id: 'p3', type: 'point', x: 40, y: 20 },
+              { id: 'p4', type: 'point', x: 0, y: 20 },
+              { id: 'l1', type: 'line', p1: 'p1', p2: 'p2' },
+              { id: 'l2', type: 'line', p1: 'p2', p2: 'p3' },
+              { id: 'l3', type: 'line', p1: 'p3', p2: 'p4' },
+              { id: 'l4', type: 'line', p1: 'p4', p2: 'p1' },
+            ],
+            constraints: [
+              { id: 'f1', type: 'fix', point: 'p1' },
+              { id: 'f2', type: 'fix', point: 'p2' },
+              { id: 'f3', type: 'fix', point: 'p3' },
+              { id: 'f4', type: 'fix', point: 'p4' },
+            ],
+          },
+        },
+        {
+          type: 'insertFeature',
+          index: 1,
+          feature: { id: 'fix_ext', type: 'extrude', name: 'Block', suppressed: false, sketch: 'fix_sk', op: 'boss', dir1: { type: 'blind', depth: '10' } },
+        },
+      ];
+      // dry_run previews and reports both fixed_geometry and no_dimensions
+      const previewRes = await callTool(s, 'apply_commands', { commands: fixOnlyBatch, dry_run: true });
+      const previewReport = JSON.parse((previewRes.content[0] as { text: string }).text);
+      expect(previewReport.committed).toBe(false);
+      expect(previewReport.sketchHygiene.pass).toBe(false);
+      expect(previewReport.sketchHygiene.fixedSketches).toEqual(['fix_sk']);
+      expect(previewReport.sketchHygiene.undimensionedSketches).toEqual(['fix_sk']);
+
+      // formal commit via apply_commands MUST be rejected and keep document empty
+      const commitRes = await callTool(s, 'apply_commands', { commands: fixOnlyBatch });
+      expect(commitRes.isError).toBe(true);
+      const commitReport = JSON.parse((commitRes.content[0] as { text: string }).text);
+      expect(commitReport.committed).toBe(false);
+      expect(commitReport.error.message).toContain('sketchHygiene');
+      expect(s.doc.features).toHaveLength(0);
+
+      // Hole-wizard sketch (point at @origin only, no free curves) passes without needing curve dimensions
+      const holePointRes = await callTool(s, 'apply_commands', {
+        commands: [
+          {
+            type: 'insertFeature',
+            index: 0,
+            feature: {
+              id: 'hole_pts',
+              type: 'sketch',
+              name: 'Hole center',
+              suppressed: false,
+              plane: { kind: 'datum', name: 'plane:front' },
+              entities: [{ id: 'hc', type: 'point', x: 0, y: 0 }],
+              constraints: [{ id: 'co', type: 'coincident', a: 'hc', b: '@origin' }],
+            },
+          },
+        ],
+      });
+      expect(holePointRes.isError).toBeFalsy();
+      expect(JSON.parse((holePointRes.content[0] as { text: string }).text).committed).toBe(true);
+    } finally {
+      s.dispose();
+    }
+  }, 30_000);
 });

@@ -3,7 +3,7 @@
  * inference, smart dimensions, applicable relations and dimension layout. Pure TypeScript with no
  * solver, so the UI thread can use it; everything works on solved (derived) geometry.
  */
-import { SKETCH_AXIS_H, SKETCH_AXIS_V, SKETCH_ORIGIN, constraintRefs, entityPoints, isSketchAxis, sketchAxisDir, type DimensionConstraint, type Id, type SketchConstraint, type SketchFeature } from '@3db/model';
+import { SKETCH_AXIS_H, SKETCH_AXIS_V, SKETCH_ORIGIN, constraintRefs, entityPoints, isDimension, isSketchAxis, sketchAxisDir, type DimensionConstraint, type Id, type SketchConstraint, type SketchFeature } from '@3db/model';
 import { textContours } from './font';
 import type { ModelItem } from './ops';
 import type { P2, SolvedGeometry } from './types';
@@ -1015,9 +1015,9 @@ export interface DimensionLayout {
  * Automatic placement of a dimension's graphics, offset away from the sketch's center so it sits
  * outside the geometry like a SolidWorks dimension. `px` = one screen pixel in sketch units.
  */
-export function layoutDimension(c: SketchConstraint, geometry: Geometry, px: number, center: P2): DimensionLayout | null {
+export function layoutDimension(c: SketchConstraint, geometry: Geometry, px: number, center: P2, extraOffset = 0): DimensionLayout | null {
   const position = 'labelPosition' in c ? c.labelPosition : undefined;
-  const off = 28 * px;
+  const off = 28 * px + extraOffset;
   const arrow = 7 * px;
   const arrowhead = (tip: P2, toward: P2): [P2, P2][] => {
     const d = unit(sub(toward, tip));
@@ -1125,6 +1125,87 @@ export function layoutDimension(c: SketchConstraint, geometry: Geometry, px: num
     default:
       return null;
   }
+}
+
+/**
+ * Batch dimension layout with staggered baseline tiers so auto-placed dimensions (no manual `labelPosition`)
+ * do not overlap one another (shortest spans closest to geometry, longer spans stepped outward).
+ * Dimensions that carry an explicit `labelPosition` keep their exact stored placement.
+ */
+export function layoutSketchDimensions(constraints: readonly SketchConstraint[], geometry: Geometry, px: number, center: P2): Map<Id, DimensionLayout> {
+  const out = new Map<Id, DimensionLayout>();
+  const dims = constraints.filter(isDimension);
+  if (dims.length === 0) return out;
+
+  type BucketKey = 'top' | 'bottom' | 'left' | 'right';
+  interface AxisItem {
+    c: DimensionConstraint;
+    lo: number;
+    hi: number;
+    base: DimensionLayout;
+  }
+  const buckets: Record<BucketKey, AxisItem[]> = { top: [], bottom: [], left: [], right: [] };
+  const others: { c: DimensionConstraint; base: DimensionLayout }[] = [];
+
+  for (const c of dims) {
+    const base = layoutDimension(c, geometry, px, center, 0);
+    if (!base) continue;
+    if (c.labelPosition) {
+      out.set(c.id, base);
+      continue;
+    }
+    const lineSeg = base.segments[2];
+    if ((c.type === 'distanceX' || c.type === 'distanceY' || c.type === 'distance') && lineSeg) {
+      const [s, e] = lineSeg;
+      const dx = Math.abs(e[0] - s[0]);
+      const dy = Math.abs(e[1] - s[1]);
+      const tol = 1e-5 * Math.max(1, dx, dy);
+      if (dy <= tol && dx > tol) {
+        const key: BucketKey = s[1] >= center[1] ? 'top' : 'bottom';
+        buckets[key].push({ c, lo: Math.min(s[0], e[0]), hi: Math.max(s[0], e[0]), base });
+        continue;
+      }
+      if (dx <= tol && dy > tol) {
+        const key: BucketKey = s[0] >= center[0] ? 'right' : 'left';
+        buckets[key].push({ c, lo: Math.min(s[1], e[1]), hi: Math.max(s[1], e[1]), base });
+        continue;
+      }
+    }
+    others.push({ c, base });
+  }
+
+  const tierStep = 24 * px;
+  const spanPad = 12 * px;
+  const placedTexts: P2[] = [...out.values()].map((l) => l.text);
+
+  for (const key of ['top', 'bottom', 'left', 'right'] as const) {
+    const items = buckets[key].sort((a, b) => (a.hi - a.lo) - (b.hi - b.lo) || a.lo - b.lo || a.c.id.localeCompare(b.c.id));
+    const tiers: [number, number][][] = [];
+    for (const item of items) {
+      let tier = 0;
+      while (tier < tiers.length && tiers[tier]!.some(([lo, hi]) => item.lo - spanPad < hi && item.hi + spanPad > lo)) tier++;
+      if (!tiers[tier]) tiers[tier] = [];
+      tiers[tier]!.push([item.lo, item.hi]);
+      const layout = tier === 0 ? item.base : (layoutDimension(item.c, geometry, px, center, tier * tierStep) ?? item.base);
+      out.set(item.c.id, layout);
+      placedTexts.push(layout.text);
+    }
+  }
+
+  const minLabelGap = 18 * px;
+  for (const { c, base } of others) {
+    let chosen = base;
+    for (let step = 0; step <= 6; step++) {
+      const candidate = step === 0 ? base : (layoutDimension(c, geometry, px, center, step * 20 * px) ?? base);
+      const collides = placedTexts.some((p) => Math.abs(p[0] - candidate.text[0]) < minLabelGap && Math.abs(p[1] - candidate.text[1]) < minLabelGap);
+      chosen = candidate;
+      if (!collides) break;
+    }
+    out.set(c.id, chosen);
+    placedTexts.push(chosen.text);
+  }
+
+  return out;
 }
 
 /**

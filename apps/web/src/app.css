@@ -543,6 +543,7 @@ code { font-family: Consolas, 'Cascadia Mono', monospace; font-size: var(--fs-xs
 .overlay-label.measure-label .name { padding: 2px 4px; color: var(--on-accent); font-weight: 600; }
 .overlay-label.measure-label .value { padding: 2px 5px; }
 .overlay-label.dimension { padding: 2px 3px; background: color-mix(in oklab, var(--card) 85%, transparent); border-radius: var(--r-xs); color: var(--text-2); }
+.overlay-label.dimension.shown-sketch-dim { opacity: 0.85; font-size: var(--fs-xs); }
 .overlay-label.dimension.preview { color: var(--accent); border: 1px dashed var(--accent); }
 .overlay-label.dimension.preview.over { color: var(--error); border-color: var(--error); }
 .sketch-auto-dimensions label.pm-row { min-height: 44px; font-size: var(--fs-lg); }

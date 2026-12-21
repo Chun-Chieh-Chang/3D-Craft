@@ -22,7 +22,7 @@
    - 列出工序表：工序號、工法、該工序做出的特徵、裝夾面或加工基準。照片和圖紙通常看不出順序，推定的項目要標明「推定」。
 3. 呼叫 `live_status` 與 `part_summary` 確認目標。預設建立獨立零件。若正在控制 CAD 視窗，請使用者先中斷連線。若獨立工作階段已有零件，先確認是否可切換，因為 `part_new` 會關閉目前零件而不儲存。
 4. 用 `command_reference` 確認命令格式。以原生草圖、尺寸與特徵建模。特徵樹要像人建的一樣好讀（[ADR 0254](adr/0254-feature-tree-names-estimates.md)）：
-   - 主要尺寸寫成變數（`addVariable`），特徵的尺寸引用變數。
+   - 主要尺寸寫成變數（`addVariable`），特徵的尺寸引用變數；所有新建或修改的草圖都必須以正規幾何關係與驅動尺寸（`distance`、`distanceX`、`distanceY`、`radius`、`diameter`、`angle`）達到完全定義（`dof: 0`），**嚴禁以空白 `constraints: []` 或 `fix`／`block` 取代工程尺寸**（`apply_commands` 正式提交與 `part_verify_against_2d` 都會攔截）。
    - 估計值用標記，不寫進名稱：變數或特徵設 `estimate: true`（`setVariable`、`setFeatureNote`），名稱不加「估」「est」「（估）」。使用者給了實測值後改值並取消標記。
    - 相同的特徵只建一個，再用陣列（環狀陣列：`mode: 'circular'`）或鏡射複製，例如兩條排屑溝、兩組開口槽。環狀陣列的軸要是參考軸（`refAxis`，例如前基準面與右基準面相交就是 Y 軸）或直線邊，不能直接用原點的軸。除料可以放心陣列（[ADR 0257](adr/0257-pattern-of-cuts.md)）；圓角、導角這類可能同時加減材料的特徵，在形狀複雜的本體上陣列仍可能失敗，失敗時改為各自建立。
    - 特徵名稱不可重複；重複時命令會被拒絕並建議可用的名稱。

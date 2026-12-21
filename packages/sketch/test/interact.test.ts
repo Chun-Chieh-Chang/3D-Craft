@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { SKETCH_AXIS_H, SKETCH_AXIS_V, type Id } from '@3db/model';
+import { SKETCH_AXIS_H, SKETCH_AXIS_V, type Id, type SketchConstraint } from '@3db/model';
 import {
   angleRays,
   applicableRelations,
@@ -7,6 +7,7 @@ import {
   hitTest,
   inferDirection,
   layoutDimension,
+  layoutSketchDimensions,
   quadrantOf,
   smartDimension,
   snap,
@@ -105,6 +106,27 @@ describe('smart dimension (C1.28)', () => {
   it('lays a length dimension outside the geometry', () => {
     const layout = layoutDimension({ id: 'd', type: 'distance', a: 'l1', value: '20' }, g, 0.05, [10, 5])!;
     expect(layout.text[1]).toBeLessThan(0); // below the bottom edge, away from the center
+  });
+
+  it('staggers overlapping auto-placed baseline dimensions into distinct tiers while preserving manual labelPosition', () => {
+    const pts: Record<string, P2> = { o: [0, 0], a: [10, 0], b: [25, 0], c: [40, 0], top: [20, 20] };
+    const geom = new Map<Id, SolvedGeometry>(Object.entries(pts).map(([id, p]) => [id, { type: 'point', p }]));
+    const constraints: SketchConstraint[] = [
+      { id: 'dx_long', type: 'distanceX', a: 'o', b: 'c', value: '40' },
+      { id: 'dx_short', type: 'distanceX', a: 'o', b: 'a', value: '10' },
+      { id: 'dx_mid', type: 'distanceX', a: 'o', b: 'b', value: '25' },
+      { id: 'dx_manual', type: 'distanceX', a: 'o', b: 'b', value: '25', labelPosition: [12, -5] },
+    ];
+    const layouts = layoutSketchDimensions(constraints, geom, 0.1, [20, 10]);
+    const yShort = layouts.get('dx_short')!.text[1];
+    const yMid = layouts.get('dx_mid')!.text[1];
+    const yLong = layouts.get('dx_long')!.text[1];
+    // Below y = 0: shortest closest to geometry (highest y), longest farthest (lowest y), separated by tier step
+    expect(yShort).toBeLessThan(0);
+    expect(yMid).toBeLessThan(yShort - 1.5);
+    expect(yLong).toBeLessThan(yMid - 1.5);
+    // Explicit manual labelPosition stays verbatim
+    expect(layouts.get('dx_manual')!.text).toEqual([12, -5]);
   });
 });
 

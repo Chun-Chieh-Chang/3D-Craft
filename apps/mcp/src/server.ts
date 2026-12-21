@@ -68,8 +68,8 @@ export const TOOLS: Tool[] = [
   {
     name: 'apply_commands',
     description:
-      'Applies commands to the part as one transaction and rebuilds it. The batch is kept only when every command applies and no feature breaks; otherwise the part stays as it was. dry_run: never kept, shows the result. preview: a picture of the result too (as render_view takes it), so that the user can see the design before it is kept. timeout_ms: optional rebuild time budget in ms (100–300000, default 45000); exceeding it aborts cleanly between features with timedOut: true and featureMs completed so far.',
-    inputSchema: { type: 'object', properties: { commands: { type: 'array', items: { type: 'object' }, minItems: 1 }, dry_run: { type: 'boolean' }, timeout_ms: { type: 'number', minimum: 100, maximum: 300000 }, preview: { type: 'object', properties: viewProps } }, required: ['commands'] },
+      'Applies commands to the part as one transaction and rebuilds it. The batch is kept only when every command applies, no feature breaks, and every new or modified sketch passes sketchHygiene (fully defined at dof 0 with real driving dimensions and no fix/block shortcuts; pass allow_underdefined: true only when intentionally saving a work-in-progress draft). dry_run: never kept, shows the result and hygiene diagnostics. preview: a picture of the result too (as render_view takes it). timeout_ms: optional rebuild time budget in ms (100–300000, default 45000); exceeding it aborts cleanly between features with timedOut: true and featureMs completed so far.',
+    inputSchema: { type: 'object', properties: { commands: { type: 'array', items: { type: 'object' }, minItems: 1 }, dry_run: { type: 'boolean' }, allow_underdefined: { type: 'boolean' }, timeout_ms: { type: 'number', minimum: 100, maximum: 300000 }, preview: { type: 'object', properties: viewProps } }, required: ['commands'] },
   },
   { name: 'undo', description: 'Takes back the last batch that was kept.', inputSchema: { type: 'object', properties: {} } },
   {
@@ -211,6 +211,7 @@ export async function callTool(
       }
       case 'apply_commands': {
         if (a.dry_run !== undefined && typeof a.dry_run !== 'boolean') throw new AgentError('dry_run must be true or false');
+        if (a.allow_underdefined !== undefined && typeof a.allow_underdefined !== 'boolean') throw new AgentError('allow_underdefined must be true or false');
         if (a.timeout_ms !== undefined && (typeof a.timeout_ms !== 'number' || !Number.isFinite(a.timeout_ms) || a.timeout_ms < 100 || a.timeout_ms > 300_000)) {
           throw new AgentError('timeout_ms must be a finite number between 100 and 300000');
         }
@@ -224,6 +225,7 @@ export async function callTool(
           : undefined;
         const report = await session.apply(a.commands, {
           dryRun: a.dry_run === true,
+          enforceSketchHygiene: a.allow_underdefined !== true,
           ...(a.timeout_ms !== undefined ? { timeoutMs: a.timeout_ms as number } : {}),
           ...(onProgress ? { onProgress } : {}),
           ...(options ? { preview: () => renderView(session, options) } : {}),

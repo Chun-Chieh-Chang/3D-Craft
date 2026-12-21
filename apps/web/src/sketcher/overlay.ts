@@ -1,6 +1,6 @@
 import { t } from '@3db/i18n';
 import { constraintRefs, entityPoints, isDimension, isPlain, modelRefOf, SKETCH_AXIS_H, SKETCH_AXIS_V, SKETCH_ORIGIN, type DimensionConstraint, type Id, type PlaneFrame, type SketchConstraint, type SketchFeature } from '@3db/model';
-import { add, arcMidpoint, dimensionText, geometryOf, layoutDimension, measuredText, mid, polar, sample, type Geometry } from '@3db/sketch/interact';
+import { add, arcMidpoint, dimensionText, geometryOf, layoutSketchDimensions, measuredText, mid, polar, sample, type Geometry } from '@3db/sketch/interact';
 import { visibleGridSpacing } from '@3db/sketch/snaps';
 import { textContours } from '@3db/sketch/font';
 import type { EntityStatus, P2, SolvedGeometry } from '@3db/sketch';
@@ -144,7 +144,7 @@ function roleColor(role: OpRole | undefined): number {
 }
 
 /** A dimension's text: as typed when it is a plain number, else its value marked with Σ. */
-function dimensionLabel(c: DimensionConstraint, value: number | undefined, measured: string | undefined, precision = 4): string {
+export function dimensionLabel(c: DimensionConstraint, value: number | undefined, measured: string | undefined, precision = 4): string {
   if (c.driving === false) return dimensionText(c, measured); // a reference: what is measured now, in parentheses
   if (value === undefined || isPlain(c.value)) return dimensionText(c);
   return 'Σ' + dimensionText({ ...c, value: c.type === 'angle' ? shown((value * 180) / Math.PI, precision) : shown(value, precision) });
@@ -396,14 +396,17 @@ export function buildOverlay(frame: PlaneFrame, sketch: SketchFeature, solve: Sk
     labels.push({ key: 'fix-preview', p: add(options.fixPreview.at, [14 * px, -14 * px]), text: t(options.fixPreview.moved ? 'sketch.diagnose.preview' : 'sketch.diagnose.previewStatic'), className: 'hint' });
   }
 
-  // dimensions (D6.2) laid out outside the geometry
+  // dimensions (D6.2) laid out outside the geometry with staggered non-overlapping tiers
   const pts = [...geometry.values()].flatMap((g) => (g.type === 'point' ? [g.p] : []));
   const center: P2 = pts.length ? [pts.reduce((s, p) => s + p[0], 0) / pts.length, pts.reduce((s, p) => s + p[1], 0) / pts.length] : [0, 0];
   const proposed = new Map(view.autoDimensions?.filter(row => row.checked || !row.accepted).map(row => [row.dimension.id, row]));
-  for (const c of [...sketch.constraints, ...[...proposed.values()].map(row => row.dimension)]) {
+  const allConstraints = [...sketch.constraints, ...[...proposed.values()].map(row => row.dimension)].map((c) =>
+    isDimension(c) && view.dimensionDrag?.id === c.id ? { ...c, labelPosition: view.dimensionDrag.position } : c,
+  );
+  const layouts = layoutSketchDimensions(allConstraints, geometry, px, center);
+  for (const c of allConstraints) {
     if (!isDimension(c)) continue;
-    const positioned = view.dimensionDrag?.id === c.id ? { ...c, labelPosition: view.dimensionDrag.position } : c;
-    const layout = layoutDimension(positioned, geometry, px, center);
+    const layout = layouts.get(c.id);
     if (!layout) continue;
     const preview = proposed.get(c.id);
     const state = selected.has(c.id) ? 'selected' : over.has(c.id) || preview?.accepted === false ? 'over' : '';

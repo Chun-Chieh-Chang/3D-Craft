@@ -462,6 +462,7 @@ export class CadSession {
     commands: unknown,
     options: {
       dryRun?: boolean;
+      enforceSketchHygiene?: boolean;
       timeoutMs?: number;
       onProgress?: (p: { progress: number; total: number; message: string }) => void;
       preview?: () => Promise<P>;
@@ -542,7 +543,11 @@ export class CadSession {
         preview = { error: messageOf(e) };
       }
     }
-    let keep = !dryRun && broken.length === 0;
+    const hygieneFailures =
+      options.enforceSketchHygiene === true
+        ? sketchHygiene.underDefinedSketches.filter((item) => changed.has(item.id))
+        : [];
+    let keep = !dryRun && broken.length === 0 && hygieneFailures.length === 0;
     // the open app has the last word (ADR 0238): a batch it refuses is not kept here either
     let refused: string | undefined;
     if (keep && options.gate) {
@@ -560,10 +565,19 @@ export class CadSession {
     } else {
       await this.rebuild(before);
     }
+    const hygieneMessage = hygieneFailures.length
+      ? `${hygieneFailures.length} sketch(es) failed sketchHygiene (add real driving dimensions like distance/distanceX/distanceY/radius/diameter/angle and geometric relations instead of empty constraints or fix/block; use dry_run: true while drafting): ${hygieneFailures.map((h) => `${h.name} (${h.id}: ${h.issues.join(', ')}, dof=${h.dof}, dims=${h.dimensions}, fix=${h.fixed})`).join('; ')}`
+      : undefined;
     return {
       committed: keep,
       dryRun,
-      ...(broken.length ? { error: { message: `${broken.length} feature(s) fail to rebuild: ${broken.map((b) => `${b.name}: ${b.message ?? b.status}`).join('; ')}` } } : refused ? { error: { message: `the app refused the batch: ${refused}` } } : {}),
+      ...(broken.length
+        ? { error: { message: `${broken.length} feature(s) fail to rebuild: ${broken.map((b) => `${b.name}: ${b.message ?? b.status}`).join('; ')}` } }
+        : hygieneMessage
+          ? { error: { message: hygieneMessage } }
+          : refused
+            ? { error: { message: `the app refused the batch: ${refused}` } }
+            : {}),
       broken,
       after,
       volumeChange,

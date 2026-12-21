@@ -30,13 +30,25 @@ const RAD = Math.PI / 180;
 const json = (r: CallToolResult) => JSON.parse((r.content[0] as { text: string }).text);
 
 type P = [string, number, number];
-/** A sketch on the front plane: a closed polygon of fixed points, and a construction line (`ax`) when an axis is given. */
+/** A sketch on the front plane: a closed polygon driven by real engineering coordinates (distanceX/distanceY/coincident) and an optional construction axis (`ax`). */
 function polygon(id: string, name: string, pts: P[], axis?: [P, P]) {
   const all = axis ? [...axis, ...pts] : pts;
   const entities: object[] = all.map(([pid, x, y]) => ({ id: id + pid, type: 'point', x, y }));
   if (axis) entities.push({ id: id + 'ax', type: 'line', p1: id + axis[0][0], p2: id + axis[1][0], construction: true });
   pts.forEach(([pid], i) => entities.push({ id: `${id}l${i}`, type: 'line', p1: id + pid, p2: id + pts[(i + 1) % pts.length]![0] }));
-  return { id, type: 'sketch', name, suppressed: false, plane: { kind: 'datum', name: 'plane:front' }, entities, constraints: all.map(([pid]) => ({ id: `${id}f${pid}`, type: 'fix', point: id + pid })) };
+  const constraints: object[] = [];
+  for (const [pid, x, y] of all) {
+    const ref = id + pid;
+    if (x === 0 && y === 0) {
+      constraints.push({ id: `${id}o${pid}`, type: 'coincident', a: ref, b: '@origin' });
+    } else {
+      if (x === 0) constraints.push({ id: `${id}vx${pid}`, type: 'vertical', a: ref, b: '@origin' });
+      else constraints.push({ id: `${id}dx${pid}`, type: 'distanceX', a: x > 0 ? '@origin' : ref, b: x > 0 ? ref : '@origin', value: String(Math.abs(x)) });
+      if (y === 0) constraints.push({ id: `${id}hy${pid}`, type: 'horizontal', a: ref, b: '@origin' });
+      else constraints.push({ id: `${id}dy${pid}`, type: 'distanceY', a: y > 0 ? '@origin' : ref, b: y > 0 ? ref : '@origin', value: String(Math.abs(y)) });
+    }
+  }
+  return { id, type: 'sketch', name, suppressed: false, plane: { kind: 'datum', name: 'plane:front' }, entities, constraints };
 }
 const insert = (index: number, feature: object) => ({ type: 'insertFeature', index, feature: { suppressed: false, ...feature } });
 
