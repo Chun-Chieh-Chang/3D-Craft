@@ -4,6 +4,28 @@
 
 ---
 
+## 0. 接手先讀：2026-12-21 上游同步與驗證狀態
+
+> 下方第 1 節以後的「目前進度摘要」寫於 2026-12-20，未反映本節內容；兩者衝突時以本節與 `git log origin/main` 為準。
+
+- **第一次上游同步已完成並推送**（`origin/main`，見 `git log`）：3D-Builder 與 3D-Craft 的分出點是上游 `ea1ec1a7`；帶進 `ea1ec1a7..87e7dfae` 中的 6 個程式提交，略過 5 個（兩個版本號提升、兩個發行紀錄、一則上游寫給 3D-Craft 的備忘）。**下一次同步從上游 `87e7dfae` 之後開始**；上游之後只多一個純文件提交 `332bd9b9`，不需帶進來。細節見 `DEV_LOG.md` 2026-12-21 第一次上游同步一節。
+- **Schema 版號跟上游**：Part v98、Assembly v9、Drawing v51；3D-Craft 自己的 ADR 從 `1000` 起（裁決 Q13，細則見 [docs/3d-craft-roadmap.md](docs/3d-craft-roadmap.md) M4 規模節第 7 項，已新增「同步後的原生對照檢查」：同步動到 kernel／regen／protocol 時須跑原生對照測試；`tests/native-parity/` 目前只有 BinTools 探針，M4a 前須先建成方法級對照）。
+- **本輪驗證結果（對象：同步後的程式，提交 `9d8bb06d`）**：
+  1. `npm run prepush`（型別檢查與四項 lint）通過，推送時 hook 也通過，未使用 `--no-verify`。
+  2. 完整 `npm run verify:ui`：**305／305 通過**。第一輪有 1 項失敗：`tests/e2e/phase3-worker-crash.js`。它在同步**之前**的 `0bf15fa` 也失敗，原因是 M1 把 worker 移到 `store.transport` 之後，腳本仍攔 `store.remote`／`store.worker`；已改成在 `transport.call` 注入故障、以 `store.transport.worker` 判斷 worker 是否被換掉，單獨重跑通過。
+  3. GitHub `Repository integrity`：Windows、Ubuntu、macOS 三平台通過、`deploy-pages` 通過。macOS 第一次是 GitHub 沒分配到 runner（job 被取消、一步都沒跑），重跑後通過。`full-suite` 與 `section-offset-cost` 是**跳過**（不是通過），Native CI 也沒有被這次推送觸發。
+  4. **完整 `npm test`：未完成判定。** 在同步工作樹對 `9d8bb06d` 啟動後，結果出來前已見 1 項紅燈：`tests/phase8/recognize-shared-blend-rebuild.test.ts` 的 window-rounds fuzz seed 88（「同樣指令、同樣實體、較少重建」，約 29 秒後失敗）。AGENTS.md 2026-11-26 記過這個種子在 CI 上會變動。**尚未判定是否由這次同步引入，也不得標為「既有」**（AGENTS.md §3.6）：接手後先單獨重跑該檔，再在同步前的 `0bf15fa` 乾淨 worktree 重跑同一檔，結果相同才算既有；否則追到引入它的提交並修掉。
+- **接手後建議順序**：
+  1. 處理上面的 seed 88 判定（依 §3.6：修掉，或向使用者說明並取得延後同意後寫進本檔）。
+  2. 拿到完整 `npm test` 的結果後，把它補進 `DEV_LOG.md`。
+  3. 再依第 3 節繼續 M1 驗收與 M2；M2 開工前的三項前提見 [docs/3d-craft-roadmap.md](docs/3d-craft-roadmap.md) §7。
+- **在其他電腦重現驗證的注意事項**：
+  - `verify:ui` 預設佔用 `5391`、`9333`、`5393` 三個埠，若已有別的 dev server 佔用 `5391`，harness 會誤用它並讓一批腳本瞬間失敗卻仍以 exit 0 結束；用 `VERIFY_UI_ORIGIN`、`VERIFY_UI_DEBUG_PORT`、`VERIFY_UI_SAMPLES_PORT` 改用自己的埠，並確認結果行數是 305。
+  - 在 worktree 裡不要搬動已 `npm ci` 的資料夾：`node_modules/@3db/*` 的連結存絕對路徑，搬動後會解析到別的目錄，型別檢查會出現兩份不同的 `Kernel`。需要搬動就重建連結，或重新 `npm ci`。
+  - `git push` 前 hook 會檢查**整個工作樹**，不是只檢查要推送的提交；工作樹有別的未提交修改時，用乾淨的 worktree 推送。
+
+---
+
 ## 1. 目前進度摘要（2026-12-20）
 
 - **已完成里程碑**：**Milestone 0（M0）**；**Milestone 1（M1）** 實作與 M1b 修正已完成，Native CI 已於 GitHub 實測全綠（run `50586653492`；手動 `run_bench=true` 的 run `50587978221` 之 Windows 測試、三平台 `cargo check` 與 `m0-bench` 皆 success——`m0-bench` 1 passed，測試 698.80s，debug profile，數字見 `DEV_LOG.md`）；**驗收僅餘真實殼層 E2E 量測**（本機 Tauri/tao 事件迴圈阻塞，由使用者在其桌面或另一台實機執行）。**M2 day-1 `BinTools` 跨引擎互通探針已實測通過**（6/6 樣本，體積／表面積差 `0`、質心最大差 `4.72e-18` mm，三角網格與拓樸計數全同），M2 可依 `BinTools` 路徑開工。**Windows release package 依使用者 2026-12-20 指示暫緩，待專案完成後再按需求處理。**
