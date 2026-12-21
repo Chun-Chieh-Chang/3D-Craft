@@ -1,7 +1,7 @@
 {
   "$schema": "../gen/schemas/desktop-schema.json",
   "identifier": "default",
-  "description": "What the 3D-Builder window may ask the shell for: nothing beyond the window itself. Files are reached through the web view's own file pickers; the folder of an opened document comes as a File System Access handle (src/folder.rs, ADR 0277).",
+  "description": "What the 3D-Craft window may ask the shell for: nothing beyond the window itself. Files are reached through the web view's own file pickers; the folder of an opened document comes as a File System Access handle (src/folder.rs, ADR 0277).",
   "windows": ["main"],
   "permissions": ["core:default"]
 }

@@ -139,8 +139,8 @@ fn consent(folder: &Path) -> bool {
     let shown = folder.to_string_lossy();
     let shown = shown.strip_prefix(r"\\?\UNC\").map(|s| format!(r"\\{s}")).unwrap_or_else(|| shown.trim_start_matches(r"\\?\").to_string());
     let wide = |s: &str| s.encode_utf16().chain(std::iter::once(0)).collect::<Vec<u16>>();
-    let text = wide(&format!("允許 3D-Builder 在這個資料夾中寫入檔案？\nAllow 3D-Builder to write files in this folder?\n\n{shown}"));
-    let caption = wide("3D-Builder");
+    let text = wide(&format!("允許 3D-Craft 在這個資料夾中寫入檔案？\nAllow 3D-Craft to write files in this folder?\n\n{shown}"));
+    let caption = wide("3D-Craft");
     // MB_YESNO | MB_ICONQUESTION | MB_DEFBUTTON2 | MB_SETFOREGROUND | MB_TOPMOST; IDYES is 6
     unsafe { MessageBoxW(std::ptr::null_mut(), text.as_ptr(), caption.as_ptr(), 0x4 | 0x20 | 0x100 | 0x10000 | 0x40000) == 6 }
 }

@@ -122,13 +122,13 @@ export function AiControlDialog() {
             <details>
               <summary>{t('ai.setup.title')}</summary>
               <ol>
-                <li><a href="https://github.com/Chun-Chieh-Chang/3D-Builder/releases/latest" target="_blank" rel="noopener noreferrer">{t('ai.setup.download')}</a>{t('ai.setup.install')}</li>
+                <li><a href="https://github.com/Chun-Chieh-Chang/3D-Craft/releases/latest" target="_blank" rel="noopener noreferrer">{t('ai.setup.download')}</a>{t('ai.setup.install')}</li>
                 <li>{t('ai.setup.configure')}
                   <pre>{JSON.stringify({ env: { THREEDB_LIVE_PORT: String(LIVE_SETUP_PORT), THREEDB_LIVE_ORIGINS: window.location.origin } }, null, 2)}</pre>
                 </li>
                 <li>{t('ai.setup.start')}</li>
               </ol>
-              <a href="https://github.com/Chun-Chieh-Chang/3D-Builder/tree/main/apps/mcp#readme" target="_blank" rel="noopener noreferrer">{t('ai.setup.docs')}</a>
+              <a href="https://github.com/Chun-Chieh-Chang/3D-Craft/tree/main/apps/mcp#readme" target="_blank" rel="noopener noreferrer">{t('ai.setup.docs')}</a>
             </details>
           </section>
         )}

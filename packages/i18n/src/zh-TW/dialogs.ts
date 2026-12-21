@@ -101,7 +101,7 @@ export const dialogs = {
   'pack.act': '打包成單一檔…',
   'pack.unreadable': '無法讀取「{path}」：{why}',
   'pack.missing': '這些用到的檔案不在專案資料夾內，打包會缺檔，所以沒有打包：{files}',
-  'pack.notPackage': '這不是 3D-Builder 的打包檔（{why}）',
+  'pack.notPackage': '這不是 3D-Craft 的打包檔（{why}）',
   'pack.newer': '這個打包檔是較新版本的程式做的（格式版本 {version}），請先更新程式',
   'pack.badManifest': '打包檔的內容清單損壞',
   'pack.badPath': '打包檔中的「{path}」會跑到資料夾外面，整個打包檔拒絕解開',
@@ -117,5 +117,5 @@ export const dialogs = {
   'pack.confirm': '解開並開啟',
   'pack.opened': '已解開「{name}」到「{folder}」：新增 {added}、取代 {replaced}、略過 {kept} 個',
   'pack.unpackFailed': '解開失敗：{why}',
-  'picker.package': '3D-Builder 打包檔',
+  'picker.package': '3D-Craft 打包檔',
 } as const;

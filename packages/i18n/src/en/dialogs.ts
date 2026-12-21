@@ -103,7 +103,7 @@ export const dialogs: Translation = {
   'pack.act': 'Pack and Go…',
   'pack.unreadable': 'Cannot read "{path}": {why}',
   'pack.missing': 'These files it uses are not in the project folder, so the package would lack them and was not made: {files}',
-  'pack.notPackage': 'This is not a 3D-Builder package ({why})',
+  'pack.notPackage': 'This is not a 3D-Craft package ({why})',
   'pack.newer': 'This package was made by a newer version of the program (format {version}): update the program first',
   'pack.badManifest': 'The list of contents of the package is damaged',
   'pack.badPath': '"{path}" in the package would land outside the folder: the whole package is refused',
@@ -119,5 +119,5 @@ export const dialogs: Translation = {
   'pack.confirm': 'Unpack and Open',
   'pack.opened': '"{name}" unpacked into "{folder}": {added} added, {replaced} replaced, {kept} skipped',
   'pack.unpackFailed': 'Unpacking failed: {why}',
-  'picker.package': '3D-Builder package',
+  'picker.package': '3D-Craft package',
 };

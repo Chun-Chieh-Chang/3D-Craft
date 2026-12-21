@@ -121,7 +121,7 @@ fn main() {
             roots::folder_remove
         ])
         .run(tauri::generate_context!())
-        .expect("the 3D-Builder window could not be started");
+        .expect("the 3D-Craft window could not be started");
 }
 
 #[cfg(test)]

@@ -81,7 +81,7 @@ describe.skipIf(!startsNode)('a part file as text (B9.6)', () => {
     expect(sketch?.type === 'sketch' && sketch.constraints.find((c) => c.id === 'd1')).toMatchObject({ value: '35' });
   });
 
-  it('says what is wrong: a file that is not a ZIP, a folder with no document, a document that is not a 3D-Builder one', () => {
+  it('says what is wrong: a file that is not a ZIP, a folder with no document, a document that is not a 3D-Craft one', () => {
     const bad = join(work, 'bad.3dbx');
     writeFileSync(bad, 'not a zip');
     expect(() => run('cat', bad)).toThrow();

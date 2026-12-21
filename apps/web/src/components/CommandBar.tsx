@@ -603,7 +603,7 @@ export function CommandBar() {
     <header className={ribbonCollapsed ? 'command-bar ribbon-collapsed' : 'command-bar'} ref={bar}>
       <div className="command-bar-top" ref={topRow}>
         <div className="brand">
-          3D-Builder
+          3D-Craft
           <span className="brand-version" data-app-version>v{__APP_BUILD__}</span>
         </div>
         <nav className="tabs" role="menubar" ref={nav}>

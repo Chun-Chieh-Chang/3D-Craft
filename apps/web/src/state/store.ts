@@ -5120,7 +5120,7 @@ export function useDocumentTitle(): string {
   return `${fileName ?? name}${dirty ? ' *' : ''}`;
 }
 
-/** The browser tab's title: 「3D-Builder」 for a new document still untouched, else the document title first. */
+/** The browser tab's title: 「3D-Craft」 for a new document still untouched, else the document title first. */
 export function useWindowTitle(): string {
   const partFile = useStore((s) => s.fileName);
   const partDirty = useStore((s) => s.dirty);

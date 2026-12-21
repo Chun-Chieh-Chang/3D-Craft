@@ -444,7 +444,7 @@ describe('the .3dbx file (B9.1, F7.1)', () => {
     const cases: [Uint8Array, string][] = [
       [await writeZip([{ name: 'readme.txt', data: utf8('hello') }]), '缺少 document.json'],
       [await writeZip([{ name: 'document.json', data: utf8(JSON.stringify(newer)) }]), `比本程式支援的 ${SCHEMA_VERSION} 新`],
-      [Uint8Array.from([0xff, 0xfe, 0x00, 0x81]), '不是 3D-Builder 零件檔'],
+      [Uint8Array.from([0xff, 0xfe, 0x00, 0x81]), '不是 3D-Craft 零件檔'],
       [utf8('{"kind": "assembly"}'), '不是零件文件'],
     ];
     const damaged = await writePartFile(createDemoPart());

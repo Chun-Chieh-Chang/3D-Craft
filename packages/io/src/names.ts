@@ -22,10 +22,10 @@ export function assemblyName(fileName: string | null, untitled = '組合件1'): 
 
 /**
  * The browser tab's title. A new document nobody has touched yet (never saved or opened, no changes)
- * is just 「3D-Builder」; once it is opened, saved or edited, the document comes first: 「零件1 * - 3D-Builder」.
+ * is just 「3D-Craft」；once it is opened, saved or edited, the document comes first: 「零件1 * - 3D-Craft」.
  */
 export function windowTitle(fileName: string | null, dirty: boolean, documentTitle: string): string {
-  return fileName === null && !dirty ? '3D-Builder' : `${documentTitle} - 3D-Builder`;
+  return fileName === null && !dirty ? '3D-Craft' : `${documentTitle} - 3D-Craft`;
 }
 
 /** The part in a file, by the file's name: 「零件/削邊銷.3dbx」 → 「削邊銷」. */
