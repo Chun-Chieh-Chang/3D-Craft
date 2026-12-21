@@ -129,14 +129,18 @@ describe('topic rebuild: rebuilding a part from a 2D drawing', () => {
     expect(section).toContain('setBody');
     expect(section).toContain('featureMs');
     expect(section).toContain('after.rebuildMs');
+    expect(section).toContain('timeout_ms');
+    expect(section).toContain('timedOut: true');
     // eslint-disable-next-line @typescript-eslint/no-require-imports
     const fs = require('node:fs');
     const sessionSource = fs.readFileSync(new URL('../src/session.ts', import.meta.url), 'utf8') as string;
     const cmdTypesSource = fs.readFileSync(new URL('../src/commandTypes.ts', import.meta.url), 'utf8') as string;
     const kernelSource = fs.readFileSync(new URL('../../../packages/kernel/src/kernel.ts', import.meta.url), 'utf8') as string;
     expect(sessionSource).toContain('featureMs');
+    expect(sessionSource).toContain('timedOut: true');
     expect(cmdTypesSource).toContain('setBody: true');
     expect(kernelSource).toContain('if (distance === 0)');
+    expect(JSON.stringify(tool('apply_commands')!.inputSchema)).toContain('"timeout_ms"');
   });
 });
 

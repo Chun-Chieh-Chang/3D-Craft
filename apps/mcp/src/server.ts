@@ -68,8 +68,8 @@ export const TOOLS: Tool[] = [
   {
     name: 'apply_commands',
     description:
-      'Applies commands to the part as one transaction and rebuilds it. The batch is kept only when every command applies and no feature breaks; otherwise the part stays as it was. dry_run: never kept, shows the result. preview: a picture of the result too (as render_view takes it), so that the user can see the design before it is kept.',
-    inputSchema: { type: 'object', properties: { commands: { type: 'array', items: { type: 'object' }, minItems: 1 }, dry_run: { type: 'boolean' }, preview: { type: 'object', properties: viewProps } }, required: ['commands'] },
+      'Applies commands to the part as one transaction and rebuilds it. The batch is kept only when every command applies and no feature breaks; otherwise the part stays as it was. dry_run: never kept, shows the result. preview: a picture of the result too (as render_view takes it), so that the user can see the design before it is kept. timeout_ms: optional rebuild time budget in ms (100–300000, default 45000); exceeding it aborts cleanly between features with timedOut: true and featureMs completed so far.',
+    inputSchema: { type: 'object', properties: { commands: { type: 'array', items: { type: 'object' }, minItems: 1 }, dry_run: { type: 'boolean' }, timeout_ms: { type: 'number', minimum: 100, maximum: 300000 }, preview: { type: 'object', properties: viewProps } }, required: ['commands'] },
   },
   { name: 'undo', description: 'Takes back the last batch that was kept.', inputSchema: { type: 'object', properties: {} } },
   {
@@ -154,7 +154,13 @@ function liveAssembly(live: LiveBridge): LiveAssembly {
 const ANY_DOCUMENT = new Set(['command_reference', 'live_status', 'session_status', 'rebuild_events', 'undo']);
 
 /** Calls one tool. Exported so that tests drive it the same way the transport does. `live`: the link to the open app, when there is one (ADR 0238). */
-export async function callTool(session: CadSession, name: string, raw: unknown, live: LiveBridge | null = null): Promise<CallToolResult> {
+export async function callTool(
+  session: CadSession,
+  name: string,
+  raw: unknown,
+  live: LiveBridge | null = null,
+  onProgress?: (p: { progress: number; total: number; message: string }) => void,
+): Promise<CallToolResult> {
   const tool = TOOLS.find((t) => t.name === name);
   if (!tool) return refused(`no tool ${name}`);
   try {
@@ -205,6 +211,9 @@ export async function callTool(session: CadSession, name: string, raw: unknown, 
       }
       case 'apply_commands': {
         if (a.dry_run !== undefined && typeof a.dry_run !== 'boolean') throw new AgentError('dry_run must be true or false');
+        if (a.timeout_ms !== undefined && (typeof a.timeout_ms !== 'number' || !Number.isFinite(a.timeout_ms) || a.timeout_ms < 100 || a.timeout_ms > 300_000)) {
+          throw new AgentError('timeout_ms must be a finite number between 100 and 300000');
+        }
         if (a.preview !== undefined && (typeof a.preview !== 'object' || a.preview === null || Array.isArray(a.preview))) throw new AgentError('preview must be an object of render_view options ({} for the isometric view)');
         const options = a.preview as RenderOptions | undefined;
         const gate = linked
@@ -213,11 +222,17 @@ export async function callTool(session: CadSession, name: string, raw: unknown, 
               if (!r.ok) throw new AgentError(appRefusal(r));
             }
           : undefined;
-        const report = await session.apply(a.commands, { dryRun: a.dry_run === true, ...(options ? { preview: () => renderView(session, options) } : {}), ...(gate ? { gate } : {}) });
+        const report = await session.apply(a.commands, {
+          dryRun: a.dry_run === true,
+          ...(a.timeout_ms !== undefined ? { timeoutMs: a.timeout_ms as number } : {}),
+          ...(onProgress ? { onProgress } : {}),
+          ...(options ? { preview: () => renderView(session, options) } : {}),
+          ...(gate ? { gate } : {}),
+        });
         const { preview, ...rest } = report;
         const content: CallToolResult['content'] = [{ type: 'text', text: JSON.stringify(preview && 'error' in preview ? { ...rest, preview } : rest, null, 1) }];
         if (preview && !('error' in preview)) content.push({ type: 'image', data: Buffer.from(preview.png).toString('base64'), mimeType: 'image/png' });
-        return { content, ...(report.error && !report.dryRun ? { isError: true } : {}) };
+        return { content, ...(report.error && (!report.dryRun || report.timedOut) ? { isError: true } : {}) };
       }
       case 'recognize_features': {
         const gate = linked
@@ -309,6 +324,15 @@ export function createServer(session: CadSession, version: string, live: LiveBri
   };
   server.setRequestHandler(ListToolsRequestSchema, async () => ({ tools: TOOLS }));
   // one call at a time: the session has one part and one kernel, and a batch must not see another half done
-  server.setRequestHandler(CallToolRequestSchema, (request) => run(() => callTool(session, request.params.name, request.params.arguments, live)));
+  server.setRequestHandler(CallToolRequestSchema, (request) => {
+    const progressToken = request.params._meta?.progressToken;
+    const onProgress =
+      progressToken !== undefined
+        ? (p: { progress: number; total: number; message: string }) => {
+            server.notification({ method: 'notifications/progress', params: { progressToken, progress: p.progress, total: p.total, message: p.message } }).catch(() => undefined);
+          }
+        : undefined;
+    return run(() => callTool(session, request.params.name, request.params.arguments, live, onProgress));
+  });
   return server;
 }

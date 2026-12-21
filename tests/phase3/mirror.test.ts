@@ -284,4 +284,70 @@ describe('boss seed tool preservation (symmetric to ADR 0257)', () => {
     regenMir.dispose();
     expect(kernel.liveShapes).toBe(beforeShapes);
   });
+
+  it('chained mirrors (4-pip symmetry): mirror of [cut, mirror] cuts 4 symmetric holes using tool cache and conserves shapes', () => {
+    const midY: Feature = { id: 'py', type: 'refPlane', name: 'py', suppressed: false, def: { mode: 'offset', plane: { kind: 'datum', name: 'plane:top' }, distance: '10' } };
+    const baseDoc = build(
+      sketch('s1', front, rectangle('p', 0, 0, 60, 20)),
+      extrude('e1', 's1', 'boss', { type: 'blind', depth: '5' }),
+      sketch('s2', face('e1:cap:end'), circle('k', 10, 5, 2)),
+      extrude('c1', 's2', 'cut', { type: 'blind', depth: '5' }),
+      middle,
+      midY,
+      features(['c1'], datum('pm'), { id: 'mir1', name: 'mir1' }),
+      features(['c1', 'mir1'], datum('py'), { id: 'mir2', name: 'mir2' }),
+    );
+    const beforeShapes = kernel.liveShapes;
+    const heapBefore = (kernel.oc as unknown as { wasmMemory?: { buffer?: { byteLength: number } } }).wasmMemory?.buffer?.byteLength;
+    expect(heapBefore).toBeGreaterThan(0);
+
+    const regen = new Regenerator(kernel, solver, new Map());
+    try {
+      const r = regen.rebuild(baseDoc);
+      expect(failures(r)).toEqual([]);
+      expect(volume(r)).toBeCloseTo(PLATE - 4 * POST, 5);
+      expect(dependencies(baseDoc).parents.get('mir2')).toEqual(expect.arrayContaining(['c1', 'mir1', 'py']));
+      // All 4 corner hole centers are open ('out') while plate center is solid ('in')
+      const probe = (p: [number, number, number]) => kernel.classify(r.body!.shape, [p])[0]!;
+      for (const [x, y] of [[10, 5], [50, 5], [10, 15], [50, 15]] as const) expect(probe([x, y, 2.5])).toBe('out');
+      expect(probe([30, 10, 2.5])).toBe('in');
+      // Dimension edit on seed c1 updates all 4 holes parametrically
+      const resized = applyCommand(baseDoc, { type: 'setDimension', featureId: 's2', constraintId: 'kr', value: '3' });
+      const r2 = regen.rebuild(resized);
+      expect(failures(r2)).toEqual([]);
+      expect(volume(r2)).toBeCloseTo(PLATE - 4 * Math.PI * 9 * 5, 5);
+    } finally {
+      regen.dispose();
+    }
+    expect(kernel.liveShapes).toBe(beforeShapes);
+
+    // Single-seed mirror of mirror (boss) also works via tool cache
+    const bossChain = build(
+      sketch('s1', front, rectangle('p', 0, 0, 60, 20)),
+      extrude('e1', 's1', 'boss', { type: 'blind', depth: '5' }),
+      sketch('s2', face('e1:cap:end'), circle('k', 10, 5, 2)),
+      extrude('e2', 's2', 'boss', { type: 'blind', depth: '5' }),
+      middle,
+      midY,
+      features(['e2'], datum('pm'), { id: 'mir1', name: 'mir1' }),
+      features(['mir1'], datum('py'), { id: 'mir2', name: 'mir2' }),
+    );
+    const regenBoss = new Regenerator(kernel, solver, new Map());
+    try {
+      const rb = regenBoss.rebuild(bossChain);
+      expect(failures(rb)).toEqual([]);
+      expect(volume(rb)).toBeCloseTo(PLATE + 3 * POST, 5);
+    } finally {
+      regenBoss.dispose();
+    }
+    expect(kernel.liveShapes).toBe(beforeShapes);
+
+    // Red-team: mirror(target: 'bodies') is still refused as a seed, and switching mir1 to target 'bodies' while mir2 depends on it is refused
+    expect(() =>
+      build(...plateAndPost(), bodies(['e1'], right, { id: 'mb1', name: 'mb1' }), middle, features(['mb1'], datum('pm'), { id: 'mir2', name: 'mir2' })),
+    ).toThrow();
+    expect(() =>
+      applyCommand(baseDoc, { type: 'setMirror', featureId: 'mir1', value: { target: 'bodies', plane: datum('pm'), seeds: [], bodies: [{ kind: 'body', name: 'e1' }] } }),
+    ).toThrow();
+  });
 });

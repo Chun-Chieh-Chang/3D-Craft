@@ -414,6 +414,24 @@ export interface RebuildOptions {
   largestFilletRadius?: boolean;
   /** Features whose own volume change is measured (FeatureResult.volumeChange): two mass integrations each, so only the ones asked for. */
   measure?: ReadonlySet<Id>;
+  /** Cooperative rebuild time budget in milliseconds; checked between features so long batches abort cleanly without leaking shapes. */
+  timeoutMs?: number;
+  /** Called after each feature finishes during rebuild (used by MCP progress heartbeats). */
+  onFeature?: (info: { index: number; total: number; id: Id; name: string; type: string; ms: number; status: FeatureStatus }) => void;
+}
+
+/** Raised when `RebuildOptions.timeoutMs` is exceeded between features; carries the features completed so far. */
+export class RebuildTimeoutError extends Error {
+  constructor(
+    readonly elapsedMs: number,
+    readonly timeoutMs: number,
+    readonly featureId: Id,
+    readonly featureName: string,
+    readonly completed: { id: Id; name: string; type: string; ms: number }[],
+  ) {
+    super(`rebuild timed out after ${Math.round(elapsedMs)} ms (limit ${Math.round(timeoutMs)} ms) at feature "${featureName}" (${featureId})`);
+    this.name = 'RebuildTimeoutError';
+  }
 }
 
 class FeatureError extends Error {
@@ -497,9 +515,18 @@ function axisOf(face: Topology['faces'][number]): { point: Vec3; dir: Vec3 } | n
  * Nothing the rest of the body also uses is taken.
  */
 /** Whether a feature, as a pattern's seed, only adds material, only takes it away, or may do both (a fillet, a move face, ...) (ADR 0257). */
-export function seedEffect(f: Feature): 'adds' | 'removes' | 'both' {
+export function seedEffect(f: Feature, byId?: ReadonlyMap<Id, Feature>, seen: Set<Id> = new Set()): 'adds' | 'removes' | 'both' {
   if (f.type === 'hole') return 'removes';
   if (f.type === 'extrude' || f.type === 'revolve' || f.type === 'sweep' || f.type === 'loft' || f.type === 'thread') return f.op === 'cut' ? 'removes' : 'adds';
+  if (byId && (f.type === 'pattern' || (f.type === 'mirror' && f.target === 'features')) && f.seeds.length > 0 && !seen.has(f.id)) {
+    seen.add(f.id);
+    const effects = f.seeds.map((id) => {
+      const g = byId.get(id);
+      return g ? seedEffect(g, byId, seen) : 'both';
+    });
+    if (effects.every((e) => e === 'removes')) return 'removes';
+    if (effects.every((e) => e === 'adds')) return 'adds';
+  }
   return 'both';
 }
 
@@ -758,64 +785,77 @@ export class Regenerator {
     for (const key of this.stls.keys()) if (!wantedStls.has(key)) this.stls.delete(key);
     this.sheet = null;
     this.current = null;
-    resolved.features.forEach((feature, index) => {
-      this.locked = new Map([...allLocked].filter(([id]) => (lockPositions.get(id) ?? -1) < index));
-      const started = performance.now();
-      this.warnings = [];
-      this.diagnostics = null;
-      this.info = null;
-      const measured = options.measure?.has(feature.id) === true && index < limit && !feature.suppressed;
-      const volumeBefore = measured ? this.solidVolume(set) : null;
-      const done = (r: Omit<FeatureResult, 'id' | 'ms'>) => {
-        this.statuses.set(feature.id, r.status);
-        const after = volumeBefore !== null && r.status === 'ok' ? this.solidVolume(set) : null;
-        const change = after !== null && volumeBefore !== null ? { volumeChange: after - volumeBefore } : {};
-        return results.push({ id: feature.id, ms: performance.now() - started, ...r, ...change, ...(this.warnings.length > 0 ? { warnings: this.warnings } : {}), ...(this.diagnostics ? { diagnostics: this.diagnostics } : {}), ...(this.info ? { info: this.info } : {}) });
-      };
-      // a pattern's seeds are compared with the bodies as they were before the first of them
-      if (firstSeeds.has(feature.id) && index < limit && !feature.suppressed) this.snapshots.set(feature.id, this.snapshot(set));
-      if (index === stopped && index < requestedLimit) return done({ status: 'incomplete', message: t('sectionClearance.incomplete') });
-      if (index >= limit) {
-        if (index === limit && feature.type === 'sketch') {
-          try {
-            frames.set(feature.id, this.frame(feature, set));
-          } catch (e) {
-            rethrowTrap(e);
-            // the edited sketch's plane is gone: the sketch reports it once it is evaluated
-          }
-        }
-        return done({ status: 'rolledBack' });
+    const deadline = options.timeoutMs !== undefined && Number.isFinite(options.timeoutMs) && options.timeoutMs > 0 ? t0 + options.timeoutMs : null;
+    const totalFeatures = resolved.features.length;
+    const completedTimings: { id: Id; name: string; type: string; ms: number }[] = [];
+    const checkDeadline = (feature: Feature) => {
+      if (deadline !== null && performance.now() > deadline) {
+        throw new RebuildTimeoutError(performance.now() - t0, options.timeoutMs!, feature.id, feature.name, completedTimings);
       }
-      if (feature.suppressed) return done({ status: 'suppressed' });
-      const problem = problems.get(feature.id);
-      if (problem) return done({ status: 'error', message: problem });
-      this.current = feature;
-      try {
-        if (this.sheet?.unfolding && ['baseFlange','edgeFlange','hem','midBend','jog'].includes(feature.type)) throw new FeatureError(t('sheetState.foldFirst'));
-        switch (feature.type) {
-          case 'sheetUnfold':
-          case 'sheetRefold': {
-            const next = this.sheetState(feature, set);
-            set = this.advance(set, next);
-
-            return done({ status: 'ok' });
-          }
-          case 'sketch': {
-            const s = this.sketch(feature, set, sketches);
-            frames.set(feature.id, s.frame);
-            const info = { status: s.solved.status, dof: s.solved.dof, conflicting: s.solved.conflicting, redundant: s.solved.redundant, problems: s.profiles.problems };
-            if (s.solved.status === 'failed' || s.solved.status === 'over') {
-              return done({ status: 'error', message: s.solved.status === 'over' ? t('regen.sketchOver') : (s.solved.message ?? t('regen.sketchUnsolved')), sketch: info });
+    };
+    try {
+      resolved.features.forEach((feature, index) => {
+        checkDeadline(feature);
+        this.locked = new Map([...allLocked].filter(([id]) => (lockPositions.get(id) ?? -1) < index));
+        const started = performance.now();
+        this.warnings = [];
+        this.diagnostics = null;
+        this.info = null;
+        const measured = options.measure?.has(feature.id) === true && index < limit && !feature.suppressed;
+        const volumeBefore = measured ? this.solidVolume(set) : null;
+        const done = (r: Omit<FeatureResult, 'id' | 'ms'>) => {
+          const ms = performance.now() - started;
+          this.statuses.set(feature.id, r.status);
+          const after = volumeBefore !== null && r.status === 'ok' ? this.solidVolume(set) : null;
+          const change = after !== null && volumeBefore !== null ? { volumeChange: after - volumeBefore } : {};
+          results.push({ id: feature.id, ms, ...r, ...change, ...(this.warnings.length > 0 ? { warnings: this.warnings } : {}), ...(this.diagnostics ? { diagnostics: this.diagnostics } : {}), ...(this.info ? { info: this.info } : {}) });
+          completedTimings.push({ id: feature.id, name: feature.name, type: feature.type, ms: Math.round(ms * 10) / 10 });
+          options.onFeature?.({ index: index + 1, total: totalFeatures, id: feature.id, name: feature.name, type: feature.type, ms, status: r.status });
+        };
+        // a pattern's seeds are compared with the bodies as they were before the first of them
+        if (firstSeeds.has(feature.id) && index < limit && !feature.suppressed) this.snapshots.set(feature.id, this.snapshot(set));
+        if (index === stopped && index < requestedLimit) return done({ status: 'incomplete', message: t('sectionClearance.incomplete') });
+        if (index >= limit) {
+          if (index === limit && feature.type === 'sketch') {
+            try {
+              frames.set(feature.id, this.frame(feature, set));
+            } catch (e) {
+              rethrowTrap(e);
+              // the edited sketch's plane is gone: the sketch reports it once it is evaluated
             }
-            sketches.set(feature.id, s);
-            return done({ status: 'ok', sketch: info });
           }
-          case 'refPlane': {
-            const frame = this.refPlane(feature, set);
-            this.planes.set(feature.id, frame);
-            frames.set(feature.id, frame);
-            return done({ status: 'ok' });
-          }
+          return done({ status: 'rolledBack' });
+        }
+        if (feature.suppressed) return done({ status: 'suppressed' });
+        const problem = problems.get(feature.id);
+        if (problem) return done({ status: 'error', message: problem });
+        this.current = feature;
+        try {
+          if (this.sheet?.unfolding && ['baseFlange','edgeFlange','hem','midBend','jog'].includes(feature.type)) throw new FeatureError(t('sheetState.foldFirst'));
+          switch (feature.type) {
+            case 'sheetUnfold':
+            case 'sheetRefold': {
+              const next = this.sheetState(feature, set);
+              set = this.advance(set, next);
+
+              return done({ status: 'ok' });
+            }
+            case 'sketch': {
+              const s = this.sketch(feature, set, sketches);
+              frames.set(feature.id, s.frame);
+              const info = { status: s.solved.status, dof: s.solved.dof, conflicting: s.solved.conflicting, redundant: s.solved.redundant, problems: s.profiles.problems };
+              if (s.solved.status === 'failed' || s.solved.status === 'over') {
+                return done({ status: 'error', message: s.solved.status === 'over' ? t('regen.sketchOver') : (s.solved.message ?? t('regen.sketchUnsolved')), sketch: info });
+              }
+              sketches.set(feature.id, s);
+              return done({ status: 'ok', sketch: info });
+            }
+            case 'refPlane': {
+              const frame = this.refPlane(feature, set);
+              this.planes.set(feature.id, frame);
+              frames.set(feature.id, frame);
+              return done({ status: 'ok' });
+            }
           case 'refAxis': {
             this.axes.set(feature.id, this.refAxis(feature, set));
             return done({ status: 'ok' });
@@ -1058,7 +1098,17 @@ export class Regenerator {
         if (e instanceof KernelError) return done({ status: 'error', message: e.message });
         return done({ status: 'error', message: t('regen.internal', { why: e instanceof Error ? e.message : String(e) }) });
       }
-    });
+      });
+    } catch (e) {
+      if (e instanceof RebuildTimeoutError) {
+        const compound = set.keep();
+        if (compound !== null) this.kernel.release(compound);
+        for (const b of set.list) this.kernel.release(b.shape);
+        this.locked = allLocked;
+        this.releasePatterns();
+      }
+      throw e;
+    }
 
     this.locked = allLocked;
     this.releasePatterns();
@@ -2589,6 +2639,7 @@ export class Regenerator {
    */
   private planPatterns(doc: PartDoc): void {
     this.featureNames = new Map(doc.features.map((f) => [f.id, f.name]));
+    const byId = new Map(doc.features.map((x) => [x.id, x]));
     doc.features.forEach((f, index) => {
       if ((f.type !== 'pattern' && !(f.type === 'mirror' && f.target === 'features')) || f.suppressed) return;
       if (f.seeds.length === 0) return void this.patternPlans.set(f.id, t('pattern.noSeeds'));
@@ -2600,12 +2651,14 @@ export class Regenerator {
       const suppressed = at.map((i) => doc.features[i]!).find((g) => g.suppressed);
       if (suppressed) return void this.patternPlans.set(f.id, t('pattern.seedSuppressed', { name: suppressed.name }));
       const seeds = at.map((i) => doc.features[i]!).filter((g) => f.seeds.includes(g.id));
+      const badSeed = seeds.find((g) => g.type === 'mirror' && g.target === 'bodies');
+      if (badSeed) return void this.patternPlans.set(f.id, t('cmd.patternSeedType', { name: badSeed.name }));
       this.patternPlans.set(f.id, {
         first: doc.features[at[0]!]!.id,
         last: doc.features[at[at.length - 1]!]!.id,
         seeds: at.map((i) => doc.features[i]!.id),
-        adds: !seeds.every((g) => seedEffect(g) === 'removes'),
-        removes: !seeds.every((g) => seedEffect(g) === 'adds'),
+        adds: !seeds.every((g) => seedEffect(g, byId) === 'removes'),
+        removes: !seeds.every((g) => seedEffect(g, byId) === 'adds'),
       });
     });
   }

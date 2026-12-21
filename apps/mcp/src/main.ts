@@ -29,8 +29,16 @@ async function main(): Promise<void> {
   if (locale !== 'zh-TW' && locale !== 'en') throw new Error(`THREEDB_LOCALE must be zh-TW or en, not ${locale}`);
   const root = resolve(cli.workspace ?? process.env.THREEDB_WORKSPACE ?? process.cwd());
   await mkdir(root, { recursive: true });
+  const rebuildTimeoutMs = process.env.THREEDB_REBUILD_TIMEOUT_MS ? Number(process.env.THREEDB_REBUILD_TIMEOUT_MS) : undefined;
+  if (rebuildTimeoutMs !== undefined && !(Number.isFinite(rebuildTimeoutMs) && rebuildTimeoutMs >= 100 && rebuildTimeoutMs <= 300_000)) {
+    throw new Error(`THREEDB_REBUILD_TIMEOUT_MS must be between 100 and 300000, not ${process.env.THREEDB_REBUILD_TIMEOUT_MS}`);
+  }
+  const liveAnswerMs = process.env.THREEDB_LIVE_ANSWER_MS ? Number(process.env.THREEDB_LIVE_ANSWER_MS) : 45_000;
+  if (!(Number.isFinite(liveAnswerMs) && liveAnswerMs >= 1000 && liveAnswerMs <= 300_000)) {
+    throw new Error(`THREEDB_LIVE_ANSWER_MS must be between 1000 and 300000, not ${process.env.THREEDB_LIVE_ANSWER_MS}`);
+  }
   const began = Date.now();
-  const session = await CadSession.create({ root, locale });
+  const session = await CadSession.create({ root, locale, ...(rebuildTimeoutMs !== undefined ? { timeoutMs: rebuildTimeoutMs } : {}) });
   const run = serial();
   const log = (text: string) => process.stderr.write(`${text}\n`);
   let live: LiveBridge | null = null;
@@ -39,6 +47,7 @@ async function main(): Promise<void> {
     if (!(Number.isInteger(port) && port >= 0 && port <= 65535)) throw new Error(`THREEDB_LIVE_PORT must be a port number, not ${process.env.THREEDB_LIVE_PORT}`);
     live = new LiveBridge({
       port,
+      answerMs: liveAnswerMs,
       origins: (process.env.THREEDB_LIVE_ORIGINS ?? '').split(',').map((o) => o.trim()).filter(Boolean),
       log,
       onClose: () => log('live link: the app disconnected'),

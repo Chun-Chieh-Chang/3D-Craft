@@ -240,7 +240,7 @@ export class LiveBridge {
   }
 
   private ask(msg: Extract<ServerMessage, { id: number }>, closeOnTimeout: boolean): Promise<AppAnswer | FileAnswer> {
-    const ms = this.options.answerMs ?? 15_000;
+    const ms = this.options.answerMs ?? 45_000;
     return new Promise((resolve, reject) => {
       const timer = setTimeout(() => {
         this.waiting.delete(msg.id);

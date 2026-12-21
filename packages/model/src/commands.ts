@@ -1174,7 +1174,12 @@ export function mutate(draft: Draft<PartDoc>, cmd: Command): void {
     case 'setMirror': {
       const f = feature(draft, cmd.featureId);
       if (f.type !== 'mirror') throw new CommandError(t('cmd.onlyMirrorHasParams'));
-      mirrorRefs(draft as PartDoc, cmd.value, draft.features.findIndex((x) => x.id === f.id));
+      const at = draft.features.findIndex((x) => x.id === f.id);
+      mirrorRefs(draft as PartDoc, cmd.value, at);
+      if (cmd.value.target === 'bodies') {
+        const dependent = draft.features.slice(at + 1).find((g) => (g.type === 'pattern' || (g.type === 'mirror' && g.target === 'features')) && g.seeds.includes(f.id));
+        if (dependent) throw new CommandError(t('cmd.patternSeedType', { name: f.name }));
+      }
       f.target = cmd.value.target;
       f.plane = cmd.value.plane;
       f.seeds = [...cmd.value.seeds];

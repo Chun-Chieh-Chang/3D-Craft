@@ -6,7 +6,10 @@ import type { Feature } from './schema';
  * single place to repeat.
  */
 export const SEED_TYPES = ['extrude', 'revolve', 'sweep', 'loft', 'rib', 'hole', 'fillet', 'chamfer', 'thread', 'knurl'] as const;
-export const canBeSeed = (f: Feature): boolean => (SEED_TYPES as readonly string[]).includes(f.type);
+export const canBeSeed = (f: Feature): boolean =>
+  (SEED_TYPES as readonly string[]).includes(f.type) ||
+  (f.type === 'mirror' && f.target === 'features') ||
+  f.type === 'pattern';
 
 /** An instance of a pattern: its name (what `skip` holds and what the face names carry) and its place in the grid, the seed being (0, 0). */
 export interface Instance {

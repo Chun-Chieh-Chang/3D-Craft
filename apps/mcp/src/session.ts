@@ -11,7 +11,7 @@ import { AgentError, messageOf } from '@3db/autodraw';
 import { applyCommand, createEmptyPart, parsePart, type Command, type PartDoc, type Ref } from '@3db/model';
 import { Kernel, isTrap, type MassProps, type ShapeId } from '@3db/kernel';
 import { PlaneGcsSolver } from '@3db/sketch';
-import { BudgetError, exportFaces, reconstructImported, RecognizeError, Regenerator, type FeatureResult, type RebuildResult, type ReconstructReport } from '@3db/regen';
+import { BudgetError, exportFaces, reconstructImported, RebuildTimeoutError, RecognizeError, Regenerator, type FeatureResult, type RebuildResult, type ReconstructReport } from '@3db/regen';
 import { edgeFingerprint, faceFingerprint } from '@3db/naming';
 import { exportPartStep, readPartFile, writePartFile, writeStl, writeThreeMf, isOwnMtl, modelMesh, objName, writeGlb, writeObj } from '@3db/io';
 import { heapOf, shouldRestartHeap, HEAP_GROWTH_LIMIT } from '../../web/src/worker/heap';
@@ -20,12 +20,16 @@ import { assessSketchHygiene, type SketchHygieneReport } from './sketchHygiene';
 
 export { AgentError, messageOf };
 
+export const DEFAULT_REBUILD_TIMEOUT_MS = 45_000;
+
 export interface SessionOptions {
   /** The only folder whose files the agent may read or write. */
   root: string;
   locale?: Locale;
   /** How much the kernel heap may grow before the kernel is loaded again (ADR 0126); a parameter so that a test can reach it. */
   heapLimit?: number;
+  /** Default cooperative rebuild timeout in milliseconds for `apply()` (defaults to 45 s, below the 60 s MCP client timeout). */
+  timeoutMs?: number;
 }
 
 export interface FeatureRow {
@@ -66,6 +70,8 @@ export interface ApplyReport {
   /** True when the batch is kept. */
   committed: boolean;
   dryRun: boolean;
+  /** True when the rebuild was aborted cooperatively because it exceeded the time budget. */
+  timedOut?: true;
   /** Why the batch was refused, with the index of the command when one command was the cause. */
   error?: { message: string; command?: number };
   /** Features that the batch made fail (new features, or features that were ok before). */
@@ -178,6 +184,7 @@ export class CadSession {
   private readonly undoStack: PartDoc[] = [];
   readonly root: string;
   private readonly heapLimit: number;
+  readonly timeoutMs: number;
   /** The last rebuilds, newest last. */
   readonly events: RebuildEvent[] = [];
   private eventSeq = 0;
@@ -187,6 +194,7 @@ export class CadSession {
   private constructor(options: SessionOptions) {
     this.root = resolve(options.root);
     this.heapLimit = options.heapLimit ?? HEAP_GROWTH_LIMIT;
+    this.timeoutMs = options.timeoutMs ?? DEFAULT_REBUILD_TIMEOUT_MS;
     setLocale(options.locale ?? 'zh-TW');
   }
 
@@ -219,7 +227,11 @@ export class CadSession {
   }
 
   /** Builds `doc` and keeps the result. The heap of OCCT only grows (AGENTS.md §3.5): past the limit, a new kernel takes the work (ADR 0126). */
-  private async rebuild(doc: PartDoc, measure?: ReadonlySet<string>): Promise<RebuildResult> {
+  private async rebuild(
+    doc: PartDoc,
+    measure?: ReadonlySet<string>,
+    extra?: { timeoutMs?: number; onProgress?: (p: { progress: number; total: number; message: string }) => void },
+  ): Promise<RebuildResult> {
     // past the limit, or once the module has trapped, even if that was taken as a refusal (ADR 0242)
     if (shouldRestartHeap(this.heapBytes(), this.heapBase, this.heapLimit) || this.kernel.trapsAbsorbed > 0) {
       this.regen.dispose();
@@ -228,7 +240,20 @@ export class CadSession {
     }
     await this.solver.fresh(); // the same numbers for the same document every time (see PlaneGcsSolver.fresh)
     try {
-      this.result = this.regen.rebuild(doc, measure ? { measure } : {});
+      this.result = this.regen.rebuild(doc, {
+        ...(measure ? { measure } : {}),
+        ...(extra?.timeoutMs !== undefined ? { timeoutMs: extra.timeoutMs } : {}),
+        ...(extra?.onProgress
+          ? {
+              onFeature: (info) =>
+                extra.onProgress!({
+                  progress: info.index,
+                  total: info.total,
+                  message: `${info.name} (${info.type}): ${Math.round(info.ms)} ms`,
+                }),
+            }
+          : {}),
+      });
     } catch (e) {
       if (isTrap(e)) await this.replaceKernel();
       throw e;
@@ -433,7 +458,16 @@ export class CadSession {
    * (`mutate` would ignore an unknown type and say nothing). The batch is kept only when every command applies and no feature that was ok before
    * (or is new) fails to rebuild; a dry run is never kept. When it is not kept, the part is as it was.
    */
-  async apply<P = never>(commands: unknown, options: { dryRun?: boolean; preview?: () => Promise<P>; gate?: (commands: Command[]) => Promise<void> } = {}): Promise<ApplyReport & { preview?: P | { error: string } }> {
+  async apply<P = never>(
+    commands: unknown,
+    options: {
+      dryRun?: boolean;
+      timeoutMs?: number;
+      onProgress?: (p: { progress: number; total: number; message: string }) => void;
+      preview?: () => Promise<P>;
+      gate?: (commands: Command[]) => Promise<void>;
+    } = {},
+  ): Promise<ApplyReport & { preview?: P | { error: string } }> {
     const dryRun = options.dryRun === true;
     if (!Array.isArray(commands) || commands.length === 0) throw new AgentError('commands must be a non-empty array of command objects');
     if (commands.length > MAX_COMMANDS) throw new AgentError(`at most ${MAX_COMMANDS} commands in one batch, not ${commands.length}`);
@@ -460,10 +494,26 @@ export class CadSession {
     const old = new Map(before.features.map((f) => [f.id, JSON.stringify(f)]));
     const changed = new Set(next.features.filter((f) => old.get(f.id) !== JSON.stringify(f)).map((f) => f.id));
     const measure = new Set(next.features.filter((f) => !NO_VOLUME.has(f.type) && changed.has(f.id)).map((f) => f.id));
+    const timeoutMs = options.timeoutMs ?? this.timeoutMs;
     let r: RebuildResult;
     try {
-      r = await this.rebuild(next, measure);
+      r = await this.rebuild(next, measure, { timeoutMs, onProgress: options.onProgress });
     } catch (e) {
+      if (e instanceof RebuildTimeoutError) {
+        await this.rebuild(before);
+        const afterBefore = this.summary();
+        this.record('apply', false, afterBefore, dryRun);
+        return {
+          committed: false,
+          dryRun,
+          timedOut: true,
+          error: { message: e.message },
+          broken: [],
+          after: afterBefore,
+          volumeChange: 0,
+          ...(e.completed.length ? { featureMs: e.completed } : {}),
+        };
+      }
       // a rebuild that throws is a fault of the program, not of the agent: the part goes back as it was, and the agent is told
       await this.rebuild(before);
       return { committed: false, dryRun, error: { message: `rebuild failed: ${messageOf(e)}` }, broken: [], after: this.summary(), volumeChange: 0 };

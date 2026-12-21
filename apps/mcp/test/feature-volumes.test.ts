@@ -90,4 +90,39 @@ describe('the volume each feature of a batch changes', () => {
     expect(varOnly.featureMs).toBeUndefined();
     expect(varOnly.after.features.every((f: { ms: number }) => Number.isFinite(f.ms) && f.ms >= 0)).toBe(true);
   });
+
+  it('emits per-feature progress, aborts cleanly on rebuild timeout without leaking shapes or stalling part_summary, and refuses bad timeout_ms', async () => {
+    data(await callTool(s, 'part_new', {}));
+    const events: { progress: number; total: number; message: string }[] = [];
+    const ok = data(await callTool(s, 'apply_commands', { commands: PLATE_WITH_HOLE, timeout_ms: 30_000 }, null, (p) => events.push(p)));
+    expect(ok.committed).toBe(true);
+    expect(events).toHaveLength(4);
+    expect(events.map((e) => [e.progress, e.total])).toEqual([[1, 4], [2, 4], [3, 4], [4, 4]]);
+
+    // Tight timeout via session.apply directly aborts cleanly between features, restores previous doc, conserves liveShapes, and leaves part_summary responsive
+    const shapesBefore = s.liveShapes();
+    const docBefore = JSON.stringify(s.doc);
+    const timed = await s.apply(
+      [
+        { type: 'setDimension', featureId: 's1', constraintId: 'w', value: '80' },
+        { type: 'setDimension', featureId: 's1', constraintId: 'd', value: '50' },
+      ],
+      { dryRun: true, timeoutMs: 0.001 },
+    );
+    expect(timed.committed).toBe(false);
+    expect(timed.timedOut).toBe(true);
+    expect(timed.error?.message).toMatch(/timed out/);
+    expect(JSON.stringify(s.doc)).toBe(docBefore);
+    expect(s.liveShapes()).toBe(shapesBefore);
+    // Subsequent part_summary succeeds immediately with intact previous geometry
+    const summary = data(await callTool(s, 'part_summary', {}));
+    expect(summary.box.size[0]).toBeCloseTo(60, 4);
+
+    // Red-team: invalid timeout_ms rejected explicitly
+    for (const bad of [0, -10, 50, Number.NaN, Number.POSITIVE_INFINITY, 1_000_000, '1000']) {
+      const res = await callTool(s, 'apply_commands', { commands: [{ type: 'addVariable', name: 'X', expr: '1' }], timeout_ms: bad });
+      expect(res.isError).toBe(true);
+      expect((res.content[0] as { text: string }).text).toMatch(/timeout_ms must be/);
+    }
+  });
 });
