@@ -842,7 +842,7 @@ export interface MoveFaceFeature extends FeatureBase {
 
 /**
  * Offset surface (偏移曲面, C9.2, v28): the picked faces of one body, sewn into a region and offset by `distance` along their normals (positive: outward), as a surface
- * body of its own (the body they are on is left as it is); the result is measured and refused when it is not `distance` from the faces (ADR 0067). `join` is how the offset
+ * body of its own (the body they are on is left as it is); a distance of 0 copies and sews the selected faces in place, while non-zero offsets are measured and refused when not `distance` from the faces (ADR 0067). `join` is how the offset
  * goes round a corner of the region: rounded (the default, every point is `distance` away) or sharp.
  */
 export interface OffsetSurfaceFeature extends FeatureBase {

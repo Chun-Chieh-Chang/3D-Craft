@@ -171,7 +171,7 @@ export const edit = {
   'pm.offsetSurface.join': '轉角的接合',
   'pm.offsetSurface.joinArc': '圓弧（每一點都離來源 {distance}）',
   'pm.offsetSurface.joinSharp': '交會（尖角）',
-  'pm.offsetSurface.hint': '正值往面的外側，負值往內側。結果是一個曲面本體，原本的本體不動；偏移完會量測結果，與要求的距離差超過容許值就失敗並說出差多少。編輯時顯示偏移後的結果。',
+  'pm.offsetSurface.hint': '正值往面的外側，負值往內側，0 表示原地複製選取的面成曲面本體。原本的本體不動；非零偏移後會量測結果，與要求的距離差超過容許值就失敗並說出差多少。編輯時顯示結果。',
   'pm.splitLine.sketch': '要投影的草圖',
   'pm.splitLine.noSketch': '（還沒有草圖：先畫一個封閉的輪廓）',
   'pm.splitLine.face': '要分割的面',

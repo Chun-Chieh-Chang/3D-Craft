@@ -4823,9 +4823,13 @@ export class Regenerator {
     if (unresolved.length > 0) throw new FeatureError(t('surface.facesLost', { n: unresolved.length }), unresolved);
     if (owners.size !== 1) throw new FeatureError(t('surface.oneBody'));
     const [body, mine] = [...owners][0]!;
-    const r = this.kernel.offsetFaces(body.shape, this.faceIndices(mine, body), evalLength(f.distance), f.join ? { join: f.join } : {});
+    const dist = evalLength(f.distance);
+    const r = this.kernel.offsetFaces(body.shape, this.faceIndices(mine, body), dist, f.join ? { join: f.join } : {});
     const g = r.gap;
-    this.info = t('surface.gapInfo', { min: g.min.toFixed(3), max: g.max.toFixed(3), mean: g.mean.toFixed(3), deviation: g.deviation.toFixed(4), tolerance: String(SURFACE_TOLERANCE) });
+    this.info =
+      dist === 0
+        ? t('surface.copyInfo', { faces: String(r.faceOrigins.length) })
+        : t('surface.gapInfo', { min: g.min.toFixed(3), max: g.max.toFixed(3), mean: g.mean.toFixed(3), deviation: g.deviation.toFixed(4), tolerance: String(SURFACE_TOLERANCE) });
     const topology = this.kernel.topology(r.shape);
     const names = nameElements(r.faceOrigins, topology, { featureId: f.id, role: 'offset', input: body.names });
     return [...set.list, { id: f.id, shape: r.shape, topology, names, by: f.id, surface: true }];

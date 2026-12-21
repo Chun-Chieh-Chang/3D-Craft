@@ -87,13 +87,46 @@ describe('the offset surface feature (C9.2)', () => {
     expect(names.some((n) => n.startsWith('os1:offset:{'))).toBe(true); // the join, named by the edge it goes round
   });
 
-  it('says what is wrong: nothing picked, a face that is gone, faces of two bodies, a distance of 0', () => {
+  it('distance 0 copies selected faces as an independent sewn surface body that follows model edits and can be knitted', () => {
+    const top = 'e1:cap:end';
+    let doc = build(sketch('s1', front, circle('c', 0, 0, 10)), extrude('e1', 's1', 'boss', { type: 'blind', depth: '20' }), offset([SIDE, top], '0'));
+    const r = rebuild(doc);
+    expect(failures(r)).toEqual([]);
+    expect(r.bodies.map((b) => [b.id, b.surface])).toEqual([['e1', false], ['os1', true]]);
+    const surface = lastBody(r);
+    expect(kernel.solidCount(surface.shape)).toBe(0);
+    expect(area(surface.shape)).toBeCloseTo(2 * Math.PI * 10 * 20 + Math.PI * 100, 6);
+    expect(r.features.find((f) => f.id === 'os1')!.info).toContain('0 mm');
+    const names = r.body!.names.faces.filter((n) => n.startsWith('os1:'));
+    expect(names).toEqual(expect.arrayContaining([`os1:offset:${SIDE}`, `os1:offset:${top}`]));
+    // follows upstream edits
+    const s = doc.features.find((f) => f.id === 's1');
+    const radius = s?.type === 'sketch' ? s.constraints.find((c) => c.type === 'radius' || c.type === 'diameter') : undefined;
+    doc = applyCommand(doc, { type: 'setDimension', featureId: 's1', constraintId: radius!.id, value: radius!.type === 'radius' ? '12' : '24' });
+    const r2 = rebuild(doc);
+    expect(failures(r2)).toEqual([]);
+    expect(area(lastBody(r2).shape)).toBeCloseTo(2 * Math.PI * 12 * 20 + Math.PI * 144, 6);
+  });
+
+  it('says what is wrong: nothing picked, a face that is gone, faces of two bodies, an invalid distance (while moveFace still refuses 0)', () => {
     const base = (faces: string[], distance = '3') => build(sketch('s1', front, circle('c', 0, 0, 10)), extrude('e1', 's1', 'boss', { type: 'blind', depth: '20' }), offset(faces, distance));
     expect(failures(rebuild(base([])))).toEqual([expect.stringContaining('os1=error')]);
     const gone = rebuild(base(['no:such:face']));
     expect(gone.features.find((f) => f.id === 'os1')).toMatchObject({ status: 'error', message: expect.stringContaining('找不到') });
     expect(gone.features.find((f) => f.id === 'os1')!.unresolved).toHaveLength(1);
-    expect(() => base([SIDE], '0')).toThrow(/不能是 0/); // refused when it is typed
+    expect(() => base([SIDE], 'NaN')).toThrow();
+    expect(() => base([SIDE], '')).toThrow();
+    // moveFace still refuses 0
+    expect(() =>
+      build(sketch('s1', front, rectangle('r', 0, 0, 20, 10)), extrude('e1', 's1', 'boss', { type: 'blind', depth: '10' }), {
+        id: 'mf1',
+        type: 'moveFace',
+        name: 'mf1',
+        suppressed: false,
+        face: { kind: 'face', name: 'e1:cap:end' },
+        distance: '0',
+      } as Feature),
+    ).toThrow(/不能是 0/);
     // two bodies: a second cylinder apart from the first, one face of each
     const two = build(
       sketch('s1', front, circle('c', 0, 0, 10)),

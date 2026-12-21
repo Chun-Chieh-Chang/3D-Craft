@@ -120,6 +120,24 @@ describe('topic rebuild: rebuilding a part from a 2D drawing', () => {
     const verify2dSource = fs.readFileSync(new URL('../src/verify2d.ts', import.meta.url), 'utf8') as string;
     expect(verify2dSource).toContain('sketchHygiene');
   });
+
+  it('documents symmetry/surface-patch heuristics and ties featureMs, offsetSurface 0 and setBody to real code paths', () => {
+    expect(section).toContain('1/8 octant');
+    expect(section).toContain('offsetSurface with distance "0"');
+    expect(section).toContain('fillSurface');
+    expect(section).toContain('knit');
+    expect(section).toContain('setBody');
+    expect(section).toContain('featureMs');
+    expect(section).toContain('after.rebuildMs');
+    // eslint-disable-next-line @typescript-eslint/no-require-imports
+    const fs = require('node:fs');
+    const sessionSource = fs.readFileSync(new URL('../src/session.ts', import.meta.url), 'utf8') as string;
+    const cmdTypesSource = fs.readFileSync(new URL('../src/commandTypes.ts', import.meta.url), 'utf8') as string;
+    const kernelSource = fs.readFileSync(new URL('../../../packages/kernel/src/kernel.ts', import.meta.url), 'utf8') as string;
+    expect(sessionSource).toContain('featureMs');
+    expect(cmdTypesSource).toContain('setBody: true');
+    expect(kernelSource).toContain('if (distance === 0)');
+  });
 });
 
 describe('INSTRUCTIONS: machining advice', () => {

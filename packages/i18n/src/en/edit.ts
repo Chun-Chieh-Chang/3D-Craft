@@ -173,7 +173,7 @@ export const edit: Translation = {
   'pm.offsetSurface.join': 'Join at Corners',
   'pm.offsetSurface.joinArc': 'Rounded (every point is {distance} from the source)',
   'pm.offsetSurface.joinSharp': 'Sharp (intersection)',
-  'pm.offsetSurface.hint': 'Positive goes to the outside of the faces, negative to the inside. The result is a surface body and the body it came from is left alone; the result is measured, and refused with how far out it is when it differs from the distance asked for by more than the tolerance. While editing, the offset is shown.',
+  'pm.offsetSurface.hint': 'Positive goes to the outside of the faces, negative to the inside, and 0 copies the selected faces in place as a surface body. The original body is left alone; non-zero offsets are measured, and refused with how far out it is when it differs from the distance asked for by more than the tolerance. While editing, the result is shown.',
   'pm.splitLine.sketch': 'Sketch to Project',
   'pm.splitLine.noSketch': '(no sketch yet: draw a closed outline first)',
   'pm.splitLine.face': 'Face to Split',

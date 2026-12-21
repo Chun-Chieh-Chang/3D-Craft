@@ -118,11 +118,57 @@ describe('offsetting faces (C9.2)', () => {
     expect(area(r.shape)).toBeCloseTo(32 * 20 + 20 * 12, 6);
   });
 
-  it('is refused with a reason when nothing is picked, when the distance is zero, and when a face does not exist', () => {
+  it('distance 0 copies the selected faces in place into an independent sewn surface body with zero gap and exact origins', () => {
+    const c = cylinder(10, 20);
+    const topo = kernel.topology(c);
+    const region = topo.faces.flatMap((f, i) => (f.surface === 'cylinder' || (f.normal && Math.abs(f.normal[2] - 1) < 1e-9) ? [i] : []));
+    expect(region).toHaveLength(2);
+    const beforeShapes = kernel.liveShapes;
+    const heapBefore = (kernel.oc as unknown as { wasmMemory?: { buffer?: { byteLength: number } } }).wasmMemory?.buffer?.byteLength;
+    expect(heapBefore).toBeGreaterThan(0);
+    const r = kernel.offsetFaces(c, region, 0);
+    try {
+      expect(kernel.solidCount(r.shape)).toBe(0);
+      expect(kernel.isValid(r.shape)).toBe(true);
+      expect(kernel.topology(r.shape).faces).toHaveLength(2);
+      expect(area(r.shape)).toBeCloseTo(Math.PI * 100 + 2 * Math.PI * 10 * 20, 6);
+      expect(r.gap.max).toBeLessThan(1e-6);
+      expect(r.gap.deviation).toBeLessThan(1e-6);
+      expect(r.faceOrigins).toHaveLength(2);
+      expect(r.faceOrigins.map((o) => (o[0] && 'index' in o[0] ? o[0].index : -1)).sort((a, b) => a - b)).toEqual([...region].sort((a, b) => a - b));
+    } finally {
+      kernel.release(r.shape);
+    }
+    expect(kernel.liveShapes).toBe(beforeShapes);
+    // multi-face octant shell copy: all 6 faces of a box copied at distance 0 can be knitted back into a watertight solid
+    const b = box(6, 6, 6);
+    const allFaces = kernel.topology(b).faces.map((_, i) => i);
+    const shell = kernel.offsetFaces(b, allFaces, 0);
+    try {
+      expect(kernel.solidCount(shell.shape)).toBe(0);
+      expect(area(shell.shape)).toBeCloseTo(6 * 36, 6);
+      const knitted = kernel.knit([shell.shape], 1e-4, true);
+      try {
+        expect(knitted.solid).toBe(true);
+        expect(knitted.freeEdges).toBe(0);
+        expect(kernel.massProps(knitted.shape).volume).toBeCloseTo(216, 6);
+      } finally {
+        kernel.release(knitted.shape);
+      }
+    } finally {
+      kernel.release(shell.shape);
+    }
+    expect(kernel.liveShapes).toBe(beforeShapes + 1); // only `b` added
+  });
+
+  it('is refused with a reason when nothing is picked, when the distance is non-finite, and when a face does not exist', () => {
     const c = cylinder(10, 20);
     expect(() => kernel.offsetFaces(c, [], 3)).toThrow(/選擇/);
-    expect(() => kernel.offsetFaces(c, [faceOf(c, 'cylinder')], 0)).toThrow(/不能是 0/);
+    expect(() => kernel.offsetFaces(c, [faceOf(c, 'cylinder')], Number.NaN)).toThrow(/有限/);
+    expect(() => kernel.offsetFaces(c, [faceOf(c, 'cylinder')], Number.POSITIVE_INFINITY)).toThrow(/有限/);
     expect(() => kernel.offsetFaces(c, [99], 3)).toThrow(KernelError);
+    // offsetSolid still refuses distance 0
+    expect(() => kernel.offsetSolid(c, 0)).toThrow(/不能是 0/);
   });
 
   it('is refused, with the gap that was measured, when it is more than the surface can bear: the waist of Ø8 in by 5 is valid to OCCT and 2 mm out', () => {

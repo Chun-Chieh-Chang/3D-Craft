@@ -33,6 +33,8 @@ export interface FeatureRow {
   type: string;
   name: string;
   status: FeatureResult['status'];
+  /** Rebuild time of this feature in milliseconds (rounded to 0.1 ms). */
+  ms: number;
   message?: string;
   warnings?: string[];
   /** A sketch: how it is defined (`fully`, `under`, `over`, …) and its degrees of freedom. */
@@ -77,6 +79,11 @@ export interface ApplyReport {
    * changes no volume is marked `noEffect`: it rebuilt (status ok) and did nothing. A later feature that cuts the same material does not hide it here.
    */
   featureVolumes?: { id: string; name: string; type: string; volumeChange: number; noEffect?: true }[];
+  /**
+   * Rebuild time in milliseconds for each feature added or changed by this batch (rounded to 0.1 ms).
+   * Check this alongside `after.rebuildMs` and `after.features[].ms` to spot slow features early.
+   */
+  featureMs?: { id: string; name: string; type: string; ms: number }[];
   /** Present when any active sketch is under-defined (dof > 0) or has no constraints; part_verify_against_2d fails until every sketch is fully defined. */
   sketchHygiene?: SketchHygieneReport;
 }
@@ -451,7 +458,8 @@ export class CadSession {
 
     // the features this batch adds or changes: their own volume change is measured (two mass integrations each)
     const old = new Map(before.features.map((f) => [f.id, JSON.stringify(f)]));
-    const measure = new Set(next.features.filter((f) => !NO_VOLUME.has(f.type) && old.get(f.id) !== JSON.stringify(f)).map((f) => f.id));
+    const changed = new Set(next.features.filter((f) => old.get(f.id) !== JSON.stringify(f)).map((f) => f.id));
+    const measure = new Set(next.features.filter((f) => !NO_VOLUME.has(f.type) && changed.has(f.id)).map((f) => f.id));
     let r: RebuildResult;
     try {
       r = await this.rebuild(next, measure);
@@ -469,6 +477,11 @@ export class CadSession {
       if (f.volumeChange === undefined) return [];
       const feature = next.features.find((x) => x.id === f.id);
       return [{ id: f.id, name: feature?.name ?? f.id, type: feature?.type ?? '?', volumeChange: f.volumeChange, ...(noEffect(f.volumeChange, total) ? { noEffect: true as const } : {}) }];
+    });
+    const featureMs = r.features.flatMap((f) => {
+      if (!changed.has(f.id)) return [];
+      const feature = next.features.find((x) => x.id === f.id);
+      return [{ id: f.id, name: feature?.name ?? f.id, type: feature?.type ?? '?', ms: Math.round(f.ms * 10) / 10 }];
     });
     // the preview sees the part as the batch leaves it, before it is kept or put back (a refused batch too: the picture shows what went wrong)
     let preview: P | { error: string } | undefined;
@@ -505,6 +518,7 @@ export class CadSession {
       after,
       volumeChange,
       ...(featureVolumes.length ? { featureVolumes } : {}),
+      ...(featureMs.length ? { featureMs } : {}),
       ...(!sketchHygiene.pass ? { sketchHygiene } : {}),
       ...(preview !== undefined ? { preview } : {}),
     };
@@ -532,6 +546,7 @@ export class CadSession {
       type: feature?.type ?? '?',
       name: feature?.name ?? f.id,
       status: f.status,
+      ms: Math.round(f.ms * 10) / 10,
       ...(f.message ? { message: f.message } : {}),
       ...(f.warnings?.length ? { warnings: f.warnings } : {}),
       ...(f.sketch ? { sketch: { status: f.sketch.status, dof: f.sketch.dof, problems: f.sketch.problems } } : {}),

@@ -6740,13 +6740,14 @@ export class Kernel {
 
   /**
    * The faces `faceIndices` of a shape offset by `distance` along their normals (positive: outward), as a surface (a face, or a shell when they are connected) (C9.2, ADR 0067).
-   * The faces are sewn first, so a region offsets as one piece. The result is measured against the faces it came from, and refused when it is not `distance`
+   * When `distance === 0`, the selected faces are sewn and deep-copied in place as a surface body without invoking OCCT's offset builder.
+   * For non-zero offsets, the faces are sewn first, so a region offsets as one piece. The result is measured against the faces it came from, and refused when it is not `distance`
    * from them to `tolerance` (0.05 mm): OCCT answers that it is done and gives a valid shape when the offset is more than the surface can bear. Every output face
    * has the face it was made from as its origin.
    */
   offsetFaces(target: ShapeId, faceIndices: number[], distance: number, options: { tolerance?: number; join?: 'arc' | 'intersection' } = {}): OpResult & { gap: GapReport } {
     if (faceIndices.length === 0) throw new KernelError(t('surface.noFaces'));
-    if (!(Math.abs(distance) > 0) || !Number.isFinite(distance)) throw new KernelError(t('surface.zeroDistance'));
+    if (!Number.isFinite(distance)) throw new KernelError(t('surface.badDistance'));
     const oc = this.oc;
     const arena = new Arena();
     const faces = ShapeIndex.of(oc, this.get(target), T.FACE, arena);
@@ -6761,6 +6762,38 @@ export class Kernel {
       for (const i of picked) sewing.Add(faces.keys[i]!);
       sewing.Perform(arena.own(new oc.Message_ProgressRange()));
       const region = arena.own(sewing.SewedShape());
+      if (distance === 0) {
+        if (!this.valid(region)) throw new KernelError(t('surface.offsetFailed', { why: t('surface.invalid') }));
+        const copier = arena.own(new oc.BRepBuilderAPI_Copy(region, true, false));
+        const out = arena.own(copier.Shape());
+        if (!this.valid(out)) throw new KernelError(t('surface.offsetFailed', { why: t('surface.invalid') }));
+        const id = this.put(out.Oriented(out.Orientation()));
+        made.push(id);
+        const regionId = this.put(region.Oriented(region.Orientation()));
+        let gap: GapReport;
+        try {
+          gap = this.gapReport(id, regionId, 0);
+        } finally {
+          this.release(regionId);
+        }
+        const tolerance = options.tolerance ?? SURFACE_TOLERANCE;
+        if (gap.deviation > tolerance) throw new KernelError(t('surface.gapTooBig', { distance: 0, worst: round3(gap.deviation), tolerance }));
+        const outFaces = ShapeIndex.of(oc, out, T.FACE, arena);
+        try {
+          const origins: FaceOrigin[][] = outFaces.keys.map(() => []);
+          for (const index of picked) {
+            const orig = faces.keys[index]!;
+            const piece = sewing.IsModified(orig) ? arena.own(sewing.Modified(orig)) : orig;
+            const copied = arena.own(copier.ModifiedShape(piece));
+            const j = outFaces.indexOf(copied);
+            if (j >= 0 && !origins[j]!.some((o) => 'index' in o && o.index === index)) origins[j]!.push({ rel: 'generated', kind: 'face', index });
+          }
+          made.length = 0;
+          return { shape: id, faceOrigins: origins, gap };
+        } finally {
+          outFaces.dispose();
+        }
+      }
       const mk = arena.own(new oc.BRepOffsetAPI_MakeOffsetShape());
       try {
         mk.PerformByJoin(region, distance, 1e-4, oc.BRepOffset_Mode.BRepOffset_Skin, false, false, options.join === 'intersection' ? oc.GeomAbs_JoinType.GeomAbs_Intersection : oc.GeomAbs_JoinType.GeomAbs_Arc, false, arena.own(new oc.Message_ProgressRange()));

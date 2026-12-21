@@ -453,9 +453,12 @@ export function mapExprs(feature: Feature, fn: (expr: Expr, kind: ExprKind, role
       const tolerance = fn(feature.tolerance, 'length', 'positive');
       return tolerance === feature.tolerance ? feature : { ...feature, tolerance };
     }
-    case 'moveFace':
-    case 'offsetSurface': {
+    case 'moveFace': {
       const distance = fn(feature.distance, 'length', 'nonZero');
+      return distance === feature.distance ? feature : { ...feature, distance };
+    }
+    case 'offsetSurface': {
+      const distance = fn(feature.distance, 'length', 'any');
       return distance === feature.distance ? feature : { ...feature, distance };
     }
     case 'importedBody': {

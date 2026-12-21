@@ -68,5 +68,26 @@ describe('the volume each feature of a batch changes', () => {
   it('measures only what the batch adds or changes', async () => {
     const r = data(await callTool(s, 'apply_commands', { commands: [{ type: 'renameFeature', featureId: 's1', name: 'Plate outline' }], dry_run: true }));
     expect(r.featureVolumes).toBeUndefined();
+    expect(r.featureMs).toHaveLength(1);
+    expect(r.featureMs[0]).toMatchObject({ id: 's1', name: 'Plate outline', type: 'sketch' });
+    expect(Number.isFinite(r.featureMs[0].ms) && r.featureMs[0].ms >= 0).toBe(true);
+  });
+
+  it('reports per-feature rebuild timing in featureMs and after.features[].ms', async () => {
+    data(await callTool(s, 'part_new', {}));
+    const r = data(await callTool(s, 'apply_commands', { commands: PLATE_WITH_HOLE }));
+    expect(r.after.rebuildMs).toBeGreaterThanOrEqual(0);
+    expect(r.featureMs.map((f: { id: string }) => f.id)).toEqual(['s1', 'e1', 's2', 'c1']);
+    for (const row of r.featureMs as { id: string; ms: number }[]) {
+      expect(Number.isFinite(row.ms) && row.ms >= 0).toBe(true);
+      const summaryRow = r.after.features.find((f: { id: string }) => f.id === row.id);
+      expect(summaryRow.ms).toBe(row.ms);
+    }
+    // at least one geometry feature takes measurable non-zero time
+    expect((r.featureMs as { ms: number }[]).some((f) => f.ms > 0)).toBe(true);
+    // a batch that changes no feature directly omits featureMs, while after.features still carries ms
+    const varOnly = data(await callTool(s, 'apply_commands', { commands: [{ type: 'addVariable', name: 'T', expr: '10' }], dry_run: true }));
+    expect(varOnly.featureMs).toBeUndefined();
+    expect(varOnly.after.features.every((f: { ms: number }) => Number.isFinite(f.ms) && f.ms >= 0)).toBe(true);
   });
 });
