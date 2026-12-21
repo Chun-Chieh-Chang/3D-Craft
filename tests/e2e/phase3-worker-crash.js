@@ -53,28 +53,18 @@ function fail() {
   const faults = {};
   const calls = {};
   const answers = {};
-  const wrap = () => {
-    const real = store.remote;
-    store.remote = new Proxy(real, {
-      get: (target, name) => {
-        if (typeof name === 'symbol' || name === 'then') return target[name];
-        return (...args) => {
-          calls[name] = (calls[name] ?? 0) + 1;
-          const fault = faults[name]?.shift();
-          if (fault) return Promise.reject(fault());
-          const answer = target[name](...args);
-          return answers[name] ? answer.then(answers[name]) : answer;
-        };
-      },
-    });
+  // Since M1 every call goes through the store's EngineTransport (one instance, the worker inside it is replaced), so
+  // faults are injected at `transport.call`: every worker the page starts from here on answers through it.
+  const transport = store.transport;
+  const realCall = transport.call;
+  transport.call = function (name, args) {
+    calls[name] = (calls[name] ?? 0) + 1;
+    const fault = faults[name]?.shift();
+    if (fault) return Promise.reject(fault());
+    const answer = realCall.call(this, name, args);
+    return answers[name] ? answer.then(answers[name]) : answer;
   };
-  const start = store.startWorker;
-  store.startWorker = function () {
-    start.call(store);
-    wrap();
-  };
-  wrap();
-  return { faults, calls, answers, restore: () => (store.startWorker = start) };
+  return { faults, calls, answers, restore: () => (transport.call = realCall) };
 }
 
 const crash = (why) => () => Object.assign(new Error(why), { name: CRASH_NAME });
@@ -101,12 +91,12 @@ window.__workerCrash = {
       // once: replaced, computed again, and the part on the screen
       await store.rebuild();
       await settled('the plain rebuild');
-      let worker = store.worker;
+      let worker = store.transport.worker;
       const before = store.getState().result;
       faults.rebuild = [crash('特徵「disc body」使幾何核心中斷')];
       calls.rebuild = 0;
       store.rebuild();
-      await H.waitFor(() => store.worker !== worker, 10000, 'the worker replaced');
+      await H.waitFor(() => store.transport.worker !== worker, 10000, 'the worker replaced');
       must(store.getState().result, 'the part stays while the new worker starts');
       await H.waitFor(() => store.getState().result !== before, 30000, 'the model computed again');
       must(calls.rebuild === 2, `computed again once: ${calls.rebuild}`);
@@ -117,22 +107,22 @@ window.__workerCrash = {
       await settled('after the first');
 
       // an ordinary failure is no crash: the worker stays
-      worker = store.worker;
+      worker = store.transport.worker;
       faults.rebuild = [() => new Error('not a crash')];
       store.rebuild();
       await H.waitFor(() => store.getState().notice?.text.includes('not a crash'), 10000, 'the plain failure');
-      must(store.worker === worker, 'the worker stays after an ordinary failure');
+      must(store.transport.worker === worker, 'the worker stays after an ordinary failure');
       await settled('after the plain failure');
 
       // twice: stopped, and the last result still there; nothing goes on trying
       const shown = store.getState().result;
-      worker = store.worker;
+      worker = store.transport.worker;
       faults.rebuild = [crash('特徵「disc body」使幾何核心中斷'), crash('特徵「disc body」使幾何核心中斷')];
       calls.rebuild = 0;
       store.rebuild();
       await H.waitFor(() => store.getState().notice?.text.includes('連續中斷'), 30000, 'the second crash said');
       must(store.getState().notice.text.includes('disc body'), `it names the feature: ${store.getState().notice.text}`);
-      must(store.worker !== worker, 'the worker replaced again');
+      must(store.transport.worker !== worker, 'the worker replaced again');
       await sleep(1500);
       must(calls.rebuild === 2, `it stopped trying: ${calls.rebuild}`);
       must(store.getState().result === shown, 'the last result is still shown');
@@ -155,12 +145,12 @@ window.__workerCrash = {
 
       // a crash in anything else: the caller is told, and the worker replaced and the model computed again all the same
       const last = store.getState().result;
-      worker = store.worker;
+      worker = store.transport.worker;
       faults.exactMass = [crash('function signature mismatch')];
       calls.rebuild = 0;
       const answer = await store.exactMass(null).then(() => null, (e) => e);
       must(answer && answer.name === CRASH_NAME, `the caller is told: ${answer}`);
-      must(store.worker !== worker, 'replaced after a crash elsewhere');
+      must(store.transport.worker !== worker, 'replaced after a crash elsewhere');
       await H.waitFor(() => store.getState().result !== last, 30000, 'computed again after a crash elsewhere');
       must(calls.rebuild === 1, `once: ${calls.rebuild}`);
       must(store.getState().result.bodies.length === 1, 'the part is there to ask about');
@@ -170,27 +160,27 @@ window.__workerCrash = {
 
       // a trap taken as a refusal (a STEP file written as it is): the answer stands, the next rebuild is in a new module, and it does not go round if the document itself does that
       const clean = store.getState().result;
-      worker = store.worker;
+      worker = store.transport.worker;
       answers.rebuild = (r) => ({ ...r, trapsAbsorbed: 1 });
       calls.rebuild = 0;
       store.rebuild();
-      await H.waitFor(() => store.worker !== worker && store.getState().result !== clean && !store.getState().rebuilding, 30000, 'replaced after a refusal');
-      const replaced = store.worker;
+      await H.waitFor(() => store.transport.worker !== worker && store.getState().result !== clean && !store.getState().rebuilding, 30000, 'replaced after a refusal');
+      const replaced = store.transport.worker;
       await sleep(1500);
-      must(store.worker === replaced, 'it does not go round');
+      must(store.transport.worker === replaced, 'it does not go round');
       must(calls.rebuild === 2, `computed once more, and only that: ${calls.rebuild}`);
       must(store.getState().doc === doc, 'the document is not touched');
       // another rebuild of the same document that says the same stays where it is, and one that does not clears it
       store.rebuild();
       await sleep(1500);
-      must(store.worker === replaced, 'still the same document');
+      must(store.transport.worker === replaced, 'still the same document');
       delete answers.rebuild;
       store.rebuild();
       await settled('a clean rebuild');
       answers.rebuild = (r) => ({ ...r, trapsAbsorbed: 1 });
-      worker = store.worker;
+      worker = store.transport.worker;
       store.rebuild();
-      await H.waitFor(() => store.worker !== worker, 30000, 'replaced again after a clean result');
+      await H.waitFor(() => store.transport.worker !== worker, 30000, 'replaced again after a clean result');
       delete answers.rebuild;
       await settled('after the refusals');
 
@@ -204,12 +194,12 @@ window.__workerCrash = {
       const first = [...builds().values()][0];
 
       // a build that crashes once: the worker is replaced, the part is built again in it, and all is there
-      worker = store.worker;
+      worker = store.transport.worker;
       faults.buildPart = [crash('in the part')];
       calls.buildPart = 0;
       store.assembly.workerReplaced(); // a part the worker has is not built again, so nothing would be asked of it
       store.rebuild();
-      await H.waitFor(() => store.worker !== worker, 20000, 'the worker replaced in the assembly');
+      await H.waitFor(() => store.transport.worker !== worker, 20000, 'the worker replaced in the assembly');
       must(store.getState().notice.text.includes('已換新並重新計算'), `it says so: ${store.getState().notice.text}`);
       must(builds().get(first.key), 'the part stays on the screen');
       await H.waitFor(() => calls.buildPart >= 2 && [...H.asm().files.values()].every((f) => f.status === 'ok'), 30000, 'built again in the new worker');
@@ -217,11 +207,11 @@ window.__workerCrash = {
       await sleep(500);
 
       // even with nothing crashing in it, a replaced worker has none of the parts: the next read builds them
-      worker = store.worker;
+      worker = store.transport.worker;
       faults.exactMass = [crash('elsewhere')];
       calls.buildPart = 0;
       await store.exactMass(first.key).catch(() => null);
-      must(store.worker !== worker, 'replaced from the assembly');
+      must(store.transport.worker !== worker, 'replaced from the assembly');
       await H.waitFor(() => calls.buildPart === 1 && [...H.asm().files.values()].every((f) => f.status === 'ok'), 30000, 'the part in the newer worker');
       const exact = await store.exactMass(first.key);
       must(exact && Math.abs(exact.volume - volume) < 1e-6, `and it is really there: ${exact?.volume}`);
