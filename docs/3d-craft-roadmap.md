@@ -10,7 +10,7 @@
 ### 1.1 核心架構決策：為何切在 `protocol.ts` 而非 `@3db/kernel`
 
 現有系統的分層由 [scripts/check-deps.mjs](../scripts/check-deps.mjs) 嚴格守門：主執行緒 UI 保持 **0 WASM**，所有幾何核心（`@3db/kernel`）、草圖求解（`@3db/sketch`）、特徵再生（`@3db/regen`）、檔案交換（`@3db/io`）與自動出圖（`@3db/autodraw`）皆運行於 Web Worker 後端，透過 [apps/web/src/worker/protocol.ts](../apps/web/src/worker/protocol.ts) 暴露三大粗粒度介面：
-- **`KernelApi`（37 個方法）**：負責常駐開啟文件的特徵再生（`rebuild`）、草圖即時求解（`solveSketch`）、組件零件建構與拘束求解（`buildPart`、`solveAssembly`）、工程圖視圖投影（`drawingViews`、`autoDrawing`）、干涉／間隙／拔模／底切／厚度分析與 STEP/IGES/STL/OBJ/GLB 匯出。
+- **`KernelApi`（45 個方法；2026-12-21 依 `protocol.ts` 實數更正，原寫 37）**：負責常駐開啟文件的特徵再生（`rebuild`）、草圖即時求解（`solveSketch`）、組件零件建構與拘束求解（`buildPart`、`solveAssembly`）、工程圖視圖投影（`drawingViews`、`autoDrawing`）、干涉／間隙／拔模／底切／厚度分析與 STEP/IGES/STL/OBJ/GLB 匯出。
 - **`JobApi`（3 個方法：`init`、`recognizeFeatures`、`motionSweep`）**：由 [apps/web/src/worker/job.ts](../apps/web/src/worker/job.ts) 與 [apps/web/src/worker/job.worker.ts](../apps/web/src/worker/job.worker.ts) 驅動的**一次性重運算任務**，具備超時與使用者取消（直接終止 Worker）機制。
 - **`ProbeApi`（1 個方法：`probeIges`）**：由 [apps/web/src/worker/probe.worker.ts](../apps/web/src/worker/probe.worker.ts) 驅動的**一次性防死迴圈探測任務**，防禦 OCCT `IGESControl_Reader` 遇到殘缺記錄（如 `108,0.;`）時的無限迴圈。
 
@@ -122,7 +122,9 @@ M1 的 golden vectors 只覆蓋 `Map` 與少量數值，未覆蓋 Comlink（結�
 - **M1 雙寫的確切語意（2026-12-20 審查定義）**：`init`、`setLocale`、`setBlobs`、`addBlob` 在桌面模式下**必須同時送達兩個引擎**——WASM worker 仍是 `rebuild` 等未遷移方法的執行者，少了 `init`／`setLocale`／`setBlobs` 就無法運作。回傳值**以 WASM 的答案為準**（例如 `init()` 的 `{occtMs, gcsMs}`），原生側只確認「同步是否成功」；原生失敗（找不到 `craft-worker.exe`、交握失敗、`KernelCrash`）時記錄診斷並**退回純 WASM**。現行 [apps/web/src/worker/transport.ts](../apps/web/src/worker/transport.ts) 是「原生優先、原生成功即不送 WASM」，會讓 WASM worker 永遠沒有 `init()`，與本規則不符，列為 M1b 第 1 項修正。
 - **狀態與快取的擁有者**：凡需要在高水位熱替換後仍然存在的資料（`blobs`、`BuiltPartSnapshot`、`retainParts` 集合），一律由 **`craft-host`（父行程）**持有，worker 只持有可重建的工作集。
 - **M2 零耦合**：`ProbeApi`、`JobApi` 與 `readStepAssembly` 均為**自包含輸入（Stateless RPC）**。特別是 `JobApi.motionSweep` 已在 ADR 0301 §3.7 設計為接收 `KernelApi.motionParts(keys)` 產出的 `BinTools` 二進位 B-Rep（`Uint8Array`），故 M2 無需同步任何內部 Worker 狀態即可直接切至原生 `craft-worker`。
+  - **更正（2026-12-21 第二輪審查）**：「零耦合」只成立於**狀態**，不成立於**程式碼**。`job.worker.ts` 的 `recognizeFeatures` 呼叫 `reconstructImported`，後者在 `packages/regen/src/recognize/reconstruct.ts` 第 665～776 行反覆執行 `regen.rebuild()`，也就是需要完整的特徵再生引擎、持久命名與草圖求解（M4 的範圍）。`motionSweep` 呼叫 `sweepAssemblyCollisions`（`packages/regen/src/motionClearance.ts`），其中姿態求解 `sweepAssemblyMotion` 與 `@3db/assembly` 求解器是純 TS、完全不碰幾何核心；碰撞與間隙部分只用 5 個核心方法（`transformed`、`bounds`、`located`、`distance`、`release`）。若照 M2 原文把整個 job 搬進原生，就必須先移植組件求解器（M4d 範圍）。範圍修訂見 M2「範圍更正」。
 - **M3 快取同步橋（`BuiltPartSnapshot`）**：在 M3（工程圖與組件干涉／匯出原生化）期間，若 `buildPart` 與 `rebuild` 仍由 WASM Worker 執行，`EngineTransport` 會在 WASM Worker 完成 `buildPart(key)` 或 `rebuild()` 後，按需提取一次 `BinTools` B-Rep 位元組流連同輕量元資料（`Topology`、`ElementNames`、`faceColors`、`HoleFeatures`、`SheetState`）寫入 **`craft-host`（父行程）持有**的 Content-Addressed 快取（以 SHA-256 `key` 索引，並隨 `retainParts` 同步釋放）。快取不得只存在 `craft-worker` 的行程記憶體，否則每次熱替換都會清空，與 §2.3 的替換承諾衝突。至 **M4d** `rebuild` 與 `buildPart` 原生化完成後，即移除此過渡橋接。
+  - **補充（2026-12-21 第二輪審查）**：快照只涵蓋「已建好的形狀」。現行 `kernel.worker.ts` 的 `exportStep`／`exportIges`／`exportStl`／`exportMesh` 一進來就自己執行 `regen.rebuild(doc)`，不讀快取；`autoDrawing`／`mainViewChoices` 需要 `AutoDrawer`（`packages/autodraw` 加 `packages/drawing`，約 1.6 萬行，並依賴 `@3db/model`）。因此 M3 把這些方法切到原生之前，必須二擇一並寫進 M3：(a) 匯出改為「以 `doc` 的雜湊比對快照，命中才走原生，否則 WASM 先重建再同步快照」；(b) 這幾個方法留在 WASM，等 M4。`autoDrawing` 若在 M3 原生化，約 1.6 萬行的移植須算進 M3 時程，不能只算 HLR 本體。
 
 ---
 
@@ -236,6 +238,8 @@ C++ 例外一旦穿透 `extern "C"` / `cxx` 邊界進入 Rust stack frame 即屬
    - **崩潰後必須復活**：作用中 worker 崩潰後，`craft-host` 丟棄該 channel 並重新 spawn。現行把已死的 channel 放回 `active`，之後每次呼叫都失敗，直到重開程式。
    - **常駐 worker 的取消路徑**：OCCT 不可中斷，頁面既有「重建停滯即替換 worker」的語意需要對應的原生命令（例如 `craft_worker_cancel`），且此命令**不得需要取得 supervisor 的全域鎖**。
    - **一次性 job 的鎖與取消**：job 執行期間不得持有 supervisor 全域鎖。現行 `job_call` 持鎖直到 job 結束，`cancel_job` 因此拿不到鎖——取消只有在 job 閑置時才成功，等於沒有取消；同時常駐 worker 的所有呼叫都會被執行中的 job 卡住。
+   - **資料通道不得是 stdout（2026-12-21 第二輪審查；M2 開工前必修）**：現行 `craft-worker` 以 stdin／stdout 傳 `[u32 長度][CraftFrame]`（`craft-worker/src/main.rs`、`craft-host/src/pipe_shm.rs`）。OCCT 的 `Message::DefaultMessenger()` 建構時預設加入 `Message_PrinterOStream`，輸出到 `std::cout`（已讀 OCCT `b8f597c67781` 原始碼 `Message_Messenger.cxx`、`Message_PrinterOStream.cxx` 確認），而 `IGESControl_Reader.cxx`、`IGESData_IGESReaderTool.cxx`、`XSControl_Reader.cxx` 都會送訊息。M1 測試沒有呼叫讀檔器，所以是綠燈；M2 第一個 `probeIges`／`readStepAssembly` 只要讀到一個會出警告的檔案，訊息文字就會插進資料流：host 讀到的長度欄位變成亂碼，結果是誤報 `KernelCrash`，或依亂碼長度等待永遠不會到的位元組而卡住。修法須兩者都做：(1) 資料改走專用管道（繼承的匿名管道 handle，或具名管道），worker 啟動時、載入 OCCT 之前，把 `STD_OUTPUT_HANDLE` 與 C 執行期的 fd 1 導向 `NUL` 或 stderr 記錄檔；(2) 移除預設的 `Message_PrinterOStream`，改裝一個把訊息轉成結構化診斷（隨回應回傳或寫入記錄）的 printer。驗收：以會產生讀檔警告的 IGES 樣本，經真實 `craft-worker.exe` 連續讀 100 次，資料流不斷；另加一個刻意在 facade 內寫 `std::cout` 與 `printf` 的測試方法，回應仍然正確。
+   - **`recycled` 旗標必須有人接手（2026-12-21 第二輪審查）**：host 在熱替換時把回覆標成 `recycled`（`supervisor.rs`），但 `craft.rs`、`transport.ts`、`store.ts` 都沒有讀它。現在原生只有 `init`／blobs，所以無害；從 M3 起原生 worker 會持有「目前零件的重建結果」（WASM 版的 `lastResult`，`measure`、`analyzeDraft`、`outlineContours`、`flatPattern` 都靠它），替換後這份狀態會在頁面不知情的情況下消失，下一個查詢回「沒有本體」。規則：替換後重建結果由誰補上要寫死——建議比照 WASM 路徑（`store.recycleIfHeapHigh` 在 `restartWorker()` 之後 `void this.run()`），由 `craft.rs` 轉送 `recycled`、頁面收到後重新送出 `rebuild`，並沿用 `recycledFor` 的單次保護；測試以「替換後立刻 `measure`」鎖住。
 3. **孤兒行程零殘留防禦**：
    - Windows 上 `craft-host` 建立具 `JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE` 旗標的 **Win32 Job Object**，所有產生的常駐與一次性 `craft-worker.exe` 一律納入該 Job Object；即使 Tauri 主程式遭遇斷電或強制結束，Windows 核心保證自動清理全部子行程。Linux 對應設定 `prctl(PR_SET_PDEATHSIG, SIGKILL)`。
    - **已知競態窗口**：現行實作在行程建立之後才以 PID 指派到 Job Object，兩者之間 host 若被殺死，該子行程可能成為孤兒。worker 不衍生子行程，窗口極短，可接受，但必須以「殺死 host 後 `craft-worker.exe` 數量為 0」的實測鎖定（M1b 第 8 項已以 `killing_the_host_leaves_no_worker` 實測：helper host 以 `TerminateProcess` 強殺後，worker PID 在 2 秒內消失）。
@@ -395,17 +399,24 @@ C++ 例外一旦穿透 `extern "C"` / `cxx` 邊界進入 Rust stack frame 即屬
 
 ### Milestone 2（M2）：第一批高 ROI 原生化 — `ProbeApi`、`JobApi` 與大型 STEP 組件解析（預估 2～4 週）
 
-**階段目標**：優先接管 `protocol.ts` 中最耗時、最易觸發 WASM OOM 或死迴圈、且與常駐編輯狀態完全解耦的四大無狀態重運算：`probeIges`、`motionSweep`、`readStepAssembly`、`recognizeFeatures`。
+**階段目標**（2026-12-21 依裁決 Q11 修訂）：原生化真正自足的 `probeIges`、`readStepAssembly`，以及 `motionSweep` 中最耗時的距離計算；`recognizeFeatures` 移到 M4b 之後。原文的「四大無狀態重運算：`probeIges`、`motionSweep`、`readStepAssembly`、`recognizeFeatures`」保留於此作為修訂前紀錄。
+
+> **裁決（Q11，2026-12-21）**：使用者同意下方三點建議，本節與「具體檔案改動點」「核心工作項目」「Go／No-Go」已依此改寫。
+>
+> **範圍更正（2026-12-21 第二輪審查）**：四個方法中只有 `probeIges` 與 `readStepAssembly` 真正自足（只需 OCCT 讀檔與修復）。另外兩個在程式碼上依賴 M4 的引擎（§1.2「更正」）：
+> - `recognizeFeatures` 反覆呼叫 `regen.rebuild()`，原生化等於提前完成 M4 大半（特徵再生、命名、草圖求解）。**建議：移出 M2，排在 M4b 之後**（與 M4b 決策點一起評估）。
+> - `motionSweep` 的幾何部分只用 5 個核心方法，姿態求解是純 TS。**建議拆兩半**：姿態仍由 WASM job worker 的 TS 求解，只把「整批位姿 × 零件對」的外框粗篩與 `distance` 送原生（即 M0 基準 3 已實證的 `sweep_located_distances`）。**前提要先驗證**：`sweepAssemblyMotion` 的姿態序列不依賴逐格碰撞結果（例如碰撞即停止），否則需改為分段批次。此拆法的加速落在真正耗時的距離計算上，且不必在 M2 移植組件求解器。
+> - M2 的 Go／No-Go 第 1 項「特徵辨識全套（含 `recognize-approximate` 21 項）雙跑一致」隨 `recognizeFeatures` 移出而改到 M4b 之後；`motionSweep` 改為驗「距離與接觸影格一致」。
 
 #### 具體檔案改動點
 - **新增**：
-  - `native/vendor/planegcs/` 與 `native/crates/craft-gcs-sys/{Cargo.toml, build.rs, CMakeLists.txt, src/gcs_facade.cpp, src/lib.rs}`
-  - `native/crates/craft-sketch/`（先行完成核心求解映射供 `recognizeFeatures` 使用）
-  - `native/crates/craft-engine/src/{io_iges.rs, io_step_asm.rs, motion_sweep.rs, recognize.rs}`
+  - `native/crates/craft-engine/src/{io_iges.rs, io_step_asm.rs, motion_distances.rs}`
   - `tests/native-parity/m2-jobs-parity.test.ts`（WASM vs Native 雙引擎黃金對照測試）
+  - （移出 M2，依 Q11：`native/vendor/planegcs/`、`craft-gcs-sys`、`craft-sketch` 與 `recognize.rs` 只為 `recognizeFeatures` 而設，改到 M4a／M4b 之後；M2 不需要 PlaneGCS。）
 - **修改**：
-  - `apps/web/src/worker/transport.ts`：桌面模式下將 `ProbeApi.probeIges`、`JobApi.motionSweep`、`JobApi.recognizeFeatures`、`KernelApi.readStepAssembly` 預設路由至 Native。
-  - [THIRD_PARTY_NOTICES.md](../THIRD_PARTY_NOTICES.md)：新增原生 OCCT `V8_0_1` 與 `craft_planegcs.dll` 動態庫授權聲明與替換指引。
+  - `apps/web/src/worker/transport.ts`：桌面模式下將 `ProbeApi.probeIges`、`KernelApi.readStepAssembly` 與新的原生距離批次方法預設路由至 Native；`JobApi.recognizeFeatures` 維持 WASM。
+  - `motionSweep` 的編排：姿態由 TS 求解，距離批次送原生。Web Worker 內拿不到 Tauri 的 IPC 物件，所以「由頁面轉送」或「worker 直連」要在開工時實測決定，並同步修改 `protocol.ts` 的 `MotionSweepRequest` 流程。
+  - [THIRD_PARTY_NOTICES.md](../THIRD_PARTY_NOTICES.md)：新增原生 OCCT `V8_0_1` 動態庫授權聲明與替換指引（`craft_planegcs.dll` 隨 PlaneGCS 移到 M4a 再加）。
 
 #### M2 前置探針與硬性前提（2026-12-20 審查新增）
 - **`BinTools` 跨引擎互通探針（開工第 1 天，No-Go 即改道）**：整個 M2 建立在「WASM（emscripten 建置）`BinTools.Write` 的串流能被原生 MSVC 建置的 `BinTools::Read` 讀回、且幾何等價」這個**未驗證假設**上。先以含三角網格、圓角、縫合面與 `seamless` 分割邊的樣本做雙向往返，比對體積、表面積與拓樸計數（≤ `1e-9`）；失敗則改用記憶體 STEP 交接（`STEPControl_Reader::ReadStream`），並同步修訂 M3 的快照格式。**裁決（Q6，2026-12-20）**：若探針失敗，M2 先只做 3 個自足方法（`probeIges`、`readStepAssembly`、`recognizeFeatures`），`motionSweep` 延後至 M4。
@@ -415,19 +426,23 @@ C++ 例外一旦穿透 `extern "C"` / `cxx` 邊界進入 Rust stack frame 即屬
 - **平行確定性**：`rayon` 只平行化「影格與影格之間」這類尷尬平行的工作。任何輸出會拿來與 WASM 單執行緒基準逐項比對的 OCCT 運算（`BRepExtrema_DistShapeShape` 的解點與面對、`TopExp` 列舉順序），一律關閉 OCCT 內部平行（`SetRunParallel(false)`／`BOPAlgo_Options::SetParallelMode(false)`），或定義唯一的平手裁決規則（例如以面索引字典序取最小）。M0 已開啟全域 `SetParallelMode(true)`，此處需以作用域守衛覆寫。
 - **`probeIges < 40 ms` 的量測定義**：以 N ≥ 100 次取中位數與 P95，量「spawn + DLL 映射 + 解析」，並註明防毒軟體首次掃描的影響。M1b 先量出 spawn 成本，再以證據決定此門檻（可在開工前修正目標，不得在失敗後放寬）。**M1b 實測（2026-12-20，release `craft-worker.exe`，`cargo run -p craft-host --example spawn_cost`，N=20）**：spawn + `init` 中位數 **23.49 ms**（P95 25.41 ms、最大 26.92 ms；首次 warm-up 78.18 ms），待命行程 spawn 中位數 24.36 ms，1 MiB `echoBlobs` 管道往返中位數 **1.74 ms**（P95 4.08 ms）。`40 ms` 門檻意味解析預算約 16 ms，仍待 M2 開工以實測確認或依證據修訂。
 - **取消語意**：`JobApi` 的 `cancel()` 與逾時必須在 job 執行中可送達（M1b 第 3 項）；頁面收到 `JobStopped`，`reason` 為 `'cancelled' | 'time' | 'crashed'` 三者之一（`apps/web/src/worker/job.ts` 現行定義）。
+- **資料通道與 stdout 分離（2026-12-21 第二輪審查；硬性前提）**：見 §2.3「資料通道不得是 stdout」。M2 的四個方法全都會呼叫 OCCT 讀檔器，這一項沒修，第一個帶警告的 IGES 檔就會讓通道失效。
+- **不可信檔案的隔離（2026-12-21 第二輪審查；硬性前提）**：WASM 版解析 STEP／IGES／STL／`BinTools` 是在瀏覽器沙盒裡；搬到原生之後，同樣的 OCCT 解析程式碼以使用者完整權限執行。M2 正是第一批「讀外部檔案」的原生方法，OCCT 讀檔器若有記憶體損毀缺陷，影響範圍就從「分頁崩潰」擴大成「可在使用者帳號下執行程式」。要求：(1) 讀檔用的一次性 worker 以受限權限執行（Windows：restricted token 或 AppContainer，至少 Low integrity；Job Object 加記憶體與 CPU 時間上限），讀不到使用者檔案系統，只吃 host 傳進來的位元組；(2) 對 `CraftFrame` 解碼與 `BinTools` 讀取各建一個 fuzz harness（`cargo fuzz`），列入 Nightly；(3) Tauri 自訂命令（`craft_invoke` 等）以 capability 明確列出允許的視窗來源，現行 `tauri.conf.json` 的 `csp: null` 在原生命令開放後要重新評估。降權後的實測開銷（spawn 時間）一併寫入 `DEV_LOG.md`，再決定是否只對讀檔 job 套用。
 
 #### 核心工作項目
 1. **`ProbeApi.probeIges`**：於 Ephemeral `craft-worker` 透過記憶體串流執行 `IGESControl_Reader` + `repairImport`，省去每次載入 43 MB WASM 的啟動延遲，逾時即由 `craft-host` 直接 OS `kill`。
-2. **`JobApi.motionSweep`（ADR 0301 原生多核升級）**：
+2. **`JobApi.motionSweep` 的距離計算（ADR 0301 原生多核升級；依 Q11 只做幾何那一半）**：
+   - **開工第一步**：確認 `sweepAssemblyMotion` 的姿態序列不依賴逐格碰撞結果。若依賴（例如碰撞即停止），改成「分段批次：算一段姿態 → 送原生量距離 → 依結果決定是否繼續」，不得因此把組件求解器搬進原生。
+   - 原生方法的輸入為「零件形狀（`BinTools`）＋整批位姿＋要比較的零件對」，輸出為每格每對的距離與接觸旗標；組件求解器與 `sweepAssemblyMotion` 留在 TS。
    - 以 `BinTools::Read` 直接從 `MotionPartData.shape` 記憶體區段載入各零件 `TopoDS_Shape`。
    - 嚴格執行 `AGENTS.md` §3.5（2026-12-17）：逐格位姿變換一律使用 `Located(TopLoc_Location)` 共用 `TShape`，以世界包圍盒 AABB 粗篩 + `BRepExtrema_DistShapeShape` 為主路徑，`BRepAlgoAPI_Common` 僅在確有接觸且需計算干涉體積時觸發。
    - 以 `rayon` 平行化影格距離檢測，並透過 Tauri Event 即時回傳 `progress(value)`。
 3. **`KernelApi.readStepAssembly`**：原生 64-bit `STEPCAFControl_Reader` 解析大型組件樹、產品名稱（含 Big5 / Windows-1252 非 UTF-8 舊檔相容轉碼）、sRGB 面／本體色彩與非剛體變換攔截。
-4. **`JobApi.recognizeFeatures`**：移植匯入實體特徵辨識與近似重建管線（含 `approximateSplines` 與 `BudgetError` 守門）。
+4. ~~**`JobApi.recognizeFeatures`**：移植匯入實體特徵辨識與近似重建管線（含 `approximateSplines` 與 `BudgetError` 守門）。~~ **依 Q11 移到 M4b 之後**：它反覆呼叫 `regen.rebuild()`，需要完整特徵再生；與 M4b 決策點一起評估。
 
 #### Go / No-Go 量化驗收指標
-- [ ] **黃金對照 100% 一致**：現有組件運動研究測試、IGES 匯入與殘缺檔拒絕測試、STEP 組件匯入測試、以及特徵辨識全套測試（含 `recognize-approximate` 全部 21 項案例）在 Native 與 WASM 雙跑對照下 **100% 通過**（接觸影格、最小間隙距離誤差 **≤ `1e-6` mm**）。
-- [ ] **啟動與多核加速**：`probeIges` 冷啟動 + 探測延遲由 WASM 版 ~500 ms 降至 **< 40 ms**；60 影格含樣條零件之 `motionSweep` 總耗時較 WASM 版縮短 **≥ 4x**。
+- [ ] **黃金對照 100% 一致**（依 Q11 修訂）：現有組件運動研究測試（每格每對的距離與接觸影格一致，最小間隙距離誤差 **≤ `1e-6` mm**）、IGES 匯入與殘缺檔拒絕測試、STEP 組件匯入測試，在 Native 與 WASM 雙跑對照下 **100% 通過**。特徵辨識全套（含 `recognize-approximate` 21 項）移到 `recognizeFeatures` 原生化時再驗。
+- [ ] **啟動與多核加速**：`probeIges` 冷啟動 + 探測延遲由 WASM 版 ~500 ms 降至 **< 40 ms**；60 影格含樣條零件之 `motionSweep` 總耗時較 WASM 版縮短 **≥ 4x**。依 Q11 拆分後，總耗時包含 TS 姿態求解與位姿轉送；未達標時先分解各段耗時再討論，不得在失敗後放寬門檻（§3.3）。
 - [ ] **突破 WASM 記憶體上限與 0 殘留**：載入 > 100 MB 大型組件 STEP 無崩潰完成解析；每次 `JobApi` 任務結束（正常完成或中途按取消）後，Ephemeral 子行程退出，常駐宿主與 `KernelWorker` 的 `PrivateUsage` 淨增長 **< 2 MiB**。
 
 ---
@@ -453,7 +468,7 @@ C++ 例外一旦穿透 `extern "C"` / `cxx` 邊界進入 Rust stack frame 即屬
 > 1. 快取由 `craft-host` 持有（§1.2），熱替換不流失。
 > 2. 一致性以 SHA-256 鍵比對：任何原生方法呼叫前，先確認快照對應目前的 `rebuild` 結果，否則先同步。
 > 3. 驗收加入「**含快照同步成本**的端到端時間（編輯 → `drawingViews` 更新）不得慢於 WASM」，不得只量原生 HLR 本體；否則「原生化後反而更慢」會被本體加速倍率掩蓋。
-> 4. **M4b 結束時設決策點**：以 M2、M3 的實測速度重新估算 M4；若 `rebuild`／`buildPart` 的原生化可以提前，優先提前以拆除本橋，而不是擴充它。
+> 4. **M4b 結束時設決策點**：以 M2、M3 的實測速度重新估算 M4；若 `rebuild`／`buildPart` 的原生化可以提前，優先提前以拆除本橋，而不是擴充它。依 Q11，`recognizeFeatures` 何時原生化也在此一併決定（它需要的特徵再生到 M4b 才存在）。
 
 #### Go / No-Go 量化驗收指標
 - [ ] 現有 `tests/phase5/`（工程圖全套）、`tests/phase6/`（DFM 分析）與 `tests/phase8/`（STEP/IGES/STL/OBJ/GLB 匯出）於 Native 模式下 **100% 通過**；HLR 投影包圍盒與折線端點誤差 **≤ `1e-5` mm**，DFM 各分類面數 100% 一致、面積誤差 **≤ `1e-4`**。
@@ -466,10 +481,11 @@ C++ 例外一旦穿透 `extern "C"` / `cxx` 邊界進入 Rust stack frame 即屬
 
 > **時程裁決（Q7，2026-12-20）**：M2、M3 依計畫推進；M4 的「6～10 週」標記為**待實測重估**，於 M4b 結束的決策點依 M2／M3 實際速度與 `rebuild`／`buildPart` 原生化可行性重新決定範圍與時程。
 
-**階段目標**：按耦合度由低至高分四個子階段（M4a～M4d）將整個參數化建模核心移入 Rust，讓 `KernelApi` 全部 37 個方法在原生端獨立閉環執行，移除 M3 過渡橋接。
+**階段目標**：按耦合度由低至高分四個子階段（M4a～M4d）將整個參數化建模核心移入 Rust，讓 `KernelApi` 全部 45 個方法在原生端獨立閉環執行，移除 M3 過渡橋接。
 
 #### 子階段拆解與檔案改動點
 1. **M4a — 拓樸持久命名、嚴格 Schema 模型與草圖即時求解（第 1～2 週）**：
+   - 依 Q11，PlaneGCS 原生建置（`native/vendor/planegcs/`、`craft-gcs-sys`）與 `craft-sketch` 不再於 M2 先行，改在此從零開始；下方「補齊」應讀為「新增」。若 Q12 探針後選擇同行程 TS 引擎，本子階段整段依該路線改寫。
    - 新增：`native/crates/craft-naming/{src/names.rs, src/resolve.rs}`、`native/crates/craft-model/`（支援 Part Schema v97、Assembly v9、Drawing v51 與歷史版本升級）、補齊 `native/crates/craft-sketch/` 全量約束（連動陣列 `patternPoint` 半角旋轉與弧規則精簡 ADR 0191、橢圓長軸種子播種 ADR 0195、插值／Bézier／NURBS 曲線端點 G1 導數、退化零長線段攔截 ADR 0211）。
    - 路由切換：`solveSketch`。
 2. **M4b — 基準幾何與基礎實體特徵（第 3～5 週）**：
@@ -487,11 +503,26 @@ C++ 例外一旦穿透 `extern "C"` / `cxx` 邊界進入 Rust stack frame 即屬
 1. **以實測速度重估**：M2 結束時記錄「已移植行數／工作日」，據此重算 M4 時程並寫回本節，不得沿用原估計。
 2. **功能凍結與雙修規則**：M4a 開始起，TS 引擎（`packages/kernel`、`regen`、`sketch`、`naming`、`assembly`、`io`、`model`）進入功能凍結；凍結期間的每一項缺陷修正都必須同時落在 TS 與 Rust，並由 parity 測試鎖住。
 3. **Web 版定位（裁決 Q8，2026-12-20）**：Web 版**功能凍結，只修 bug**；新功能一律只進桌面原生路徑。
-3. **M4b 後的範圍決策點**：若 `rebuild`／`buildPart` 的命名 100% 等價無法在預算內達成，明確決定「桌面版保留 WASM 作為 `rebuild` 引擎」並停止 M4c／M4d，而不是無限期追趕；M5 的「桌面端 0 WASM」目標隨之改寫。
-4. **瀏覽器版本的長期定位**：純 Web 版永遠留在 WASM，代表 M4d 之後幾何核心有**兩份永久實作**，每個缺陷修兩次。必須在 M4a 之前決定：Web 版凍結功能（只修缺陷），或接受雙重維護；兩者都列入 §5 風險矩陣。
+4. **M4b 後的範圍決策點**：若 `rebuild`／`buildPart` 的命名 100% 等價無法在預算內達成，明確決定「桌面版保留 WASM 作為 `rebuild` 引擎」並停止 M4c／M4d，而不是無限期追趕；M5 的「桌面端 0 WASM」目標隨之改寫。
+5. **瀏覽器版本的長期定位**：純 Web 版永遠留在 WASM，代表 M4d 之後幾何核心有**兩份永久實作**，每個缺陷修兩次。必須在 M4a 之前決定：Web 版凍結功能（只修缺陷），或接受雙重維護；兩者都列入 §5 風險矩陣。（已由 Q8 裁決為凍結。）
+6. **M4a 之前的架構決策閘：未評估的替代方案（2026-12-21 第二輪審查；裁決 Q12，2026-12-21：同意做探針，M4 路線待探針結果再由使用者決定）**：§1.1 只比較了「`regen` 留在頁面端 JS、逐次跨 IPC 呼叫核心」與「全部移植成 Rust」兩種，漏了第三種：**TS 引擎與原生 OCCT 同在 worker 行程內**——`craft-worker` 內嵌 JS 執行環境（桌面版已隨附 `mcp/node.exe`），`@3db/regen`／`model`／`naming`／`sketch` 的 TS 原封不動，只把 `@3db/kernel` 的 `Kernel` 類別換成原生後端（N-API addon 直接呼叫 `craft-occt-sys`）。核心呼叫在同一行程內，§1.1 反對的「逐次跨 IPC」不成立。量到的事實：
+   - 需改寫的範圍從約 5.3 萬行降到 `packages/kernel`（14.7k，`Kernel` 類別 107 個公開方法；其中 8.7k 行的 `kernel.ts` 本來就是 OCCT 呼叫，原生 facade 不管走哪條路都得寫）加 PlaneGCS 綁定；命名演算法不必重寫，「逐字串等價」由構造保證。
+   - 現有 633 個測試檔中，313 個直接建立 `Kernel`／`Regenerator`，只有 11 個經 `protocol.ts`。第三種做法下，這 313 個檔可以換後端直接重跑；全量移植則需要另寫驅動（見下方 Go／No-Go 修正）。
+   - Web 版與桌面版共用同一份 TS 引擎，只有核心後端不同，解決風險 12 的「兩份永久實作」。
+   - 代價與未知：`Kernel` 的 107 個方法中，有多少洩漏了 Embind 專屬型別（43 個測試檔直接呼叫 `oc.X`）；嵌入 Node 的啟動時間與記憶體；Rust 帶來的型別安全與純原生 CLI 目標會打折。
+   **要求**：M4a 開工前做一個以 1 週為上限的探針——以 N-API 實作 `Kernel` 中 `tests/phase3/thread.test.ts` 所需的方法，讓該測試檔換原生後端跑通，量「每個方法的移植工時」與「啟動成本」，再與 M2 實測的 Rust 移植速度比較，由使用者裁決 M4 走哪一條。探針結果不論好壞都寫入 `DEV_LOG.md`。
+7. **上游同步協定（2026-12-21 第二輪審查；裁決 Q13，2026-12-21）**：
+   **規則**：
+   - **分工**：3D-Builder 繼續當發行版、照常開發；3D-Craft 每週一次把上游 `origin/main` 的新提交帶進來（以 cherry-pick 或 merge 皆可，但需在 `DEV_LOG.md` 記下帶進的上游範圍 `<舊雜湊>..<新雜湊>`）。帶進後須在 3D-Craft 通過 `npm run prepush` 與 Native CI；衝突與失敗依 `AGENTS.md` §3.6 處理，不得略過。
+   - **凍結點**：自 M4a 開工起，上游只收缺陷修正；新功能停止進上游，避免 M4 的移植對象持續變動。凍結的實際日期在 M4a 開工時寫回本節。
+   - **Schema 版號一律跟上游**：3D-Craft 不得自行升 Part／Assembly／Drawing Schema；需要新欄位時先在上游升版，再同步進來，確保兩邊讀寫同一份 `.3dbx`／`.3dba`／`.3dbd`。
+   - **ADR 編號**：3D-Craft 自己的 ADR 從 `1000` 起（例如 `docs/adr/1000-<主題>.md`），維持四位數格式，讓 `lint:repo` 的撞號檢查與盤點計數照常生效；`0001`～`0999` 保留給上游同步進來的 ADR。
+   - **待辦（M2 開工前完成）**：第一次同步先確定分出點。3D-Craft 的桌面版本仍是 `0.12.0`，與上游 `ea1ec1a7`（F6）相同，但上游 `07974d64` 已升到 `0.13.0`；而 3D-Craft 是「複製必要原始碼」建立的，不是 git 分支，所以分出點不一定落在單一提交上。建議以 `ea1ec1a7` 為暫定基準，逐檔比對確認後，帶進其後的提交（至少包含 12-20～12-21 的 9 個，其中有 Schema 97 → 98 與 ADR 0304）。版本號類提交（`07974d64`、`fd2a7de3`）是否跟進，屬於發行決策，同步時另行確認。
+   **原始審查發現**：3D-Builder 在 3D-Craft 分出後仍持續開發：12-20～12-21 已有 9 個提交（`packages`／`apps`／`tests` 共 48 個檔、+1,862 行），包含 Part Schema 由 97 升到 98、新的 ADR 0304（曲面）、MCP 草圖尺寸守門；3D-Builder 本身也寫了一份「3D-Craft 跨機交接與上游同步狀態」備忘。Q8 凍結的是 3D-Craft 的 Web 版，管不到上游。若不定規則：(a) TS 引擎同時在兩個版本庫演進，M4 的移植對象一直在變；(b) Schema 版號與 ADR 編號兩邊各自遞增、互相撞號（3D-Craft 目前停在 Schema 97、ADR 0303）。需裁決：上游是否繼續開發；若繼續，3D-Craft 以什麼頻率、由誰把上游提交帶進來，以及 3D-Craft 自己的 ADR 是否改用獨立編號區段（須先確認 `lint:repo` 是否接受）。
 
 #### Go / No-Go 量化驗收指標
 - [ ] **全量測試網 100% 通過**：`tests/phase0`～`tests/phase8`、`tests/golden/`（金樣零件）、`tests/fixtures/old-versions/`、`npm run verify:external-samples` 在純 Native `craft-worker` 下 **100% 通過（0 放寬容差、0 skip）**。
+  - **可行性更正（2026-12-21 第二輪審查）**：照原文做不到。633 個測試檔中，313 個直接建立 `Kernel`／`Regenerator`，在 Node 行程內呼叫 TS 引擎；43 個直接呼叫 Embind 類別（`oc.X`）；另有 65 個只透過 `kernel.oc` 讀 WASM 堆積大小。經 `protocol.ts` 的只有 11 個。§4 M2 的 Node → 原生驅動只能驅動 `KernelApi` 這一層，驅動不了這 313 個。M4a 開工前必須：(1) 把測試檔分成「可經 `KernelApi` 表達」「只能在核心層表達」「WASM 專屬（`oc.X`、堆積量測）」三類，數字寫回本節；(2) 原生驗收集合 = 第一類改寫成 parity 測試，加上 `tests/golden/` 金樣經 `KernelApi` 對照；(3) 第二、三類留作 WASM 基準，明確列出，不得計為「原生通過」。若 Q12 選擇同行程 TS 引擎，第一、二類可直接換後端重跑，本項隨之改寫。
 - [ ] **拓樸命名 100% 字串級吻合**：金樣零件與既有特徵測試產出之 `faceNames`、`edgeNames`、`vertexNames` 與 WASM 基準 **陣列長度及每個字串元素完全相等**，且嚴格滿足 `names.edges.length === topology.edges.length` 與 `names.vertices.length === topology.vertices.length`。
 - [ ] **紅隊邊界與強制 Fuzzing 壓力測試（`AGENTS.md` §2.1 & §3.4）**：
   - 輸入破壞（NaN、負數、`1.5` 線螺牙／非整數齒數、自相交節距）100% 顯式拋出對應錯誤訊息，無任何靜默 `round` / `abs`。
@@ -529,7 +560,7 @@ C++ 例外一旦穿透 `extern "C"` / `cxx` 邊界進入 Rust stack frame 即屬
 | **2. 三平台工具鏈與 MSVC ABI 陷阱**<br>*(CRT Mismatch & DLL Hell)* | Windows 下預編譯 OCCT（`/MD`）與 Rust debug build 觸發的 CMake `Debug`（`/MDd`）混連導致跨邊界解構崩潰；或使用者電腦全域 `PATH` 存在舊版 FreeCAD/OCCT DLL 造成符號劫持；或從源碼編譯 OCCT 拖垮 CI。 | **高** | 1. **強制 `/MD` + 編譯期 `#error` 守門**：`build.rs` 固定 CMake `RelWithDebInfo` / `Release`，C++ 內嵌 `#ifdef _DEBUG` 靜態拒絕編譯。<br>2. **釘選 `V8_0_1` 預編譯 SDK + 同目錄動態部署**：`deps-lock.json` SHA-256 鎖定預編譯包 + CI Cache（0 秒編譯）；Windows 將 DLL 置於執行檔同目錄、Linux 設 `$ORIGIN`、macOS 設 `@executable_path/../Frameworks`，徹底隔絕外部 `PATH` 干擾並滿足 LGPL 動態可替換條款。 |
 | **3. 雙邊幾何浮點誤差與跨核分歧**<br>*(WASM 32-bit vs Native 64-bit FMA)* | 原生 x86_64/ARM64 編譯器預設收縮 FMA 指令或開啟 fast-math，或 OCCT/PlaneGCS 版本不一致，導致 B-spline 求交、橢圓草圖收斂或樣條質量積分（ADR 0241）與 WASM 基準偏離。 | **中～高** | 1. **同源版本釘選**：OCCT 釘選與 `libcascade@3.0.2` 完全相同的 `V8_0_1`（`b8f597c67781`），PlaneGCS 釘選 `@salusoft89/planegcs@1.2.0` 同源程式碼。<br>2. **IEEE-754 嚴格旗標**：強制 MSVC `/fp:precise`、Clang/GCC `-fno-fast-math -ffp-contract=off`。<br>3. **分層真值與 `shadowVerify` 陰影對照**：開發期支援同一請求同時送往 WASM 與 Native 自動比對體積、質心、慣量與拓樸數；區分求根誤差（`1e-12`）與 B-spline 表示誤差（`1e-7`），嚴禁私自放寬既有斷言門檻。 |
 | **4. 拓樸持久命名穩定性回歸**<br>*(Persistent Naming Drift)* | 開啟 TBB 多執行緒運算或 C++ 容器雜湊順序差異，改變 `TopExp::MapShapes` 或 `BRepTools_History::Generated/Modified` 的回傳順序，導致 `#k` 消歧後綴漂移，下游圓角、草圖投影與工程圖尺寸全面斷鏈。 | **極高** | 1. **零順序依賴命名演算法**：`craft-naming` 嚴格對齊 [packages/naming/src/names.ts](../packages/naming/src/names.ts)——多來源 `Origin` 必先依 `PRIORITY` 與最小輸入 `index` 排序；同名元素 `#k` 必依幾何中心 `(x, y, z)` 在 `EPS = 1e-6` 下字典序消歧，絕不依賴 OCCT 列舉順序。<br>2. **長度 1:1 強制斷言**：核心每次回傳前強制檢查 `names.{faces,edges,vertices}.len() == topology.{faces,edges,vertices}.len()`。<br>3. **金樣逐字串鎖定**：M4 驗收強制要求 `tests/golden/` 全部元素名稱陣列與基準逐字完全相等，`resolveRef` 100% 走 `via: 'name'` 精確命中。 |
-| **5. OCCT 記憶體滯留、死迴圈與孤兒行程**<br>*(B-Spline Leak & Uninterruptible Hang)* | B-spline 布林累積數 GiB 原生堆積；損壞 IGES 或極端退化圓角讓 OCCT 陷入不可中斷死迴圈；主視窗異常關閉後背景殘留 `craft-worker.exe` 吃滿 CPU/RAM。 | **高** | 1. **真實 OS `PrivateUsage` 監控 + 預熱雙緩衝熱替換**：超過閾值於 < 20 ms 內無縫切換新子行程並終止舊行程，100% 歸還 OS 記憶體頁。<br>2. **Ephemeral 子行程硬殺**：`JobApi` / `ProbeApi` 跑在一次性子行程，取消或逾時直接呼叫 OS `kill()` 瞬間終止。<br>3. **OS 核心級生命週期綁定**：Windows 強制綁定 `JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE` Job Object（Linux `PR_SET_PDEATHSIG`），保證主行程消失時子行程 0 殘留。 |
+| **5. OCCT 記憶體滯留、死迴圈與孤兒行程**<br>*(B-Spline Leak & Uninterruptible Hang)* | B-spline 布林累積數 GiB 原生堆積；損壞 IGES 或極端退化圓角讓 OCCT 陷入不可中斷死迴圈；主視窗異常關閉後背景殘留 `craft-worker.exe` 吃滿 CPU/RAM。 | **高** | 1. **真實 OS `PrivateUsage` 監控 + 預熱雙緩衝熱替換**：超過閾值時先回覆、再由平時就存在的待命行程接班並終止舊行程，歸還 OS 記憶體頁（原寫「< 20 ms」為未實測估計；M1b 實測 spawn + `init` 中位數 23.49 ms，替換本身不在請求路徑上）。<br>2. **Ephemeral 子行程硬殺**：`JobApi` / `ProbeApi` 跑在一次性子行程，取消或逾時直接呼叫 OS `kill()` 瞬間終止。<br>3. **OS 核心級生命週期綁定**：Windows 強制綁定 `JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE` Job Object（Linux `PR_SET_PDEATHSIG`），保證主行程消失時子行程 0 殘留。 |
 | **6. 原生路徑只在單元層驗證、從未在真實殼層執行**<br>*(Untested-in-Situ)* | M1 以純編解碼耗時代替全鏈路 `< 8 ms`、以假橋接代替真實 Tauri IPC、以 `cargo check` 代替桌面實機啟動；`shadowVerify` 是選填鉤子，`store.ts` 從未啟用。原生側一旦失效，桌面版直接無法開機。 | **極高** | 1. **失效安全**：原生不可用即退回 WASM（M1b 第 1 項），列為 `transport.test.ts` 的必要案例。<br>2. **每里程碑的桌面 E2E 門檻**：實機量測數據寫入 `DEV_LOG.md` 才算 Go（§4 鐵律 4）。<br>3. **release CI 驗證**：安裝後的套件必須含 `craft-worker.exe` 與 DLL，並實際啟動。 |
 | **7. 宿主鎖、取消與崩潰復活**<br>*(Host Lock & Liveness)* | `job_call` 持 supervisor 全域鎖直到 job 結束：取消送不進去、常駐 worker 的呼叫全部卡住；常駐 worker 崩潰後已死 channel 留在 `active`，之後每次呼叫都失敗直到重開程式。 | **高** | job channel 以 `Arc<Mutex<..>>` 獨立持有；取消命令不取全域鎖；崩潰即丟棄並重生；M1 Go/No-Go 第 3 項以「job 執行中取消」與「常駐 worker 崩潰注入」實測。 |
 | **8. 協定型別值域**<br>*(Type-Domain Loss)* | `undefined` 編成保留型別 Ext、純物件與 `Map` 往返後不可區分、`3.0` 成為整數使 `as_f64()` 回 `None`；M2 起的複雜 payload 一上線即全面失效，而 golden vectors 完全測不到。 | **高** | §1.2「型別還原鐵律」四條 + 值域黃金向量（M1b 第 2 項）。 |
@@ -538,6 +569,13 @@ C++ 例外一旦穿透 `extern "C"` / `cxx` 邊界進入 Rust stack frame 即屬
 | **11. M4 規模與追趕移動目標**<br>*(Port Scope & Drift)* | 5.3 萬行 TS 核心、302 份 ADR，在 6～10 週內以逐字串等價移植，且 TS 引擎持續演進，Rust 端永遠在追趕。 | **極高** | M2 後以實測速度重估；M4a 起功能凍結與雙修規則；M4b 後的範圍決策點。 |
 | **12. 永久雙引擎維護**<br>*(Permanent Dual Engine)* | Web 版留在 WASM、桌面版走原生，M4d 之後每個幾何缺陷都要修兩次，且兩邊行為可能悄悄分歧。 | **高** | M4a 前決定 Web 版定位（凍結功能或雙重維護）；`web-legacy` 建置納入 CI parity 守門。 |
 | **13. 原生程式碼沒有 CI 守門**<br>*(Ungated Native Code)* | `npm run prepush` 只跑 typecheck 與 lint；三個 workflow 都不執行 `cargo`。Rust 端的 `clippy`、`fmt`、`cfg` 平台問題與回歸要等到 M5 才會被發現。 | **中** | `native-ci.yml` 自 M1b 起上線；Win32 呼叫以 `cfg` 抽象化並三平台 `cargo check`。 |
+| **14. 資料通道被 OCCT 訊息污染**<br>*(stdout Channel Corruption)* | worker 以 stdout 傳資料框，而 OCCT 預設訊息輸出器寫 `std::cout`；M2 讀檔器一出警告，資料流即失效，表現為誤報崩潰或卡住。M1 測試不呼叫讀檔器，所以看不到。 | **高（M2 阻斷）** | §2.3「資料通道不得是 stdout」：專用管道 + 載入 OCCT 前把 stdout 導向 `NUL` + 換掉預設 printer；以會出警告的 IGES 樣本經真實 worker 連讀 100 次驗收。 |
+| **15. 原生解析不可信檔案**<br>*(Native Parser Attack Surface)* | STEP／IGES／STL／`BinTools` 從瀏覽器沙盒搬到以使用者完整權限執行的原生行程；讀檔器的記憶體損毀缺陷影響範圍從「分頁崩潰」擴大為「帳號下任意執行」。 | **高** | M2 前提「不可信檔案的隔離」：讀檔 worker 降權（restricted token／AppContainer）、Job Object 資源上限、`CraftFrame` 與 `BinTools` fuzz 進 Nightly、Tauri 命令 capability 收斂。 |
+| **16. 里程碑相依倒置**<br>*(Hidden Engine Dependency)* | M2 的 `recognizeFeatures` 需要完整特徵再生；`motionSweep` 整包搬需要組件求解器；M3 的匯出自己做 `rebuild`、`autoDrawing` 需要約 1.6 萬行出圖程式碼。照原文排，M2／M3 會在不知不覺中提前做掉 M4，時程與 Go／No-Go 失真。 | **高** | M2「範圍更正」（Q11）；§1.2 M3 補充的二擇一；M3 時程計入 `autodraw`／`drawing` 移植量。 |
+| **17. 驗收對象不可執行**<br>*(Unrunnable Acceptance)* | M4 要求 phase0～8 全部在純原生下通過，但 313 個測試檔直接在 Node 內建立 TS 引擎、43 個直接呼叫 Embind 類別，經 `protocol.ts` 的只有 11 個。 | **高** | M4 Go／No-Go「可行性更正」：M4a 前三類分類、原生驗收集合明列、WASM 專屬測試不計入。 |
+| **18. 上游分歧**<br>*(Upstream Drift)* | 3D-Builder 分出後兩天內已有 9 個提交、Schema 升到 98、新增 ADR 0304；3D-Craft 停在 97／0303。兩邊各自遞增會撞號，M4 的移植對象持續移動。 | **中～高** | M4 規模節第 7 項「上游同步協定」（Q13 已裁決：每週同步、M4a 起上游只收修正、Schema 跟上游、自有 ADR 從 1000 起）。 |
+| **19. 主力開發機無法啟動桌面殼**<br>*(Shell Won't Start Locally)* | 本機 `desktop.exe` 卡在 Tauri/tao 事件迴圈（最小 Tauri 示範程式也重現）。M1 之後每個里程碑的 Go 都要求「真實殼層數據」（§4 鐵律 4），根因不明就等於每次驗收都依賴另一台機器。 | **中～高** | 先做一個低成本判別：已安裝的 3D-Builder 桌面版（同為 Tauri v2 + WebView2）在本機能否啟動。能 → 問題在開發建置或環境變數；不能 → 機器層級的 WebView2／系統問題。依結果決定修本機或固定一台驗收機，寫進 handoff。 |
+| **20. 封裝驗證延後到最後**<br>*(Late Packaging Integration)* | 依使用者 12-20 裁決，Windows 安裝包暫緩到專案完成。原生化後安裝包多出未簽章的 `craft-worker.exe` 與 46 個 DLL，防毒或 SmartScreen 攔截子行程、DLL 缺漏等問題會集中在最後才暴露；`tauri.conf.json` 仍是 `3d-builder-mcp`。 | **中** | 不改變裁決，只在每個里程碑結束時手動觸發一次現有 release workflow 的「安裝後 worker 啟動檢查」步驟，只看能否啟動、不做完整發行驗收。 |
 
 ---
 
@@ -577,3 +615,29 @@ C++ 例外一旦穿透 `extern "C"` / `cxx` 邊界進入 Rust stack frame 即屬
 | Job Object 在 host 被殺死時的清理 | **已實測**：`killing_the_host_leaves_no_worker` 強殺 helper host，worker 2 秒內消失 | `supervisor_integration.rs`（13 項全綠） |
 | GitHub Actions（`native-ci.yml`） | **已實測綠燈**：run `50586653492` 與手動 `run_bench=true` 的 run `50587978221` 之 `windows-format-lint-test`（format、clippy、worker build、三個 crate 測試）及三平台 `cross-platform-check` 皆 success | GitHub Actions run 頁面、`DEV_LOG.md` 2026-12-20 |
 | GitHub Actions（`windows-release-package.yml`、`m0-bench`） | release workflow 依使用者 2026-12-20 指示**暫緩未執行**；`m0-bench` 於 run `50587978221` 手動觸發 **success**（1 passed，測試 698.80s，debug profile） | GitHub Actions run `50587978221`、`DEV_LOG.md` |
+
+---
+
+## 7. 第二輪審查修訂紀錄（2026-12-21）
+
+以 GitHub `origin/main` `9275740`（與本機相同；最新 Native CI 與 Repository integrity 皆 success）為基準，只記錄第一輪（§6）**未涵蓋**的發現。每一項都在程式碼、OCCT 原始碼或測試清單上實際查證；本輪**未修改任何程式碼**，也未動工作樹中他人未提交的變更。
+
+| # | 發現 | 驗證方式 | 修訂位置 |
+|---|---|---|---|
+| 1 | worker 以 stdout 傳資料框；OCCT 預設訊息輸出器寫 `std::cout`，IGES／XSControl 讀檔器會送訊息 → M2 第一個帶警告的檔案就會破壞資料流 | 讀 `craft-worker/src/main.rs`、`craft-host/src/pipe_shm.rs`；讀 OCCT `b8f597c67781` 的 `Message_Messenger.cxx`（建構子 `AddPrinter(new Message_PrinterOStream)`）、`Message_PrinterOStream.cxx`（預設 `&std::cout`）；統計讀檔器的送訊息呼叫（`IGESControl_Reader.cxx` 22 處） | §2.3、M2 前提、風險 14 |
+| 2 | host 設 `recycled` 但沒有任何一層讀它；M3 起原生持有重建結果時，替換後狀態會在頁面不知情下消失 | `grep recycled`：只出現在 `supervisor.rs`；對照 `store.recycleIfHeapHigh` 的 `restartWorker()` + `run()` | §2.3 |
+| 3 | M2 的 `recognizeFeatures` 需要完整特徵再生；`motionSweep` 整包搬需要組件求解器，但其幾何部分只用 5 個核心方法、姿態求解是純 TS | 讀 `job.worker.ts`、`reconstruct.ts` 第 665～776 行、`motionClearance.ts`、`assembly.ts`（`sweepAssemblyMotion` 不含 `kernel`）、`packages/assembly` 不匯入 `@3db/kernel` | §1.2 更正、M2 範圍更正（Q11）、風險 16 |
+| 4 | M3 的匯出方法自己執行 `regen.rebuild(doc)`，不讀快照；`autoDrawing` 需要約 1.6 萬行出圖程式碼 | 讀 `kernel.worker.ts` 的 `exportStep`／`exportIges`／`exportStl`／`exportMesh`／`autoDrawing` | §1.2 M3 補充、風險 16 |
+| 5 | M4「phase0～8 全部在純原生下通過」不可執行：313 個測試檔直接建立 TS 引擎、43 個呼叫 Embind 類別、只有 11 個經 `protocol.ts` | `git ls-files` 列出 633 個測試檔後 `grep` 分類 | M4 Go／No-Go 可行性更正、風險 17 |
+| 6 | 未評估「TS 引擎與原生 OCCT 同在 worker 行程內」的替代方案；移植範圍可從約 5.3 萬行降到 `packages/kernel` 加 PlaneGCS 綁定 | §1.1 只比較兩種切法；`Kernel` 公開方法 107 個；桌面版已隨附 `mcp/node.exe` | M4 規模節第 6 項（Q12） |
+| 7 | 原生解析不可信檔案失去瀏覽器沙盒；計畫沒有降權、fuzz 或命令來源限制 | 全文搜尋計畫無相關條目；`tauri.conf.json` `csp: null` | M2 前提、風險 15 |
+| 8 | 上游 3D-Builder 分出後仍在開發（9 個提交、Schema 98、ADR 0304），計畫沒有同步規則 | `git -C ../3D-Builder log --since=2026-12-19`；比對兩邊 `SCHEMA_VERSION` 與 `docs/adr` | M4 規模節第 7 項（Q13）、風險 18 |
+| 9 | `KernelApi` 實為 45 個方法，計畫寫 37 | 數 `protocol.ts` 的 `KernelApi` 介面 | §1.1、M4 階段目標 |
+| 10 | 主力開發機無法啟動桌面殼，之後每個里程碑的 Go 都依賴另一台機器；封裝延後使安裝問題集中在最後 | 讀 handoff 與 M1b 第 6 項；`tauri.conf.json` 仍為 `3d-builder-mcp` | 風險 19、20 |
+
+**使用者裁決（2026-12-21）**：
+- **Q11（M2 範圍）— 已裁決，照建議**：M2 只原生化 `probeIges`、`readStepAssembly`，以及 `motionSweep` 的距離計算那一半；`recognizeFeatures` 移到 M4b 之後；PlaneGCS／`craft-sketch` 移到 M4a。M2 各小節已依此改寫。
+- **Q12（M4 架構）— 已裁決，照建議**：M4a 開工前做以 1 週為上限的「同行程 TS 引擎 + N-API 核心」探針，與 M2 實測的 Rust 移植速度比較後，由使用者決定 M4 路線。在探針結果出來前，M4 仍以原文（全量 Rust）為暫定路線。
+- **Q13（上游同步）— 已裁決**：3D-Builder 照常開發，3D-Craft 每週同步；M4a 起上游只收缺陷修正；Schema 版號跟上游；3D-Craft 自有 ADR 從 `1000` 起。細則見 M4 規模節第 7 項。（第一輪建議只列出待決事項、沒有具體方案，因此本項是以具體選項另行詢問使用者後決定。）
+
+**本輪未能驗證**：stdout 污染是依原始碼推論，尚未以真實 IGES 樣本經 `craft-worker.exe` 實際重現（M2 前提的驗收測試會同時證明問題與修正）；`sweepAssemblyMotion` 的姿態序列是否依賴逐格碰撞結果尚未確認；同行程 TS 引擎方案的啟動成本與 Embind 型別滲漏程度未量。
