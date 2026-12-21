@@ -3,7 +3,7 @@
  * offsetting the side of a cylinder: its areas and volumes are worked out by hand, the names follow the model, and what cannot be done says why.
  */
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { applyCommand, parsePart, serializePart, SCHEMA_VERSION, type Feature, type PartDoc, type Ref } from '@3db/model';
+import { absorbedSketches, applyCommand, parsePart, serializePart, SCHEMA_VERSION, type Feature, type PartDoc, type Ref } from '@3db/model';
 import { PlaneGcsSolver } from '@3db/sketch';
 import { Kernel } from '@3db/kernel';
 import { dependencies, Regenerator, type RebuildResult } from '@3db/regen';
@@ -122,6 +122,8 @@ describe('flat surface and knit (C9.2, C9.3)', () => {
     expect(r.body!.names.edges).toHaveLength(r.body!.topology.edges.length);
     expect(r.body!.names.vertices).toHaveLength(r.body!.topology.vertices.length);
     expect(dependencies(doc).parents.get('fl1')).toEqual(['sk_flat']);
+    expect(absorbedSketches(doc.features[1]!)).toEqual(['sk_flat']);
+    expect(absorbedSketches(flat('fl_edges', []))).toEqual([]);
     expect(parsePart(serializePart(doc)).schemaVersion).toBe(SCHEMA_VERSION);
     expect(SCHEMA_VERSION).toBeGreaterThanOrEqual(98);
 
@@ -171,6 +173,13 @@ describe('flat surface and knit (C9.2, C9.3)', () => {
     // explicit setBody custom name overrides knit default
     const namedDoc = applyCommand(cutDoc, { type: 'setBody', bodyId: 'os1', name: 'CustomPart' });
     expect(rebuild(namedDoc).bodies.find((b) => b.id === 'os1')!.name).toBe('CustomPart');
+
+    // splitting a knitted solid keeps the knit default display name on the primary piece
+    const splitDoc = insert(doc, { id: 'sp1', type: 'split', name: 'SplitKnitted', suppressed: false, tool: { kind: 'datum', name: 'plane:right' }, targets: [{ kind: 'body', name: 'os1' }] } as Feature);
+    const rSplit = rebuild(splitDoc);
+    expect(failures(rSplit)).toEqual([]);
+    expect(rSplit.bodies.find((b) => b.id === 'os1')!.name).toBe('OuterSolid');
+    expect(rSplit.bodies.some((b) => b.id.startsWith('sp1#'))).toBe(true);
   });
 });
 

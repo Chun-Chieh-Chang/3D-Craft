@@ -7033,13 +7033,35 @@ export class Kernel {
     const arena = new Arena();
     const sources = new Map<TopoDS_Shape, string>();
     try {
-      const shape = this.profile(arena, frame, regions, sources);
+      const plane = arena.own(
+        new oc.gp_Pln(arena.own(new oc.gp_Ax3(this.pnt(arena, frame.origin), this.dir(arena, frame.normal), this.dir(arena, frame.xDir)))),
+      );
+      const key = (r: Region) => r.outer.map((seg) => seg.source).sort()[0]!;
+      const madeFaces = regions.map((r) => {
+        const mf = arena.own(new oc.BRepBuilderAPI_MakeFace(plane, this.wire(arena, frame, r.outer, false, sources), true));
+        for (const h of r.holes) mf.Add(this.wire(arena, frame, h, true, sources));
+        if (!mf.IsDone()) throw new KernelError(t('kernel.noFace'));
+        return { face: arena.own(mf.Face()), key: key(r) };
+      });
+      let shape: TopoDS_Shape;
+      if (madeFaces.length === 1) {
+        shape = madeFaces[0]!.face;
+      } else {
+        const compound = arena.own(new oc.TopoDS_Compound());
+        const builder = arena.own(new oc.TopoDS_Builder());
+        builder.MakeCompound(compound);
+        for (const m of madeFaces) builder.Add(compound, m.face);
+        shape = compound;
+      }
       if (!this.valid(shape)) throw new KernelError(t('surface.loopNotFlat'));
       const out = ShapeIndex.of(oc, shape, T.FACE, arena);
       try {
         if (out.size !== regions.length) throw new KernelError(t('kernel.noFace'));
-        const key = (r: Region) => r.outer.map((seg) => seg.source).sort()[0]!;
-        const faceOrigins: FaceOrigin[][] = regions.map((r) => [{ rel: 'generated', kind: 'profileEdge', source: key(r) }]);
+        const faceOrigins: FaceOrigin[][] = out.keys.map(() => []);
+        for (const m of madeFaces) {
+          const j = out.indexOf(m.face);
+          if (j >= 0) faceOrigins[j] = [{ rel: 'generated', kind: 'profileEdge', source: m.key }];
+        }
         return { shape: this.put(shape.Oriented(shape.Orientation())), faceOrigins };
       } finally {
         out.dispose();

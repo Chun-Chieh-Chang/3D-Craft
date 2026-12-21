@@ -44,6 +44,7 @@ export function absorbedSketches(f: Feature): Id[] {
     case 'snapCatch':
       return [f.sketch];
     case 'thread':
+    case 'flatSurface':
       return f.sketch ? [f.sketch] : [];
     case 'sweep':
       return [f.sketch, f.path];
@@ -55,7 +56,6 @@ export function absorbedSketches(f: Feature): Id[] {
     case 'offsetSurface':
     case 'knit':
     case 'fillSurface':
-    case 'flatSurface':
     case 'mutualTrim':
     case 'extendSurface':
     case 'thicken':
