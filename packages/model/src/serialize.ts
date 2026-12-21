@@ -273,6 +273,8 @@ const migrations: Record<number, (doc: Json) => Json> = {
   95: (doc) => doc,
   // v97: linked sketch pattern groups (`patterns` on SketchFeature, ADR 0273). Absent means none; nothing to convert.
   96: (doc) => doc,
+  // v98: flatSurface may take a closed `sketch` directly and fillSurface may set per-edge `edgeContinuity` (ADR 0304). Absent preserves legacy behaviour; nothing to convert.
+  97: (doc) => doc,
 };
 
 /**

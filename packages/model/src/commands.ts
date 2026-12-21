@@ -3,7 +3,7 @@ import { validThreadTolerance } from './threadTolerance';
 import { holeSize } from './holes';
 import { current, produce, type Draft } from 'immer';
 import { countersFor, type Id } from './ids';
-import type { SpurGearFeature, RackFeature, SheetGauge, AppearanceTarget, DocSettings, MaterialRef, Variable, BlobRef, ChamferFeature, FilletKind, FilletVariablePoint, CombineFeature, JogFeature, HoleFeature, ScrewBossFeature, BaseFlangeFeature, MidBendFeature, EdgeFlangeFeature, HemFeature, BreakCornerFeature, SnapHookFeature, SnapCatchFeature, VentFeature, LoftFeature, RibFeature, SweepFeature, Draft as WallDraft, EndCondition, Thin, Expr, Feature, ImportedBodyFeature, ImportedMeshFeature, AxisDefinition, CoordSysFeature, MirrorFeature, PartDoc, PatternDefinition, PatternFeature, PlaneDefinition, PointDefinition, Ref, RevolveCondition, SketchConstraint, SketchEntity, SketchFeature, SketchPatternGroup, SketchPicture, CutWithSurfaceFeature, ThreadFeature, KnurlFeature, CosmeticThreadFeature, HelixFeature, ProjectedCurveFeature, RuledSurfaceFeature, RadiatedSurfaceFeature, ReplaceFaceFeature, SketchAttach } from './schema';
+import type { SpurGearFeature, RackFeature, SheetGauge, AppearanceTarget, DocSettings, MaterialRef, Variable, BlobRef, ChamferFeature, FilletKind, FilletVariablePoint, CombineFeature, JogFeature, HoleFeature, ScrewBossFeature, BaseFlangeFeature, MidBendFeature, EdgeFlangeFeature, HemFeature, BreakCornerFeature, SnapHookFeature, SnapCatchFeature, VentFeature, LoftFeature, RibFeature, SweepFeature, Draft as WallDraft, EndCondition, Thin, Expr, Feature, ImportedBodyFeature, ImportedMeshFeature, AxisDefinition, CoordSysFeature, MirrorFeature, PartDoc, PatternDefinition, PatternFeature, PlaneDefinition, PointDefinition, Ref, RevolveCondition, SketchConstraint, SketchEntity, SketchFeature, SketchPatternGroup, SketchPicture, CutWithSurfaceFeature, ThreadFeature, KnurlFeature, CosmeticThreadFeature, HelixFeature, ProjectedCurveFeature, RuledSurfaceFeature, RadiatedSurfaceFeature, ReplaceFaceFeature, SketchAttach, FillContinuity } from './schema';
 import { isSketchAxis } from './schema';
 import { isDatumPlaneName } from './datums';
 import { canBeSeed } from './patterns';
@@ -136,10 +136,10 @@ ull). */
   | { type: 'setSplitLine'; featureId: Id; sketch: Id; face: Ref; reverse?: boolean; throughAll?: boolean }
   /** Changes a knit (C9.3): the bodies sewn, the tolerance (absent: the default) and whether a closed result becomes a solid (absent: it does). */
   | { type: 'setKnit'; featureId: Id; bodies: Ref[]; tolerance?: Expr; solid?: boolean }
-  /** Changes a fill surface (C9.2): the edges of the boundary and how the patch meets the faces beside them (absent: tangent). */
-  | { type: 'setFillSurface'; featureId: Id; edges: Ref[]; continuity?: 'contact' }
-  /** Changes a flat surface (C9.2): the edges of the loop. */
-  | { type: 'setFlatSurface'; featureId: Id; edges: Ref[] }
+  /** Changes a fill surface (C9.2; per-edge continuity ADR 0304): the edges of the boundary, default continuity (absent: tangent) and optional per-edge continuity (same length as `edges`). */
+  | { type: 'setFillSurface'; featureId: Id; edges: Ref[]; continuity?: 'contact'; edgeContinuity?: FillContinuity[] }
+  /** Changes a flat surface (C9.2; sketch profile ADR 0304): the edges of the loop, or a closed sketch (mutually exclusive with non-empty `edges`). */
+  | { type: 'setFlatSurface'; featureId: Id; edges: Ref[]; sketch?: Id }
   /** Changes a trim surface (C9.3): the sketch, the face, what is kept (absent: the inside), the way round and whether through all. */
   | { type: 'setTrimSurface'; featureId: Id; sketch: Id; face: Ref; keep?: 'outside'; reverse?: boolean; throughAll?: boolean }
   /** Changes an extend surface (C9.3): the edges to extend past and by how much. */
@@ -723,7 +723,19 @@ function validateNewFeature(doc: PartDoc, f: Feature, index: number): void {
       } else if (f.direction.kind !== 'datum' && f.direction.kind !== 'face') throw new CommandError(t('cmd.cutDirectionKind'));
       return;
     case 'fillSurface':
+      if (f.edges.some((r) => r.kind !== 'edge')) throw new CommandError(t('cmd.surfaceOnlyEdges'));
+      if (f.edgeContinuity !== undefined) {
+        if (!Array.isArray(f.edgeContinuity) || f.edgeContinuity.length !== f.edges.length) throw new CommandError(t('cmd.fillEdgeContinuityLength'));
+        if (f.edgeContinuity.some((c) => c !== 'contact' && c !== 'tangent')) throw new CommandError(t('cmd.fillEdgeContinuityInvalid'));
+      }
+      return;
     case 'flatSurface':
+      if (f.edges.some((r) => r.kind !== 'edge')) throw new CommandError(t('cmd.surfaceOnlyEdges'));
+      if (f.sketch !== undefined) {
+        if (f.edges.length > 0) throw new CommandError(t('cmd.flatSketchAndEdges'));
+        sketchBefore(doc, f.sketch, index, t('feature.flatSurface'));
+      }
+      return;
     case 'extendSurface':
       if (f.edges.some((r) => r.kind !== 'edge')) throw new CommandError(t('cmd.surfaceOnlyEdges'));
       return;
@@ -1535,15 +1547,28 @@ export function mutate(draft: Draft<PartDoc>, cmd: Command): void {
       const f = feature(draft, cmd.featureId);
       if (f.type !== 'fillSurface') throw new CommandError(t('cmd.onlyFillHasParams'));
       if (cmd.edges.some((r) => r.kind !== 'edge')) throw new CommandError(t('cmd.surfaceOnlyEdges'));
+      if (cmd.edgeContinuity !== undefined) {
+        if (!Array.isArray(cmd.edgeContinuity) || cmd.edgeContinuity.length !== cmd.edges.length) throw new CommandError(t('cmd.fillEdgeContinuityLength'));
+        if (cmd.edgeContinuity.some((c) => c !== 'contact' && c !== 'tangent')) throw new CommandError(t('cmd.fillEdgeContinuityInvalid'));
+      }
       f.edges = cmd.edges;
       if (cmd.continuity === 'contact') f.continuity = 'contact';
       else delete f.continuity;
+      if (cmd.edgeContinuity !== undefined) f.edgeContinuity = [...cmd.edgeContinuity];
+      else delete f.edgeContinuity;
       return;
     }
     case 'setFlatSurface': {
       const f = feature(draft, cmd.featureId);
       if (f.type !== 'flatSurface') throw new CommandError(t('cmd.onlyFlatHasParams'));
       if (cmd.edges.some((r) => r.kind !== 'edge')) throw new CommandError(t('cmd.surfaceOnlyEdges'));
+      if (cmd.sketch !== undefined) {
+        if (cmd.edges.length > 0) throw new CommandError(t('cmd.flatSketchAndEdges'));
+        sketchBefore(draft as PartDoc, cmd.sketch, draft.features.findIndex((x) => x.id === f.id), t('feature.flatSurface'));
+        f.sketch = cmd.sketch;
+      } else {
+        delete f.sketch;
+      }
       f.edges = cmd.edges;
       return;
     }

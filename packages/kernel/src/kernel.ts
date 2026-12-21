@@ -7026,6 +7026,29 @@ export class Kernel {
     }
   }
 
+  /** Flat face(s) directly from the closed regions of a sketch (C9.2 平坦曲面, ADR 0304), preserving holes. */
+  flatSurfaceFromSketch(frame: Frame, regions: Region[]): OpResult {
+    if (regions.length === 0) throw new KernelError(t('kernel.noFace'));
+    const oc = this.oc;
+    const arena = new Arena();
+    const sources = new Map<TopoDS_Shape, string>();
+    try {
+      const shape = this.profile(arena, frame, regions, sources);
+      if (!this.valid(shape)) throw new KernelError(t('surface.loopNotFlat'));
+      const out = ShapeIndex.of(oc, shape, T.FACE, arena);
+      try {
+        if (out.size !== regions.length) throw new KernelError(t('kernel.noFace'));
+        const key = (r: Region) => r.outer.map((seg) => seg.source).sort()[0]!;
+        const faceOrigins: FaceOrigin[][] = regions.map((r) => [{ rel: 'generated', kind: 'profileEdge', source: key(r) }]);
+        return { shape: this.put(shape.Oriented(shape.Orientation())), faceOrigins };
+      } finally {
+        out.dispose();
+      }
+    } finally {
+      arena.dispose();
+    }
+  }
+
   /** The volume of the mesh of a solid (the signed volumes of the tetrahedra the triangles make with the origin): what a viewer would see, which a solid that is not closed does not give. */
   private meshVolume(id: ShapeId): number {
     const m = this.mesh(id);

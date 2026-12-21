@@ -96,7 +96,7 @@ export const TOPIC_GUIDES = {
 - Check each chain of sizes against the overall size it adds up to.
 - Choose the lightest modeling strategy before writing commands (Symmetry & Surface-Patch heuristic):
   - Check for 3-plane symmetry first: model one 1/8 octant and finish with mirror (bodies) rather than repeating heavy booleans on all 8 corners.
-  - When the drawing shows seam lines, title cues (such as Surface-*), or flat-to-curved corner patches, build with surface patches (offsetSurface with distance "0" to copy faces in place, flatSurface, fillSurface, knit into a solid, then setBody to give the resulting solid a clear name) instead of expensive drafted spline extrudes or sphere intersections.
+  - When the drawing shows seam lines, title cues (such as Surface-*), or flat-to-curved corner patches, build with surface patches (offsetSurface with distance "0" to copy faces in place, flatSurface directly from a closed sketch or edge loop, fillSurface with per-edge edgeContinuity when mixing G1 tangent and C0 contact edges, knit into a solid, then setBody if you want to override the default knit solid name) instead of expensive drafted spline extrudes or sphere intersections.
 - Give the user, with the proposal, a table of the features: the form, the views it was read from, each size with the view it was read in, and what is uncertain.
 - Model with engineering design intent (simple sketches, more features):
   - Drive the primary drawing dimensions from variables (addVariable), and group features into logical folders (arrange).

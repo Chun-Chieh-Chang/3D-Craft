@@ -6,7 +6,7 @@ import type { Id } from './ids';
  * DOF status, mass properties and error lists are derived data and never stored.
  */
 
-export const SCHEMA_VERSION = 97;
+export const SCHEMA_VERSION = 98;
 
 /** Value expression (B5.2, B5.3): "20", "25.4mm", "30deg", "wall_t*2", "D1@草圖1/2", "property('厚度')"; see `expr/`. */
 export type Expr = string;
@@ -882,16 +882,25 @@ export interface KnitFeature extends FeatureBase {
  * Fill surface (填補曲面, C9.2, v30): a patch over the boundary made of the picked edges of one body, as a surface body of its own. `continuity` is how it meets the
  * face beside each edge: tangent (the default; absent) or only touching.
  */
+/** Continuity along a fill-surface boundary edge: touching (`contact`, C0) or tangent (`tangent`, G1). */
+export type FillContinuity = 'contact' | 'tangent';
+
 export interface FillSurfaceFeature extends FeatureBase {
   type: 'fillSurface';
   edges: Ref[];
   continuity?: 'contact';
+  /** Optional per-edge continuity (same length as `edges`, v98, ADR 0304). Overrides `continuity` per edge. */
+  edgeContinuity?: FillContinuity[];
 }
 
-/** Flat surface (平坦曲面, C9.2, v30): a flat face over a closed loop of edges of one body that lie in a plane, as a surface body of its own. */
+/**
+ * Flat surface (平坦曲面, C9.2, v30; closed sketch profile v98, ADR 0304): a flat face over a closed loop of edges of one body that lie in a plane,
+ * or directly from the closed regions of `sketch` (mutually exclusive with non-empty `edges`), as a surface body of its own.
+ */
 export interface FlatSurfaceFeature extends FeatureBase {
   type: 'flatSurface';
   edges: Ref[];
+  sketch?: Id;
 }
 
 /**

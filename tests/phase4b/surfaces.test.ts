@@ -252,6 +252,39 @@ describe('fill and flat surfaces (C9.2)', () => {
     expect(() => kernel.flatSurface(b, [])).toThrow(KernelError);
   });
 
+  it('flatSurfaceFromSketch makes exact planar faces directly from sketch regions (including holes and multiple islands)', () => {
+    const XY = { origin: [0, 0, 0] as [number, number, number], xDir: [1, 0, 0] as [number, number, number], yDir: [0, 1, 0] as [number, number, number], normal: [0, 0, 1] as [number, number, number] };
+    const rect = (x0: number, y0: number, w: number, h: number, p: string) => [
+      { kind: 'line' as const, a: [x0, y0] as [number, number], b: [x0 + w, y0] as [number, number], source: `${p}0` },
+      { kind: 'line' as const, a: [x0 + w, y0] as [number, number], b: [x0 + w, y0 + h] as [number, number], source: `${p}1` },
+      { kind: 'line' as const, a: [x0 + w, y0 + h] as [number, number], b: [x0, y0 + h] as [number, number], source: `${p}2` },
+      { kind: 'line' as const, a: [x0, y0 + h] as [number, number], b: [x0, y0] as [number, number], source: `${p}3` },
+    ];
+    const beforeShapes = kernel.liveShapes;
+    const holed = kernel.flatSurfaceFromSketch(XY, [{ outer: rect(0, 0, 20, 10, 'r'), holes: [[{ kind: 'circle', c: [10, 5], r: 3, source: 'c' }]] }]);
+    try {
+      expect(kernel.solidCount(holed.shape)).toBe(0);
+      expect(kernel.isValid(holed.shape)).toBe(true);
+      expect(kernel.topology(holed.shape).faces).toHaveLength(1);
+      expect(area(holed.shape)).toBeCloseTo(200 - Math.PI * 9, 6);
+      expect(holed.faceOrigins).toEqual([[{ rel: 'generated', kind: 'profileEdge', source: 'r0' }]]);
+    } finally {
+      kernel.release(holed.shape);
+    }
+    const multi = kernel.flatSurfaceFromSketch(XY, [
+      { outer: rect(0, 0, 5, 4, 'a'), holes: [] },
+      { outer: rect(10, 0, 6, 4, 'b'), holes: [] },
+    ]);
+    try {
+      expect(kernel.topology(multi.shape).faces).toHaveLength(2);
+      expect(area(multi.shape)).toBeCloseTo(20 + 24, 6);
+    } finally {
+      kernel.release(multi.shape);
+    }
+    expect(() => kernel.flatSurfaceFromSketch(XY, [])).toThrow(KernelError);
+    expect(kernel.liveShapes).toBe(beforeShapes);
+  });
+
   it('the hole of Ø16 in a sphere of R30 filled with the sphere\'s tangents is within 0.05 mm of the sphere; with the edge alone it is 1 mm out', () => {
     const oc = kernel.oc;
     const sphere = raw().put(new oc.BRepPrimAPI_MakeSphere(30).Shape());

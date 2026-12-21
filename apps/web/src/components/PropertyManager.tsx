@@ -3342,32 +3342,83 @@ function MutualTrimPanel({ f }: { f: MutualTrimFeature }) {
   );
 }
 
-/** Fill surface (C9.2): the edges of the boundary, how the patch meets the faces beside them, and what was measured of it. */
+/** Fill surface (C9.2, ADR 0304): the edges of the boundary, default or per-edge continuity with the faces beside them, and what was measured of it. */
 function FillSurfacePanel({ f }: { f: FillSurfaceFeature }) {
   const status = useStore((s) => s.result?.features.find((r) => r.id === f.id));
+  const defaultMode = f.continuity ?? 'tangent';
+  const perEdge = f.edgeContinuity ?? f.edges.map(() => defaultMode);
+  const setEdgeMode = (index: number, mode: 'contact' | 'tangent') => {
+    const next = perEdge.map((m, i) => (i === index ? mode : m));
+    store.execute({ type: 'setFillSurface', featureId: f.id, edges: f.edges, ...(f.continuity ? { continuity: f.continuity } : {}), edgeContinuity: next });
+  };
   return (
     <>
       <EdgeList f={f} />
       <section className="pm-group">
-      <label className="pm-row">
-        <span>{t('pm.fill.continuity')}</span>
-        <select value={f.continuity ?? 'tangent'} onChange={(e) => store.execute({ type: 'setFillSurface', featureId: f.id, edges: f.edges, ...(e.target.value === 'contact' ? { continuity: 'contact' as const } : {}) })}>
-          <option value="tangent">{t('pm.fill.tangent')}</option>
-          <option value="contact">{t('pm.fill.contact')}</option>
-        </select>
-      </label>
-      {status?.status === 'ok' && status.info && <p className="hint gap-info">{status.info}</p>}
-      <p className="hint">{t('pm.fill.hint')}</p>
+        <label className="pm-row">
+          <span>{t('pm.fill.continuity')}</span>
+          <select value={defaultMode} onChange={(e) => store.execute({ type: 'setFillSurface', featureId: f.id, edges: f.edges, ...(e.target.value === 'contact' ? { continuity: 'contact' as const } : {}) })}>
+            <option value="tangent">{t('pm.fill.tangent')}</option>
+            <option value="contact">{t('pm.fill.contact')}</option>
+          </select>
+        </label>
+        {f.edges.length > 0 && (
+          <div className="pm-subgroup">
+            {f.edges.map((e, i) => (
+              <label key={`${e.name}-${i}`} className="pm-row">
+                <span>{t('pm.edges.item', { n: i + 1 })}</span>
+                <select value={perEdge[i] ?? defaultMode} onChange={(ev) => setEdgeMode(i, ev.target.value === 'contact' ? 'contact' : 'tangent')}>
+                  <option value="tangent">{t('pm.fill.tangent')}</option>
+                  <option value="contact">{t('pm.fill.contact')}</option>
+                </select>
+              </label>
+            ))}
+          </div>
+        )}
+        {status?.status === 'ok' && status.info && <p className="hint gap-info">{status.info}</p>}
+        <p className="hint">{t('pm.fill.hint')}</p>
       </section>
     </>
   );
 }
 
-/** Flat surface (C9.2): the loop of edges. */
+/** Flat surface (C9.2, ADR 0304): a closed loop of edges or a closed sketch. */
 function FlatSurfacePanel({ f }: { f: FlatSurfaceFeature }) {
+  const doc = useStore((s) => s.doc);
+  const sketches = doc.features.slice(0, Math.max(0, doc.features.findIndex((x) => x.id === f.id))).filter((x) => x.type === 'sketch');
+  const useSketch = f.sketch !== undefined;
   return (
     <>
-      <EdgeList f={f} />
+      <section className="pm-group">
+        <label className="pm-row">
+          <span>{t('pm.flat.source')}</span>
+          <select
+            value={useSketch ? 'sketch' : 'edges'}
+            onChange={(e) => {
+              if (e.target.value === 'sketch') {
+                const first = sketches[sketches.length - 1];
+                if (first) store.execute({ type: 'setFlatSurface', featureId: f.id, edges: [], sketch: first.id });
+              } else {
+                store.execute({ type: 'setFlatSurface', featureId: f.id, edges: [] });
+              }
+            }}
+          >
+            <option value="edges">{t('pm.flat.sourceEdges')}</option>
+            <option value="sketch" disabled={sketches.length === 0}>{t('pm.flat.sourceSketch')}</option>
+          </select>
+        </label>
+        {useSketch && (
+          <label className="pm-row">
+            <span>{t('pm.splitLine.sketch')}</span>
+            <select value={f.sketch ?? ''} onChange={(e) => store.execute({ type: 'setFlatSurface', featureId: f.id, edges: [], sketch: e.target.value })}>
+              {sketches.map((sk) => (
+                <option key={sk.id} value={sk.id}>{sk.name}</option>
+              ))}
+            </select>
+          </label>
+        )}
+      </section>
+      {!useSketch && <EdgeList f={f} />}
       <section className="pm-group">
         <p className="hint">{t('pm.flat.hint')}</p>
       </section>

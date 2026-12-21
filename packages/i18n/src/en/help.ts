@@ -694,7 +694,7 @@ export const help: Translation = {
   'help.fillSurface.summary': 'Patches a surface across a loop of edges.',
 
   'help.fillSurface.body':
-    'Click the edges that enclose a boundary and a surface is made across it, a new surface body.\n\n- Continuity with the neighboring faces: tangent or contact only. Tangent applies only where an edge has a single neighboring face (a hole in a surface, for example).\n- How far the fill lies from the edges at most, and how many degrees the tangents differ, are shown under the panel; beyond the tolerance it fails.\n- Often used to close a hole in a surface, then knit into a solid.',
+    'Click the edges that enclose a boundary and a surface is made across it, a new surface body.\n\n- Continuity with the neighboring faces: set a patch-wide default (tangent or contact) or override continuity per edge; tangent requires a single neighboring face on that edge.\n- How far the fill lies from the edges at most, and how many degrees the tangents differ, are shown under the panel; beyond the tolerance it fails.\n- Often used to close holes or corner blends, then knit into a solid.',
 
   'help.fillSurface.keywords': 'fill surface patch hole tangent continuity',
 
@@ -702,7 +702,7 @@ export const help: Translation = {
   'help.flatSurface.summary': 'Patches a flat surface across a closed loop of edges.',
 
   'help.flatSurface.body':
-    'Select a closed loop of edges lying in one plane and a planar face is made across it, a new surface body.\n\n- The edges have to form a loop and all lie in one plane; otherwise the feature fails and says why.\n- The result can be knitted with other surfaces into a solid.',
+    'Select a closed loop of edges lying in one plane, or select a closed sketch directly, to create a planar face as a new surface body.\n\n- Edge loop mode: the edges must form a closed loop in one plane; otherwise the feature fails and says why.\n- Sketch mode: builds planar surface(s) directly from the closed regions of the sketch (including inner holes) without extend/trim workarounds.\n- The result can be knitted with other surfaces into a solid.',
 
   'help.flatSurface.keywords': 'flat surface planar cap close',
 

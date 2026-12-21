@@ -103,9 +103,11 @@ export function parentsOf(feature: Feature, doc: PartDoc): Id[] {
       parents = [...[feature.target, feature.surface].filter((r) => r.name).map((r) => bodyFeature(r.name)), ...(feature.direction.kind === 'vector' ? [] : fromRefs([feature.direction]))];
       break;
     case 'fillSurface':
-    case 'flatSurface':
     case 'extendSurface':
       parents = fromRefs(feature.edges);
+      break;
+    case 'flatSurface':
+      parents = feature.sketch ? [feature.sketch] : fromRefs(feature.edges);
       break;
     case 'draft':
       parents = fromRefs([feature.neutral, ...feature.faces]);

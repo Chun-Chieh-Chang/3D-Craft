@@ -2887,6 +2887,7 @@ class AppStore {
   toggleSurfaceEdge(ref: Ref): void {
     const f = this.editedFeature();
     if (f?.type !== 'fillSurface' && f?.type !== 'flatSurface' && f?.type !== 'extendSurface') return;
+    if (f.type === 'flatSurface' && f.sketch !== undefined) return;
     if (ref.kind !== 'edge') return;
     if (ref.name.includes(`${f.id}:`)) return void this.notify(t('surface.ownFace'), 'error');
     this.setSurfaceEdges(f.edges.some((x) => x.name === ref.name) ? f.edges.filter((x) => x.name !== ref.name) : [...f.edges, ref]);
@@ -2894,8 +2895,12 @@ class AppStore {
 
   setSurfaceEdges(edges: Ref[]): void {
     const f = this.editedFeature();
-    if (f?.type === 'fillSurface') this.execute({ type: 'setFillSurface', featureId: f.id, edges, ...(f.continuity ? { continuity: f.continuity } : {}) });
-    else if (f?.type === 'flatSurface') this.execute({ type: 'setFlatSurface', featureId: f.id, edges });
+    if (f?.type === 'fillSurface') {
+      const def = f.continuity ?? 'tangent';
+      const byName = new Map(f.edges.map((e, i) => [e.name, f.edgeContinuity?.[i] ?? def] as const));
+      const edgeContinuity = f.edgeContinuity ? edges.map((e) => byName.get(e.name) ?? def) : undefined;
+      this.execute({ type: 'setFillSurface', featureId: f.id, edges, ...(f.continuity ? { continuity: f.continuity } : {}), ...(edgeContinuity ? { edgeContinuity } : {}) });
+    } else if (f?.type === 'flatSurface') this.execute({ type: 'setFlatSurface', featureId: f.id, edges });
     else if (f?.type === 'extendSurface') this.execute({ type: 'setExtendSurface', featureId: f.id, edges, distance: f.distance });
   }
 

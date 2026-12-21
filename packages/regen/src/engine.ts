@@ -656,6 +656,8 @@ export class Regenerator {
   private mastersUsed = new Set<string>();
   /** What a derived body takes from its master and the document does not say: its name and whether it is a reference body. */
   private inherited = new Map<Id, { name: string; reference: boolean }>();
+  /** When `knit` closes surface bodies into a solid while preserving `first.id` for persistent refs, records `body.id -> knitFeature.id` for default display naming (ADR 0304). */
+  private solidOrigin = new Map<Id, Id>();
   /** The bodies no feature may change (`BodyProps.locked`, ADR 0236), for the rebuild under way, with the name a message calls each by. */
   private locked = new Map<Id, string>();
   private cosmeticThreads: CosmeticThreadInfo[] = [];
@@ -727,6 +729,7 @@ export class Regenerator {
     this.releasePatterns();
     this.statuses = new Map();
     this.inherited = new Map();
+    this.solidOrigin = new Map();
     this.locked = new Map(Object.entries(doc.bodies).flatMap(([id, p]) => (p.locked ? [[id, p.name ?? doc.features.find((f) => f.id === bodyFeature(id))?.name ?? id] as const] : [])));
     const allLocked = this.locked;
     const lockPositions = new Map(Object.entries(doc.bodies).filter(([, p]) => p.lockedAfter).map(([id, p]) => [id, doc.features.findIndex(f => f.id === p.lockedAfter)]));
@@ -864,7 +867,7 @@ export class Regenerator {
             return done({ status: 'ok' });
           }
           case 'flatSurface': {
-            set = this.advance(set, this.flatSurface(feature, set));
+            set = this.advance(set, this.flatSurface(feature, sketches, set));
             return done({ status: 'ok' });
           }
           case 'extendSurface': {
@@ -1079,7 +1082,8 @@ export class Regenerator {
     const bodies: BodyInfo[] = view
       ? view.parts.map((p, i) => {
           const b = set.list[i]!;
-          const make = resolved.features.find((x) => x.id === bodyFeature(b.id));
+          const originId = !b.surface ? (this.solidOrigin.get(b.id) ?? bodyFeature(b.id)) : bodyFeature(b.id);
+          const make = resolved.features.find((x) => x.id === originId);
           const piece = b.id.includes('#') ? `#${b.id.split('#')[1]}` : '';
           const reference = doc.bodies[b.id]?.reference ?? this.inherited.get(b.id)?.reference ?? false;
           const isMating = !b.surface && !this.locked.has(b.id) && !reference && featureIndex(b.id) > lockedFrom;
@@ -4911,6 +4915,7 @@ export class Regenerator {
     const input = bodies.reduce<ElementNames>((acc, b) => concatNames(acc, b.names), { faces: [], edges: [], vertices: [] });
     this.info = t('surface.knitInfo', { faces: String(topology.faces.length), free: String(r.freeEdges), multiple: String(r.multipleEdges), kind: t(r.solid ? 'surface.knitKindSolid' : 'surface.knitKindShell') });
     const first = bodies[0]!;
+    if (r.solid) this.solidOrigin.set(first.id, f.id);
     const state: BodyState = { id: first.id, shape: r.shape, topology, names: nameElements(r.faceOrigins, topology, { featureId: f.id, input }), by: f.id, ...(r.solid ? {} : { surface: true }) };
     return set.list.flatMap((b) => (b === first ? [state] : bodies.includes(b) ? [] : [b]));
   }
@@ -5011,29 +5016,64 @@ export class Regenerator {
    */
   private fillSurface(f: FillSurfaceFeature, set: Bodies): BodyState[] {
     const { body, indices } = this.edgesOnOneBody(f.edges, set, t('surface.noBodyForFill'));
+    if (f.edgeContinuity !== undefined) {
+      if (f.edgeContinuity.length !== f.edges.length) throw new FeatureError(t('cmd.fillEdgeContinuityLength'));
+      if (f.edgeContinuity.some((c) => c !== 'contact' && c !== 'tangent')) throw new FeatureError(t('cmd.fillEdgeContinuityInvalid'));
+    }
     const contact = f.continuity === 'contact';
-    const support = indices.map((e) => (!contact && body.topology.edges[e]!.faces.length === 1 ? body.topology.edges[e]!.faces[0]! : null));
-    const r = this.kernel.fillSurface(body.shape, indices, support, contact ? 'contact' : 'tangent');
+    let support: (number | null)[];
+    let wantTangent: boolean;
+    if (f.edgeContinuity) {
+      const modeByEdge = new Map<number, { mode: 'contact' | 'tangent'; pos: number }>();
+      for (let k = 0; k < f.edges.length; k++) {
+        const res = resolveRef(f.edges[k]!, body.names, body.topology);
+        if (!res.ok) continue;
+        const mode = f.edgeContinuity[k]!;
+        const prev = modeByEdge.get(res.index);
+        if (prev && prev.mode !== mode) throw new FeatureError(t('surface.fillEdgeContinuityConflict'));
+        if (!prev) modeByEdge.set(res.index, { mode, pos: k });
+      }
+      support = indices.map((e) => {
+        const entry = modeByEdge.get(e)!;
+        if (entry.mode === 'contact') return null;
+        if (body.topology.edges[e]!.faces.length !== 1) throw new FeatureError(t('surface.fillEdgeNoSupport', { n: String(entry.pos + 1) }));
+        return body.topology.edges[e]!.faces[0]!;
+      });
+      wantTangent = support.some((s) => s !== null);
+    } else {
+      support = indices.map((e) => (!contact && body.topology.edges[e]!.faces.length === 1 ? body.topology.edges[e]!.faces[0]! : null));
+      wantTangent = !contact;
+    }
+    const r = this.kernel.fillSurface(body.shape, indices, support, wantTangent ? 'tangent' : 'contact');
     if (r.g0 > SURFACE_TOLERANCE) {
       this.kernel.release(r.shape);
       throw new FeatureError(t('surface.fillGap', { g0: r.g0.toFixed(3), tolerance: String(SURFACE_TOLERANCE) }));
     }
-    if (!contact && r.g1 > FILL_TANGENT_TOLERANCE) {
+    const followed = support.filter((s) => s !== null).length;
+    if (followed > 0 && r.g1 > FILL_TANGENT_TOLERANCE) {
       this.kernel.release(r.shape);
       throw new FeatureError(t('surface.fillTangent', { g1: ((r.g1 * 180) / Math.PI).toFixed(1), tolerance: ((FILL_TANGENT_TOLERANCE * 180) / Math.PI).toFixed(1) }));
     }
-    const followed = support.filter((s) => s !== null).length;
     this.info =
       followed === 0
-        ? t(contact ? 'surface.fillInfoContact' : 'surface.fillNoSupport', { g0: r.g0.toFixed(4) })
-        : t('surface.fillInfo', { g0: r.g0.toFixed(4), g1: ((r.g1 * 180) / Math.PI).toFixed(3) }) + (followed < indices.length ? t('surface.fillPartial', { n: String(indices.length - followed) }) : '');
+        ? t(!wantTangent ? 'surface.fillInfoContact' : 'surface.fillNoSupport', { g0: r.g0.toFixed(4) })
+        : t('surface.fillInfo', { g0: r.g0.toFixed(4), g1: ((r.g1 * 180) / Math.PI).toFixed(3) }) +
+          (!f.edgeContinuity && followed < indices.length ? t('surface.fillPartial', { n: String(indices.length - followed) }) : '');
     const topology = this.kernel.topology(r.shape);
     const names = nameElements([[{ rel: 'generated', kind: 'edge', index: indices[0]! }]], topology, { featureId: f.id, role: 'fill', input: body.names });
     return [...set.list, { id: f.id, shape: r.shape, topology, names, by: f.id, surface: true }];
   }
 
-  /** 「平坦曲面」 (C9.2): a flat face over a closed loop of the edges picked that lie in one plane, as a surface body of its own. */
-  private flatSurface(f: FlatSurfaceFeature, set: Bodies): BodyState[] {
+  /** 「平坦曲面」 (C9.2, ADR 0304): a flat face over a closed loop of edges in one plane, or directly from the closed regions of a sketch, as a surface body of its own. */
+  private flatSurface(f: FlatSurfaceFeature, sketches: RebuildResult['sketches'], set: Bodies): BodyState[] {
+    if (f.sketch !== undefined) {
+      if (f.edges.length > 0) throw new FeatureError(t('cmd.flatSketchAndEdges'));
+      const s = this.profileOf(sketches, f.sketch);
+      const r = this.kernel.flatSurfaceFromSketch(s.frame, s.profiles.regions);
+      const topology = this.kernel.topology(r.shape);
+      const names = nameElements(r.faceOrigins, topology, { featureId: f.id, sketchId: f.sketch, role: 'flat' });
+      return [...set.list, { id: f.id, shape: r.shape, topology, names, by: f.id, surface: true }];
+    }
     const { body, indices } = this.edgesOnOneBody(f.edges, set, t('surface.noBodyForFill'));
     const shape = this.kernel.flatSurface(body.shape, indices);
     const topology = this.kernel.topology(shape);

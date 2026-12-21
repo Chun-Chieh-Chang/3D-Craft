@@ -3,11 +3,11 @@
  * offsetting the side of a cylinder: its areas and volumes are worked out by hand, the names follow the model, and what cannot be done says why.
  */
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { applyCommand, SCHEMA_VERSION, type Feature, type PartDoc, type Ref } from '@3db/model';
+import { applyCommand, parsePart, serializePart, SCHEMA_VERSION, type Feature, type PartDoc, type Ref } from '@3db/model';
 import { PlaneGcsSolver } from '@3db/sketch';
 import { Kernel } from '@3db/kernel';
-import { Regenerator, type RebuildResult } from '@3db/regen';
-import { build, circle, extrude, front, rectangle, sketch, statuses } from '../phase1/builders';
+import { dependencies, Regenerator, type RebuildResult } from '@3db/regen';
+import { build, circle, extrude, front, line, rectangle, sketch, statuses } from '../phase1/builders';
 
 let kernel: Kernel;
 let solver: PlaneGcsSolver;
@@ -66,6 +66,7 @@ describe('flat surface and knit (C9.2, C9.3)', () => {
     const r = rebuild(doc);
     expect(failures(r)).toEqual([]);
     expect(r.bodies.map((b) => [b.id, b.surface])).toEqual([['e1', false], ['os1', false]]);
+    expect(r.bodies[1]!.name).toBe('kn1'); // solid closed by knit adopts the knit feature name while keeping body.id
     expect(kernel.solidCount(r.bodies[1]!.shape)).toBe(1);
     expect(kernel.massProps(r.bodies[1]!.shape).volume).toBeCloseTo(Math.PI * 169 * 20, 4);
     expect(status(r, 'kn1').info).toMatch(/實體/);
@@ -107,6 +108,69 @@ describe('flat surface and knit (C9.2, C9.3)', () => {
     doc = applyCommand(doc, { type: 'setKnit', featureId: 'kn1', bodies: [{ kind: 'body', name: 'os1' }], tolerance: '0.1', solid: false });
     expect(doc.features.find((f) => f.id === 'kn1')).toMatchObject({ tolerance: '0.1', solid: false });
     expect(() => applyCommand(doc, { type: 'setKnit', featureId: 'kn1', bodies: [{ kind: 'edge', name: 'x' }] })).toThrow();
+  });
+
+  it('flatSurface from a closed sketch creates a holed planar surface directly, tracks edits and DAG, and rejects invalid mixes (ADR 0304)', () => {
+    const outer = rectangle('r', 0, 0, 20, 12);
+    const hole = circle('h', 10, 6, 3);
+    const holedSketch = sketch('sk_flat', front, { entities: [...outer.entities, ...hole.entities], constraints: [...outer.constraints, ...hole.constraints] });
+    let doc = build(holedSketch, { id: 'fl1', type: 'flatSurface', name: 'FlatSketch', suppressed: false, edges: [], sketch: 'sk_flat' } as Feature);
+    let r = rebuild(doc);
+    expect(failures(r)).toEqual([]);
+    expect(r.bodies.map((b) => [b.id, b.surface])).toEqual([['fl1', true]]);
+    expect(area(r, 'fl1')).toBeCloseTo(240 - Math.PI * 9, 5);
+    expect(r.body!.names.edges).toHaveLength(r.body!.topology.edges.length);
+    expect(r.body!.names.vertices).toHaveLength(r.body!.topology.vertices.length);
+    expect(dependencies(doc).parents.get('fl1')).toEqual(['sk_flat']);
+    expect(parsePart(serializePart(doc)).schemaVersion).toBe(SCHEMA_VERSION);
+    expect(SCHEMA_VERSION).toBeGreaterThanOrEqual(98);
+
+    // follows sketch dimension edits
+    const sk = doc.features[0]!;
+    const wDim = sk.type === 'sketch' ? sk.constraints.find((c) => c.type === 'distance' && c.value === '20') : undefined;
+    expect(wDim).toBeDefined();
+    doc = applyCommand(doc, { type: 'setDimension', featureId: 'sk_flat', constraintId: wDim!.id, value: '30' });
+    r = rebuild(doc);
+    expect(failures(r)).toEqual([]);
+    expect(area(r, 'fl1')).toBeCloseTo(360 - Math.PI * 9, 5);
+
+    // red-team: mixing sketch + non-empty edges or referencing a later sketch is rejected at command layer
+    expect(() =>
+      applyCommand(doc, { type: 'setFlatSurface', featureId: 'fl1', edges: [{ kind: 'edge', name: 'e' }], sketch: 'sk_flat' }),
+    ).toThrow(/擇一/);
+    expect(() =>
+      applyCommand(doc, { type: 'insertFeature', index: 0, feature: { id: 'fl_early', type: 'flatSurface', name: 'Early', suppressed: false, edges: [], sketch: 'sk_flat' } as Feature }),
+    ).toThrow();
+    // open sketch fails rebuild
+    const openDoc = build(
+      sketch('sk_open', front, line('ol', 0, 0, 10, 0)),
+      { id: 'fl_open', type: 'flatSurface', name: 'OpenFlat', suppressed: false, edges: [], sketch: 'sk_open' } as Feature,
+    );
+    expect(status(rebuild(openDoc), 'fl_open').status).toBe('error');
+  });
+
+  it('knit default display name stays after downstream solid edits, yields to setBody, and leaves open shells unchanged (ADR 0304)', () => {
+    let doc = cylinder();
+    const base = rebuild(doc);
+    doc = insert(doc, flat('fl1', topEdge(base)));
+    doc = insert(doc, flat('fl2', bottomEdge(base)));
+    doc = insert(doc, { id: 'kn1', type: 'knit', name: 'OuterSolid', suppressed: false, bodies: [{ kind: 'body', name: 'os1' }, { kind: 'body', name: 'fl1' }, { kind: 'body', name: 'fl2' }] } as Feature);
+    // open shell keeps original surface name
+    const openDoc = applyCommand(doc, { type: 'setKnit', featureId: 'kn1', bodies: [{ kind: 'body', name: 'os1' }, { kind: 'body', name: 'fl1' }, { kind: 'body', name: 'fl2' }], solid: false });
+    expect(rebuild(openDoc).bodies.find((b) => b.id === 'os1')!.name).toBe('os1');
+
+    // closed solid takes knit name and keeps it after downstream cut
+    const cutDoc = [
+      sketch('s_cut', front, circle('hc', 0, 0, 3)),
+      extrude('x_cut', 's_cut', 'cut', { type: 'blind', depth: '5' }),
+    ].reduce(insert, doc);
+    const rCut = rebuild(cutDoc);
+    expect(failures(rCut)).toEqual([]);
+    expect(rCut.bodies.find((b) => b.id === 'os1')!.name).toBe('OuterSolid');
+
+    // explicit setBody custom name overrides knit default
+    const namedDoc = applyCommand(cutDoc, { type: 'setBody', bodyId: 'os1', name: 'CustomPart' });
+    expect(rebuild(namedDoc).bodies.find((b) => b.id === 'os1')!.name).toBe('CustomPart');
   });
 });
 
@@ -154,6 +218,69 @@ describe('fill surface (C9.2)', () => {
     expect(status(none, 'fi1').status).toBe('error');
     const gone = rebuild(insert(cylinder(), { id: 'fi1', type: 'fillSurface', name: 'fi1', suppressed: false, edges: [{ kind: 'edge', name: 'nope' }] } as Feature));
     expect(status(gone, 'fi1')).toMatchObject({ status: 'error', message: expect.stringContaining('找不到') });
+  });
+
+  it('per-edge continuity mixes tangent (G1) on coplanar flange edges with contact (C0) on vertical walls and refuses invalid inputs (ADR 0304)', () => {
+    // Open box of 3 vertical walls (y=0, y=10, x=10; z in [0, 5]) plus a horizontal flange on the x=0 side (x in [-5, 0], y in [0, 10], z = 5):
+    // The 10×10 top opening at z = 5 has 1 edge touching the horizontal flange (wants G1 tangent) and 3 edges on vertical walls (want C0 contact).
+    const baseDoc = build(
+      sketch('s_box', front, rectangle('rb', 0, 0, 10, 10)),
+      extrude('e_box', 's_box', 'boss', { type: 'blind', depth: '5' }),
+      { id: 'pl_top', type: 'refPlane', name: 'pl_top', suppressed: false, def: { mode: 'offset', plane: front, distance: '5' } } as Feature,
+      sketch('s_flange', on('pl_top'), rectangle('rf', -5, 0, 5, 10)),
+      { id: 'fl_wing', type: 'flatSurface', name: 'fl_wing', suppressed: false, edges: [], sketch: 's_flange' } as Feature,
+    );
+    const pre = rebuild(baseDoc);
+    const boxBody = pre.bodies.find((b) => b.id === 'e_box')!;
+    // Copy the 3 vertical walls (x=10, y=0, y=10) at distance 0 and knit with the horizontal wing
+    const wallFaces: Ref[] = [];
+    for (let j = boxBody.face0; j < boxBody.face0 + boxBody.faces; j++) {
+      const f = pre.body!.topology.faces[j]!;
+      if (f.normal && Math.abs(f.normal[2]) < 1e-6 && f.normal[0] > -0.5) wallFaces.push({ kind: 'face', name: pre.body!.names.faces[j]! });
+    }
+    expect(wallFaces).toHaveLength(3);
+    const shellDoc = [
+      { id: 'os_walls', type: 'offsetSurface', name: 'os_walls', suppressed: false, faces: wallFaces, distance: '0' } as Feature,
+      { id: 'kn_open', type: 'knit', name: 'kn_open', suppressed: false, bodies: [{ kind: 'body', name: 'os_walls' }, { kind: 'body', name: 'fl_wing' }], solid: false } as Feature,
+    ].reduce(insert, baseDoc);
+    const openRes = rebuild(shellDoc);
+    expect(failures(openRes)).toEqual([]);
+    const topLoop = edgesOf(openRes, 'os_walls', (m) => atZ(5)(m) && m[0] >= -1e-6);
+    expect(topLoop).toHaveLength(4);
+    const wingIdx = topLoop.findIndex((ref) => {
+      const idx = openRes.body!.names.edges.indexOf(ref.name);
+      return Math.abs(openRes.body!.topology.edges[idx]!.mid[0]) < 1e-6;
+    });
+    expect(wingIdx).toBeGreaterThanOrEqual(0);
+
+    // All-tangent fails (90° on the 3 vertical walls)
+    const allTan = rebuild(insert(shellDoc, { id: 'fi_bad', type: 'fillSurface', name: 'fi_bad', suppressed: false, edges: topLoop } as Feature));
+    expect(status(allTan, 'fi_bad').status).toBe('error');
+
+    // Mixed per-edge continuity (tangent on wing edge, contact on 3 vertical walls) succeeds with ~0° G1 and exact area 100
+    const edgeContinuity = topLoop.map((_, i) => (i === wingIdx ? ('tangent' as const) : ('contact' as const)));
+    const mixedDoc = insert(shellDoc, { id: 'fi_mix', type: 'fillSurface', name: 'fi_mix', suppressed: false, edges: topLoop, edgeContinuity } as Feature);
+    const mixRes = rebuild(mixedDoc);
+    expect(failures(mixRes)).toEqual([]);
+    expect(area(mixRes, 'fi_mix')).toBeCloseTo(100, 3);
+    expect(status(mixRes, 'fi_mix').info).toMatch(/切線差 0\.000°/);
+    expect(parsePart(serializePart(mixedDoc)).features.find((x) => x.id === 'fi_mix')).toMatchObject({ edgeContinuity });
+
+    // Red-team: length mismatch & invalid value rejected at command layer
+    expect(() => applyCommand(mixedDoc, { type: 'setFillSurface', featureId: 'fi_mix', edges: topLoop, edgeContinuity: ['contact'] })).toThrow(/長度/);
+    expect(() => applyCommand(mixedDoc, { type: 'setFillSurface', featureId: 'fi_mix', edges: topLoop, edgeContinuity: ['contact', 'bad' as never, 'contact', 'contact'] })).toThrow(/contact/);
+
+    // Red-team: explicitly requesting 'tangent' on a solid edge (2 adjacent faces) refuses instead of silently downgrading
+    const solidTop = edgesOf(openRes, 'e_box', (m) => atZ(5)(m));
+    const noSupportDoc = insert(shellDoc, {
+      id: 'fi_nosup',
+      type: 'fillSurface',
+      name: 'fi_nosup',
+      suppressed: false,
+      edges: solidTop,
+      edgeContinuity: solidTop.map(() => 'tangent' as const),
+    } as Feature);
+    expect(status(rebuild(noSupportDoc), 'fi_nosup')).toMatchObject({ status: 'error', message: expect.stringContaining('沒有單一相鄰面') });
   });
 });
 
