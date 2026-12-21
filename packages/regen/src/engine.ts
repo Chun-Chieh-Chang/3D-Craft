@@ -2070,8 +2070,12 @@ export class Regenerator {
     const fadeTurnsIn = f.fadeTurnsIn ? evalNumber(f.fadeTurnsIn) : 0;
     const fadeTurnsOut = f.fadeTurnsOut ? evalNumber(f.fadeTurnsOut) : 0;
 
-    const from = f.reverse ? zc - length : zc;
-    const to = f.reverse ? zc : zc + length;
+    // Cutting threads need the cutter to run one full lead past each requested end. This leaves
+    // a complete runout in the material and avoids a square, partially engaged thread edge.
+    // Boss threads keep the requested length exactly.
+    const cutOverrun = op === 'cut' ? pitch * starts : 0;
+    const from = f.reverse ? zc - length - cutOverrun : zc - cutOverrun;
+    const to = f.reverse ? zc + cutOverrun : zc + length + cutOverrun;
 
     const spec: ThreadSpec = {
       axis: { origin: O, dir: Z },

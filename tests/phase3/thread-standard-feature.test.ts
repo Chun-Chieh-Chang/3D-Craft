@@ -21,6 +21,33 @@ const failures = (r: RebuildResult) => statuses(r).filter((s) => !s.endsWith('=o
 const volume = (r: RebuildResult) => r.bodies.reduce((v, b) => v + kernel.massProps(b.shape).volume, 0);
 
 describe('Standard Thread Feature Integration (T-8 & D1 Stage 2)', () => {
+  it('gives cut threads one full lead of real cutter travel beyond each requested end, while boss keeps its length', () => {
+    const shaftSketch = sketch('sk_overrun', front, circle('c1', 0, 0, 3.0));
+    const shaftExtrude = extrude('ex_overrun', 'sk_overrun', 'boss', { type: 'blind', depth: '30' });
+    const base: ThreadFeature = {
+      id: 'th_overrun', type: 'thread', name: 'th_overrun', suppressed: false,
+      profileMode: 'standard', standardDesignation: 'M6', standardTarget: 'external',
+      axis: { kind: 'face', name: 'ex_overrun:side:sk_overrun.c1' }, op: 'cut', hand: 'right', length: '12',
+    };
+    const originalThread = kernel.thread.bind(kernel);
+    const travelled: number[] = [];
+    kernel.thread = ((frame, regions, spec) => {
+      travelled.push(spec.to - spec.from);
+      return originalThread(frame, regions, spec);
+    }) as Kernel['thread'];
+    try {
+      const cutResult = rebuild(build(shaftSketch, shaftExtrude, base));
+      expect(failures(cutResult)).toEqual([]);
+      expect(travelled.at(-1)).toBeCloseTo(14, 10); // M6 lead 1 mm: 12 + 1 at either end
+
+      const bossResult = rebuild(build(shaftSketch, shaftExtrude, { ...base, id: 'th_boss_length', op: 'boss' }));
+      expect(failures(bossResult)).toEqual([]);
+      expect(travelled.at(-1)).toBeCloseTo(12, 10);
+    } finally {
+      kernel.thread = originalThread;
+    }
+  });
+
   it('regenerates ISO Metric M6 external thread cut on cylinder shaft with fade transitions', () => {
     // 1. Shaft cylinder: OD = 6.0mm (r = 3.0), length = 20mm
     const shaftSketch = sketch('sk_shaft', front, circle('c1', 0, 0, 3.0));
