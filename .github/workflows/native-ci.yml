@@ -14,12 +14,14 @@ on:
       - 'native/**'
       - 'scripts/setup-native-deps.mjs'
       - 'apps/desktop/src-tauri/src/craft.rs'
+      - 'apps/desktop/src-tauri/src/craft_shared.rs'
       - '.github/workflows/native-ci.yml'
   pull_request:
     paths:
       - 'native/**'
       - 'scripts/setup-native-deps.mjs'
       - 'apps/desktop/src-tauri/src/craft.rs'
+      - 'apps/desktop/src-tauri/src/craft_shared.rs'
       - '.github/workflows/native-ci.yml'
   workflow_dispatch:
     inputs:

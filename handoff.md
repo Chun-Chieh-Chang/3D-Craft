@@ -16,10 +16,11 @@
   3. GitHub `Repository integrity`：Windows、Ubuntu、macOS 三平台通過、`deploy-pages` 通過。macOS 第一次是 GitHub 沒分配到 runner（job 被取消、一步都沒跑），重跑後通過。`full-suite` 與 `section-offset-cost` 是**跳過**（不是通過），Native CI 也沒有被這次推送觸發。
   4. **完整 `npm test`：未完成判定。** 在同步工作樹對 `9d8bb06d` 啟動後，結果出來前已見 1 項紅燈：`tests/phase8/recognize-shared-blend-rebuild.test.ts` 的 window-rounds fuzz seed 88（「同樣指令、同樣實體、較少重建」，約 29 秒後失敗）。AGENTS.md 2026-11-26 記過這個種子在 CI 上會變動。**尚未判定是否由這次同步引入，也不得標為「既有」**（AGENTS.md §3.6）：接手後先單獨重跑該檔，再在同步前的 `0bf15fa` 乾淨 worktree 重跑同一檔，結果相同才算既有；否則追到引入它的提交並修掉。
 - **2026-12-22 更新（取代上面第 4 項的待辦）**：seed 88 在 `3bb6c5f` 單檔、`0bf15fa` 單檔、`3bb6c5f` 完整 `npm test` 三次皆通過，**未能重現、根因未查明**，再出現時須保留完整失敗訊息再追。完整 `npm test`：7249 通過、1 失敗、30 跳過；失敗項 `packages/io/test/names.test.ts` 是改名提交 `a0aeaa2` 漏改測試，期望值已修正（單檔 4／4），修正後未重跑完整測試。詳見 `DEV_LOG.md` 2026-12-22。
-- **2026-12-22 更新：真實殼層量測已完成，M1 `< 8 ms` 未通過**（取代第 1、3 節「尚未取得數據／本機阻塞」的敘述）。`echoBlobs` 4.8 MB 中位數 113～147 ms（debug、release 各 3 次），小呼叫約 2 ms；殼層啟動卡死未再出現。詳見 `DEV_LOG.md` 2026-12-22。
+- **2026-12-22 更新：M1 `< 8 ms` 已通過**（取代第 1、3 節「尚未取得數據／本機阻塞」的敘述）。共享緩衝區已接入產品（[ADR 1000](docs/adr/1000-shared-buffers-page-to-worker.md)），release 真實殼層 4.8 MB 往返中位數 5.3～5.5 ms（接入前 113～147 ms）。驗收指令 `node scripts/verify-shared-buffers.mjs`，需先開 dev server 並建好 release 殼層與 worker。**Windows 省電排程下為 8.3～8.4 ms，不達標**；是否讓程式退出省電模式待使用者決定。原生路由仍預設關閉。詳見 `DEV_LOG.md` 2026-12-22。
+- **2026-12-22 完整回歸**：完整 `npm test`（2026-12-22，未提交時的本次程式碼，4 個 worker）：636 個測試檔全部通過，**7261 項通過、0 失敗、30 跳過**（跳過的不算通過）。以可接續的執行器 `node out/dashboard/run-tests.mjs` 執行（逐檔落盤，未納入版本庫）：前 3 個檔完成後刻意中斷再接續，其餘 633 個檔接續後約 57 分鐘跑完，期間程式碼指紋未變。
 - **接手後建議順序**：
-  1. 大框瓶頸已定位：約 95% 在 WebView2 ↔ Tauri（上傳約 75 ms、回傳推得約 65 ms），host ↔ worker 約 8 ms，只換管道為共享記憶體無法達標。加大 `wry` 讀取緩衝區的對照組**無改善，此路排除**。WebView2 共享緩衝區探針**有效**：經真實 worker 的完整往返由約 120 ms 降到約 17 ms，仍未達 `< 8 ms`（剩餘主要是 host ↔ worker 管道約 8 ms 與編解碼複製）。使用者選擇續壓到 8 ms；**worker 直接映射同一塊緩衝區的探針已達中位數 5.3～6.9 ms**（P95 5.9～9.0 ms）。下一步是接入產品（熱替換重新映射、頁面重載、並行、超量退回、非 Windows），再以 `measure-desktop-e2e.mjs` 驗收；產品目前仍約 120 ms，M1 未通過；
-  2. 依第 3 節繼續 M1 驗收與 M2；M2 開工前的三項前提見 [docs/3d-craft-roadmap.md](docs/3d-craft-roadmap.md) §7。
+  1. M2 開工前先把資料通道與 stdout 分開（共享緩衝區的長度仍經 stdout 傳送，這項前提**尚未**完成），再處理讀檔 worker 的低權限與 fuzz。
+  2. 其餘 M2 開工前提見 [docs/3d-craft-roadmap.md](docs/3d-craft-roadmap.md) §7。
 - **在其他電腦重現驗證的注意事項**：
   - `verify:ui` 預設佔用 `5391`、`9333`、`5393` 三個埠，若已有別的 dev server 佔用 `5391`，harness 會誤用它並讓一批腳本瞬間失敗卻仍以 exit 0 結束；用 `VERIFY_UI_ORIGIN`、`VERIFY_UI_DEBUG_PORT`、`VERIFY_UI_SAMPLES_PORT` 改用自己的埠，並確認結果行數是 305。
   - 在 worktree 裡不要搬動已 `npm ci` 的資料夾：`node_modules/@3db/*` 的連結存絕對路徑，搬動後會解析到別的目錄，型別檢查會出現兩份不同的 `Kernel`。需要搬動就重建連結，或重新 `npm ci`。

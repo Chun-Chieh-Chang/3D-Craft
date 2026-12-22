@@ -837,18 +837,22 @@ fn wait_until_pid_gone(pid: u32, timeout_ms: u64) -> bool {
 
 #[cfg(windows)]
 fn process_exists_windows(pid: u32) -> bool {
-    // OpenProcess with no rights: fails with ERROR_INVALID_PARAMETER if the process is gone.
+    // Opening it is not enough: a process that has exited can still be opened for as long as any other
+    // program holds a handle to it (seen for 1.6 s here). Its handle is signalled once it has exited.
     unsafe extern "system" {
         fn OpenProcess(desired_access: u32, inherit_handle: i32, process_id: u32) -> isize;
+        fn WaitForSingleObject(handle: isize, milliseconds: u32) -> u32;
         fn CloseHandle(handle: isize) -> i32;
     }
     unsafe {
-        const PROCESS_QUERY_LIMITED_INFORMATION: u32 = 0x1000;
-        let handle = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid);
+        const SYNCHRONIZE: u32 = 0x0010_0000;
+        const WAIT_TIMEOUT: u32 = 258;
+        let handle = OpenProcess(SYNCHRONIZE, 0, pid);
         if handle == 0 {
             return false;
         }
+        let running = WaitForSingleObject(handle, 0) == WAIT_TIMEOUT;
         CloseHandle(handle);
-        true
+        running
     }
 }

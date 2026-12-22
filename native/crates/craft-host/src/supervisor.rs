@@ -28,11 +28,14 @@ use std::sync::{Arc, Mutex, MutexGuard, TryLockError};
 use std::thread;
 use std::time::{Duration, Instant};
 
-use craft_protocol::frame::{as_blob_ref, blob_ref, DType, OwnedBlob};
-use craft_protocol::rpc::{method, RpcError, RpcProgress, RpcResponse};
+use craft_protocol::frame::{
+    self, as_blob_ref, blob_ref, decode_shared, DType, OwnedBlob, FLAG_ERROR, FLAG_RESPONSE,
+};
+use craft_protocol::rpc::{method, RpcError, RpcProgress, RpcRequest, RpcResponse};
 
 use crate::job_object::JobGuard;
 use crate::pipe_shm::{init_worker, RpcOutcome, WorkerChannel, WorkerKiller};
+use crate::shared::{SharedBuffers, SharedOutcome, SharedReply};
 
 /// Default high-water growth limit: 512 MiB (roadmap §2.3). Injectable for tests.
 pub const DEFAULT_HEAP_GROWTH_LIMIT: u64 = 512 * 1024 * 1024;
@@ -96,6 +99,9 @@ struct WorkerSlot {
     base: AtomicU64,
     /// Session version this worker has been synced to.
     synced_version: AtomicU64,
+    /// Epoch of the shared buffers this worker has mapped (0: none). A fresh worker maps them on its
+    /// first shared call, so a hot-swap or a crash needs no extra step.
+    mapped_epoch: AtomicU64,
     /// Set when the slot is retired, crashed or cancelled.
     dead: AtomicBool,
     /// Set when the process was killed on purpose (`cancel_job` / `cancel_active`).
@@ -193,6 +199,10 @@ struct Shared {
     worker_exe: PathBuf,
     heap_growth_limit: u64,
     state: Mutex<Inner>,
+    /// The current page load's shared buffers.
+    buffers: Mutex<Option<Arc<SharedBuffers>>>,
+    /// Held for one whole shared call: there is a single pair of buffers.
+    exchange: Mutex<()>,
     _job: JobGuard,
 }
 
@@ -248,6 +258,8 @@ impl Supervisor {
                     swap_suspended: false,
                     shutting_down: false,
                 }),
+                buffers: Mutex::new(None),
+                exchange: Mutex::new(()),
                 _job: job,
             }),
         })
@@ -300,6 +312,27 @@ impl Supervisor {
     ) -> io::Result<RoutedReply> {
         self.shared
             .invoke_with_progress(method_name, args, request_blobs, on_progress)
+    }
+
+    /// Use these buffers for shared calls from now on. The previous ones are released as soon as no
+    /// call is using them.
+    pub fn set_shared_buffers(&self, buffers: SharedBuffers) -> io::Result<()> {
+        let previous = self.shared.lock_buffers()?.replace(Arc::new(buffers));
+        drop(previous); // outside the lock: this may run `on_release`
+        Ok(())
+    }
+
+    /// Run the `len`-byte request frame the page wrote into the shared buffers `epoch`.
+    ///
+    /// `Err` means the request was **not executed**, so the caller may send it another way. Once it
+    /// may have run, every outcome (a dead worker included) is a reply frame.
+    pub fn invoke_shared(
+        &self,
+        epoch: u64,
+        len: usize,
+        on_progress: &mut dyn FnMut(u64, RpcProgress),
+    ) -> io::Result<SharedOutcome> {
+        self.shared.invoke_shared(epoch, len, on_progress)
     }
 
     /// Cancel the persistent worker's current process (OCCT cannot be interrupted). Does not take
@@ -412,11 +445,159 @@ impl Drop for Supervisor {
     }
 }
 
+/// An error reply as a complete frame.
+fn error_frame(id: u64, error: RpcError) -> io::Result<Vec<u8>> {
+    frame::to_value(&RpcResponse::err(id, error))
+        .and_then(|meta| frame::encode(&meta, &[], FLAG_RESPONSE | FLAG_ERROR))
+        .map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e.to_string()))
+}
+
 impl Shared {
     fn lock_state(&self) -> io::Result<MutexGuard<'_, Inner>> {
         self.state
             .lock()
             .map_err(|_| io::Error::other("supervisor lock poisoned"))
+    }
+
+    fn lock_buffers(&self) -> io::Result<MutexGuard<'_, Option<Arc<SharedBuffers>>>> {
+        self.buffers
+            .lock()
+            .map_err(|_| io::Error::other("shared buffer lock poisoned"))
+    }
+
+    /// The active worker with `buffers` mapped. A worker that turns out to be dead here has not been
+    /// given the request yet, so it is replaced and the mapping is tried once more.
+    fn slot_with_buffers(self: &Arc<Self>, buffers: &SharedBuffers) -> io::Result<Arc<WorkerSlot>> {
+        let mut retried = false;
+        loop {
+            self.ensure_started()?;
+            let slot = self.active_slot()?;
+            if slot.mapped_epoch.load(Ordering::SeqCst) == buffers.epoch() {
+                return Ok(slot);
+            }
+            let mapped = buffers
+                .duplicate_into(slot.pid)
+                .and_then(|(request, reply)| {
+                    let args = [request, reply, buffers.capacity() as u64, buffers.epoch()]
+                        .map(rmpv::Value::from)
+                        .to_vec();
+                    slot.call(method::MAP_SHARED, args, &[], &mut |_| {})
+                });
+            match mapped {
+                Ok(outcome) => {
+                    expect_ok(outcome, "map shared buffers")?;
+                    slot.mapped_epoch.store(buffers.epoch(), Ordering::SeqCst);
+                    return Ok(slot);
+                }
+                Err(e) if retried => return Err(e),
+                Err(_) => {
+                    retried = true;
+                    self.replace_after_failure(&slot);
+                }
+            }
+        }
+    }
+
+    fn invoke_shared(
+        self: &Arc<Self>,
+        epoch: u64,
+        len: usize,
+        on_progress: &mut dyn FnMut(u64, RpcProgress),
+    ) -> io::Result<SharedOutcome> {
+        let _exchange = self
+            .exchange
+            .lock()
+            .map_err(|_| io::Error::other("shared exchange lock poisoned"))?;
+        let refuse = |message: String| io::Error::new(io::ErrorKind::InvalidInput, message);
+        let buffers = self
+            .lock_buffers()?
+            .clone()
+            .filter(|b| b.epoch() == epoch)
+            .ok_or_else(|| refuse(format!("shared buffers {epoch} are not current")))?;
+        let bytes = buffers.request(len).ok_or_else(|| {
+            refuse(format!(
+                "request of {len} bytes exceeds the shared buffer ({})",
+                buffers.capacity()
+            ))
+        })?;
+        let slot = self.slot_with_buffers(&buffers)?;
+
+        // The host needs the page's id, and what a session call carries, to mirror it. A frame it
+        // cannot read is left for the worker to refuse with a proper reply.
+        let mut page_id = 0;
+        let mut session_call = None;
+        if let Ok(decoded) = decode_shared(bytes) {
+            if let Ok(request) = frame::from_value::<RpcRequest>(&decoded.metadata) {
+                page_id = request.id;
+                if is_session_method(&request.method) {
+                    let blobs: Vec<OwnedBlob> =
+                        decoded.blobs.iter().map(OwnedBlob::from_blob).collect();
+                    session_call = Some((request.method, request.args, blobs));
+                }
+            }
+        }
+
+        let args = vec![rmpv::Value::from(len as u64), rmpv::Value::from(epoch)];
+        let outcome = slot.call(method::CALL_SHARED, args, &[], &mut |p| {
+            on_progress(page_id, p)
+        });
+        let mut outcome = match outcome {
+            Ok(outcome) => outcome,
+            Err(e) => {
+                let error = self.worker_lost(&slot, &e);
+                let reply = SharedReply::Inline(error_frame(page_id, error)?);
+                return Ok(SharedOutcome {
+                    reply,
+                    swap_exhausted: false,
+                });
+            }
+        };
+        if let Some(error) = outcome.error() {
+            return Err(io::Error::other(error.message.clone())); // refused before running
+        }
+        let (written, is_error) = match &outcome.response.result {
+            Some(rmpv::Value::Array(items)) => (
+                items.first().and_then(rmpv::Value::as_u64),
+                items.get(1).and_then(rmpv::Value::as_bool),
+            ),
+            _ => (None, None),
+        };
+        let reply = match (written, outcome.blobs.pop()) {
+            (Some(0), Some(blob)) => SharedReply::Inline(blob.data),
+            (Some(n), None) if n > 0 && n <= buffers.capacity() as u64 => {
+                SharedReply::InBuffer(n as usize)
+            }
+            // It ran, so this must not look like "not executed".
+            _ => SharedReply::Inline(error_frame(
+                page_id,
+                RpcError::crash("malformed shared reply from the worker"),
+            )?),
+        };
+        let mut swap_exhausted = false;
+        if is_error == Some(false) {
+            if let Some((method_name, args, blobs)) = session_call {
+                self.mirror_session(&slot, &method_name, &args, &blobs);
+            }
+            swap_exhausted = matches!(
+                self.maybe_schedule_swap(&slot),
+                SwapDecision::BudgetExhausted
+            );
+        }
+        Ok(SharedOutcome {
+            reply,
+            swap_exhausted,
+        })
+    }
+
+    /// Replace a worker that died during a call and describe what happened to that call.
+    fn worker_lost(self: &Arc<Self>, slot: &Arc<WorkerSlot>, e: &io::Error) -> RpcError {
+        let cancelled = slot.cancelled.load(Ordering::SeqCst);
+        self.replace_after_failure(slot);
+        if cancelled {
+            RpcError::crash(format!("worker cancelled: {e}")).with_code("cancelled")
+        } else {
+            RpcError::crash(format!("worker exited: {e}"))
+        }
     }
 
     fn active_slot(&self) -> io::Result<Arc<WorkerSlot>> {
@@ -461,6 +642,7 @@ impl Shared {
             memory: AtomicU64::new(base),
             base: AtomicU64::new(base),
             synced_version: AtomicU64::new(0),
+            mapped_epoch: AtomicU64::new(0),
             dead: AtomicBool::new(false),
             cancelled: AtomicBool::new(false),
         }))
@@ -524,13 +706,7 @@ impl Shared {
                 Ok(reply)
             }
             Err(e) => {
-                let cancelled = slot.cancelled.load(Ordering::SeqCst);
-                self.replace_after_failure(&slot);
-                let err = if cancelled {
-                    RpcError::crash(format!("worker cancelled: {e}")).with_code("cancelled")
-                } else {
-                    RpcError::crash(format!("worker exited: {e}"))
-                };
+                let err = self.worker_lost(&slot, &e);
                 Ok(RoutedReply::error(RpcResponse::err(0, err)))
             }
         }

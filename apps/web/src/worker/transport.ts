@@ -9,7 +9,8 @@
  *    acceptance: the four session methods are **dual-written** to both engines and the page always
  *    receives the WASM answer.
  *  - **Native** — the Tauri v2 `craft-host` supervisor + `craft-worker.exe`, reached through the
- *    raw binary `craft_invoke` command (a `CraftFrame` in, a `CraftFrame` out).
+ *    raw binary `craft_invoke` command (a `CraftFrame` in, a `CraftFrame` out), or for large frames
+ *    through shared memory (`nativeExchange.ts`, ADR 1000).
  *
  * Fail-safe (review §4 rule 4, decision Q3): any native failure switches native routing off for
  * the rest of the run, reports it once through `onNativeUnavailable`, and every call falls back
@@ -21,13 +22,11 @@
 
 import * as Comlink from 'comlink';
 import type { KernelApi } from './protocol';
-import { FLAG_ERROR, FLAG_RESPONSE, blobOf, blobRef, decodeFrame, encodeFrame, DType, type BlobInput } from './frame';
+import { FLAG_ERROR, FLAG_RESPONSE, blobOf, blobRef, decodeFrame, DType, type BlobInput } from './frame';
+import { exchange, type TauriInvoke } from './nativeExchange';
 
 /** Master switch for native routing. Flip to `true` only after M1b acceptance (roadmap §4 M1b). */
 export const NATIVE_ROUTING_ENABLED = false;
-
-/** The minimal Tauri raw binary invoke surface we depend on (present as `globalThis.__TAURI_INTERNALS__`). */
-type TauriInvoke = (cmd: string, args?: unknown, options?: { headers: Record<string, string> }) => Promise<unknown>;
 
 function tauriInvoke(): TauriInvoke | null {
   const t = (globalThis as unknown as { __TAURI_INTERNALS__?: { invoke?: TauriInvoke } }).__TAURI_INTERNALS__;
@@ -58,7 +57,7 @@ function rpcError(name: string, message: string, code?: string, params?: unknown
   return e;
 }
 
-interface RpcReply {
+export interface RpcReply {
   result: unknown;
   blobs: Uint8Array[];
 }
@@ -70,13 +69,10 @@ function metaGet(meta: unknown, key: string): unknown {
   return undefined;
 }
 
-/** Encode one request as a `CraftFrame`, invoke it through Tauri, and decode the reply frame. */
+/** Send one request as a `CraftFrame` to the native worker and decode the reply frame. */
 async function nativeCall(invoke: TauriInvoke, id: number, method: string, args: unknown[], blobs: BlobInput[]): Promise<RpcReply> {
   const request = { id, method, args };
-  const frame = encodeFrame(request, blobs, 0);
-  // Pass the frame as the raw request body; Tauri returns the reply frame as an ArrayBuffer.
-  const answer = (await invoke('craft_invoke', frame)) as ArrayBuffer | Uint8Array;
-  const decoded = decodeFrame(answer);
+  const decoded = decodeFrame(await exchange(invoke, request, blobs));
   if ((decoded.flags & FLAG_RESPONSE) === 0) throw rpcError('ProtocolError', 'reply frame is not marked as a response');
   const meta = decoded.metadata;
   const replyId = metaGet(meta, 'id');
@@ -233,6 +229,14 @@ export class EngineTransport {
     });
   }
 
+  /** The native engine's answer for one call, with the raw blobs it returned. No routing and no fallback. */
+  async callNative(method: string, args: unknown[]): Promise<RpcReply> {
+    const invoke = tauriInvoke();
+    if (!invoke) throw new Error('the native bridge is not present');
+    const { args: metaArgs, blobs } = encodeNativeArgs(method, args);
+    return nativeCall(invoke, this.nextId++, method, metaArgs, blobs);
+  }
+
   /**
    * Route one method call: dual-written session methods go to both engines (WASM answer returned),
    * other native methods go to native, everything else to WASM. Any native failure switches native
@@ -240,10 +244,7 @@ export class EngineTransport {
    */
   async call(method: string, args: unknown[]): Promise<unknown> {
     if (!this.routesNative(method)) return this.callWasm(method, args);
-    const invoke = tauriInvoke()!;
-    const id = this.nextId++;
-    const { args: metaArgs, blobs } = encodeNativeArgs(method, args);
-    const nativePromise = nativeCall(invoke, id, method, metaArgs, blobs).then((r) => r.result);
+    const nativePromise = this.callNative(method, args).then((r) => r.result);
 
     if (DUAL_WRITE_METHODS.has(method)) {
       const wasmPromise = this.callWasm(method, args);

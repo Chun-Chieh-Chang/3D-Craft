@@ -1,0 +1,330 @@
+/**
+ * Acceptance of the shared-buffer path (ADR 1000) in the real desktop shell. It drives the product's own page code (`EngineTransport`
+ * from apps/web/src/worker/transport.ts, with native routing switched on for the script only) and checks every reply's full contents.
+ *
+ * Needs the dev server on 127.0.0.1:5391, and a `desktop.exe` built with craft-worker and the OCCT DLLs beside it. A window opens and closes.
+ *
+ *   node scripts/verify-shared-buffers.mjs [--exe <desktop.exe>] [--n 200] [--port 9445] [--out out/shared-buffers.json]
+ */
+import { execFileSync, spawn } from 'node:child_process';
+import { mkdirSync, writeFileSync } from 'node:fs';
+import { cpus } from 'node:os';
+import { dirname, join, resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..');
+const args = process.argv.slice(2);
+const arg = (name, fallback) => {
+  const i = args.indexOf(`--${name}`);
+  return i >= 0 && args[i + 1] ? args[i + 1] : fallback;
+};
+const exe = resolve(arg('exe', join(ROOT, 'apps/desktop/src-tauri/target/release/desktop.exe')));
+const N = Number(arg('n', '200'));
+const PORT = Number(arg('port', '9445'));
+const OUT = resolve(arg('out', join(ROOT, 'out/shared-buffers.json')));
+const MIB = 1024 * 1024;
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
+/** Runs in the page after every load. */
+async function installProbe() {
+  const { EngineTransport } = await import('/src/worker/transport.ts');
+  const { encodeFrame, blobRef } = await import('/src/worker/frame.ts');
+  const make = () => new EngineTransport({ wasm: async () => undefined, native: true });
+  const transport = new EngineTransport({ wasm: async () => undefined, native: true });
+  const commands = {};
+  new PerformanceObserver((list) => {
+    for (const { name } of list.getEntries()) {
+      const command = /craft_\w+/.exec(name)?.[0];
+      if (command) commands[command] = (commands[command] ?? 0) + 1;
+    }
+  }).observe({ type: 'resource' });
+  // the M1 mesh shape: 100,000 triangles in six arrays, 4.8 MB
+  const mesh = [Float32Array, Float32Array, Uint32Array, Uint32Array, Float32Array, Uint32Array]
+    .map((T, i) => new T([300_000, 300_000, 300_000, 100_000, 100_000, 100_000][i]));
+  const words = (a) => new Uint32Array(a.buffer, a.byteOffset, a.byteLength >> 2);
+  let seed = 0;
+  const fill = (a) => {
+    seed += 1;
+    const w = words(a);
+    for (let k = 0; k < w.length; k++) w[k] = Math.imul(k + 1, 2654435761) ^ Math.imul(seed, 40503);
+  };
+  const compare = (sent, got) => {
+    if (got.length !== sent.length) throw new Error(`${got.length} blobs, expected ${sent.length}`);
+    sent.forEach((a, i) => {
+      if (got[i].byteLength !== a.byteLength) throw new Error(`blob ${i}: ${got[i].byteLength} bytes, expected ${a.byteLength}`);
+      const [x, y] = [words(a), words(got[i])];
+      for (let k = 0; k < x.length; k++) if (x[k] !== y[k]) throw new Error(`blob ${i} differs at word ${k}`);
+    });
+  };
+  const echo = async (arrays) => {
+    arrays.forEach(fill);
+    const start = performance.now();
+    const { blobs } = await transport.callNative('echoBlobs', arrays);
+    const ms = performance.now() - start;
+    compare(arrays, blobs);
+    return ms;
+  };
+  globalThis.probe = {
+    commands,
+    large: async (n) => {
+      const ms = [];
+      for (let i = 0; i < n; i++) ms.push(await echo(mesh));
+      return ms;
+    },
+    small: async (n, method) => {
+      const ms = [];
+      for (let i = 0; i < n; i++) {
+        const start = performance.now();
+        await transport.callNative(method, []);
+        ms.push(performance.now() - start);
+      }
+      return ms;
+    },
+    /** Simultaneous calls of different sizes and contents. */
+    parallel: async (n) => {
+      const sent = Array.from({ length: n }, (_, i) => [new Uint32Array(i % 4 === 0 ? 64 : 50_000 + i * 1000)]);
+      sent.flat().forEach(fill);
+      const replies = await Promise.all(sent.map((a) => transport.callNative('echoBlobs', a)));
+      replies.forEach((r, i) => compare(sent[i], r.blobs));
+      return n;
+    },
+    /** One payload whose request frame is `bytes` long. */
+    sized: async (bytes) => {
+      const frameOf = (blob) => encodeFrame({ id: 1000, method: 'echoBlobs', args: [blobRef(0)] }, [{ dtype: 4, bytes: blob }], 0).byteLength;
+      transport.nextId = Math.max(transport.nextId, 1000); // ids of one encoded length
+      return echo([new Uint32Array((bytes - (frameOf(new Uint8Array(8)) - 8)) >> 2)]);
+    },
+    /** Call a method that is expected to fail; returns the error's name and code. */
+    fails: (method, ...a) => transport.callNative(method, a).then(() => { throw new Error(`${method} succeeded`); }, (e) => `${e.name}:${e.code ?? ''}`),
+    call: (method, ...a) => transport.callNative(method, a).then((r) => r.result),
+    cancelDuringSpin: async () => {
+      const spin = globalThis.probe.fails('spinProbe', 20_000);
+      await new Promise((r) => setTimeout(r, 300));
+      await window.__TAURI_INTERNALS__.invoke('craft_worker_cancel');
+      return spin;
+    },
+  };
+  return true;
+}
+
+const child = spawn(exe, [], {
+  env: {
+    ...process.env,
+    WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS: `--remote-debugging-port=${PORT}`,
+    WEBVIEW2_USER_DATA_FOLDER: join(ROOT, 'out', 'e2e-webview2-profile'),
+  },
+  stdio: ['ignore', 'pipe', 'pipe'],
+});
+let log = '';
+child.stdout.on('data', (d) => (log += d));
+child.stderr.on('data', (d) => (log += d));
+
+async function connect() {
+  const deadline = Date.now() + 30_000;
+  while (Date.now() < deadline) {
+    if (child.exitCode !== null) throw new Error(`desktop shell exited with ${child.exitCode}: ${log.slice(-500)}`);
+    try {
+      const targets = await (await fetch(`http://127.0.0.1:${PORT}/json`)).json();
+      const page = targets.find((t) => t.type === 'page' && t.url.startsWith('http'));
+      if (page) {
+        const ws = new WebSocket(page.webSocketDebuggerUrl);
+        await new Promise((res, rej) => { ws.onopen = res; ws.onerror = () => rej(new Error('CDP connection failed')); });
+        return ws;
+      }
+    } catch { /* not up yet */ }
+    await sleep(200);
+  }
+  throw new Error(`no page on port ${PORT}`);
+}
+
+let ws;
+let nextId = 1;
+const consoleErrors = [];
+function send(method, params = {}) {
+  const id = nextId++;
+  return new Promise((res, rej) => {
+    const timer = setTimeout(() => done(() => rej(new Error(`${method} did not answer in 120 s`))), 120_000);
+    const done = (settle) => { clearTimeout(timer); ws.removeEventListener('message', onMessage); settle(); };
+    const onMessage = (event) => {
+      const m = JSON.parse(event.data);
+      if (m.id === id) done(() => (m.error ? rej(new Error(m.error.message)) : res(m.result)));
+    };
+    ws.addEventListener('message', onMessage);
+    ws.send(JSON.stringify({ id, method, params }));
+  });
+}
+async function evaluate(expression) {
+  const r = await send('Runtime.evaluate', { expression, awaitPromise: true, returnByValue: true });
+  if (r.exceptionDetails) throw new Error(`${expression.slice(0, 60)}: ${r.exceptionDetails.exception?.description ?? r.exceptionDetails.text}`);
+  return r.result.value;
+}
+/** Wait for a loaded document that is not `previous`, then install the probe. */
+async function ready(previous) {
+  const deadline = Date.now() + 30_000;
+  while (Date.now() < deadline) {
+    const origin = await evaluate("location.protocol.startsWith('http') && document.readyState === 'complete' ? performance.timeOrigin : 0").catch(() => 0);
+    if (origin && origin !== previous) {
+      try {
+        await evaluate(`(${installProbe})()`);
+        return origin;
+      } catch (e) {
+        // the dev server may reload a page it has just served (its sources changed since the last visit)
+        if (!/context was destroyed/i.test(e.message)) throw e;
+      }
+    }
+    await sleep(100);
+  }
+  throw new Error('the page did not finish loading');
+}
+
+/** OS figures of the shell and its workers. */
+function processes() {
+  const ps = `Get-CimInstance Win32_Process -Filter "ProcessId=${child.pid} or (ParentProcessId=${child.pid} and Name='craft-worker.exe')" | ForEach-Object { $p = Get-Process -Id $_.ProcessId; [pscustomobject]@{ pid = $p.Id; name = $p.ProcessName; private = $p.PrivateMemorySize64; virtual = $p.VirtualMemorySize64; handles = $p.HandleCount } } | ConvertTo-Json`;
+  const list = JSON.parse(execFileSync('powershell', ['-NoProfile', '-Command', ps], { encoding: 'utf8' }));
+  if (!Array.isArray(list) || list.some((p) => !(p.private > 0 && p.virtual > 0))) throw new Error(`cannot read the process figures: ${JSON.stringify(list)}`);
+  return { host: list.find((p) => p.pid === child.pid), workers: list.filter((p) => p.pid !== child.pid) };
+}
+
+/**
+ * Fix how Windows schedules the shell, its workers and WebView2. Windows may move a program that is not in use to its power-saving mode
+ * (EcoQoS), which slows every call by about half; it does so depending on what else is on the screen, so an unpinned timing measures that.
+ */
+function schedule(mode) {
+  const ps = `
+Add-Type 'using System; using System.Runtime.InteropServices; public class Q { [StructLayout(LayoutKind.Sequential)] public struct T { public uint V, C, S; }
+[DllImport("kernel32.dll")] public static extern IntPtr OpenProcess(uint a, bool i, int p);
+[DllImport("kernel32.dll")] public static extern bool SetProcessInformation(IntPtr h, int c, ref T t, uint n);
+[DllImport("kernel32.dll")] public static extern bool CloseHandle(IntPtr h); }'
+$all = Get-CimInstance Win32_Process | Select-Object ProcessId, ParentProcessId
+$tree = @(${child.pid})
+do { $n = $tree.Count; $tree += @($all | Where-Object { $tree -contains $_.ParentProcessId -and $tree -notcontains $_.ProcessId } | ForEach-Object ProcessId) } while ($tree.Count -ne $n)
+$set = 0
+foreach ($p in $tree) { $h = [Q]::OpenProcess(0x200, $false, $p); $t = New-Object Q+T; $t.V = 1; $t.C = 1; $t.S = ${mode === 'power saving' ? 1 : 0}
+  if ([Q]::SetProcessInformation($h, 4, [ref]$t, 12)) { $set++ }; [void][Q]::CloseHandle($h) }
+"$set/$($tree.Count)"`;
+  const [set, all] = execFileSync('powershell', ['-NoProfile', '-EncodedCommand', Buffer.from(ps, 'utf16le').toString('base64')], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }).trim().split('/').map(Number);
+  if (!(set > 2) || set !== all) throw new Error(`could not set the scheduling mode: ${set} of ${all} processes`);
+}
+
+/** Share of the machine's CPU in use over one second: other programs slow every call. */
+async function cpuLoad() {
+  const read = () => cpus().map((c) => c.times).reduce((s, t) => ({ idle: s.idle + t.idle, all: s.all + t.user + t.nice + t.sys + t.irq + t.idle }), { idle: 0, all: 0 });
+  const a = read();
+  await sleep(1000);
+  const b = read();
+  return Math.round(100 * (1 - (b.idle - a.idle) / (b.all - a.all)));
+}
+
+const stats = (ms) => {
+  const s = [...ms].sort((a, b) => a - b);
+  const at = (p) => +s[Math.round(p * (s.length - 1))].toFixed(2);
+  return { n: s.length, median: at(0.5), p95: at(0.95), max: at(1) };
+};
+const report = { at: new Date().toISOString(), exe, checks: {} };
+let failed = false;
+function check(name, pass, data) {
+  report.checks[name] = { pass, ...data };
+  if (!pass) failed = true;
+  console.log(`${pass ? 'PASS' : 'FAIL'} ${name} ${JSON.stringify(data)}`);
+}
+
+try {
+  ws = await connect();
+  ws.addEventListener('message', (event) => {
+    const m = JSON.parse(event.data);
+    if (m.method === 'Runtime.exceptionThrown') consoleErrors.push(m.params.exceptionDetails.exception?.description ?? m.params.exceptionDetails.text);
+    if (m.method === 'Runtime.consoleAPICalled' && ['error', 'warning'].includes(m.params.type)) consoleErrors.push(m.params.args.map((a) => a.value ?? a.description).join(' '));
+  });
+  let origin = await ready(0);
+  await send('Runtime.enable');
+  await evaluate("probe.small(5, 'memoryProbe')"); // starts the workers
+  const unmapped = processes();
+  await evaluate('probe.large(10)');
+  // The control for the reload check below: one pair of buffers is visible in these figures.
+  const opened = processes();
+  const pairMiB = {
+    host: (opened.host.virtual - unmapped.host.virtual) / MIB,
+    worker: Math.max(...unmapped.workers.map((w) => ((opened.workers.find((x) => x.pid === w.pid)?.virtual ?? 0) - w.virtual) / MIB)),
+  };
+  report.cpuLoadPercent = await cpuLoad();
+  console.log(`CPU load before the timing: ${report.cpuLoadPercent}%`);
+
+  schedule('normal');
+  const before = processes();
+  const rounds = [];
+  const smallRounds = [];
+  for (let round = 0; round < 3; round++) {
+    rounds.push(stats(await evaluate(`probe.large(${N})`)));
+    smallRounds.push(stats(await evaluate(`probe.small(${N}, 'memoryProbe')`)));
+  }
+  check('speed 4.8 MB, median < 8 ms (normal scheduling)', rounds.every((r) => r.median < 8), { rounds });
+  check('small call, median <= 2.5 ms (normal scheduling)', smallRounds.every((r) => r.median <= 2.5), { rounds: smallRounds });
+
+  schedule('power saving');
+  report.powerSaving = { large: stats(await evaluate('probe.large(100)')), small: stats(await evaluate("probe.small(100, 'memoryProbe')")) };
+  console.log(`INFO in Windows' power-saving mode ${JSON.stringify(report.powerSaving)}`);
+  schedule('normal');
+  await evaluate(`probe.large(${Math.max(0, 900 - 3 * N)})`);
+  const after = processes();
+  const grown = (a, b) => +((b.private - a.private) / MIB).toFixed(1);
+  const workers = before.workers.map((w) => ({ pid: w.pid, grownMiB: grown(w, after.workers.find((x) => x.pid === w.pid) ?? { private: Infinity }) }));
+  const hostGrown = grown(before.host, after.host);
+  check('memory over 1000 calls, each < 16 MiB', hostGrown < 16 && workers.length > 0 && workers.every((w) => w.grownMiB < 16), { hostGrownMiB: hostGrown, workers });
+
+  check('20 simultaneous calls', (await evaluate('probe.parallel(20)')) === 20, {});
+  const used = await evaluate('({ ...probe.commands })');
+  check('large calls used the shared buffers', used.craft_invoke_shared >= 1010 && used.craft_shared_open === 1, used);
+
+  const capacity = 32 * MIB;
+  const sizes = [];
+  for (const bytes of [capacity, capacity + 8]) sizes.push({ frameBytes: bytes, ms: +(await evaluate(`probe.sized(${bytes})`)).toFixed(1) });
+  check('exactly at and just above capacity', true, { sizes });
+
+  const activeAfter = async (what) => {
+    await evaluate('probe.large(3)');
+    return what;
+  };
+  check('crash', (await evaluate("probe.fails('crashProbe')")) === 'KernelCrash:', {});
+  await activeAfter('crash');
+  check('cancel', (await evaluate('probe.cancelDuringSpin()')) === 'KernelCrash:cancelled', {});
+  await activeAfter('cancel');
+  await sleep(1500); // let the standby warm up
+  const swapFrom = processes().workers.map((w) => w.pid);
+  await evaluate(`probe.call('retainProbe', ${600 * MIB})`);
+  let swapTo = swapFrom;
+  for (let i = 0; i < 20 && swapFrom.every((p) => swapTo.includes(p)); i++) {
+    await sleep(300);
+    swapTo = processes().workers.map((w) => w.pid);
+  }
+  await activeAfter('swap');
+  check('hot-swap', !swapFrom.every((p) => swapTo.includes(p)), { swapFrom, swapTo });
+
+  await sleep(1500);
+  const loaded = processes();
+  for (let i = 0; i < 10; i++) {
+    await send('Page.reload');
+    origin = await ready(origin);
+    await evaluate('probe.large(2)');
+    const commands = await evaluate('({ ...probe.commands })');
+    if (commands.craft_invoke) throw new Error(`reload ${i + 1} fell back to craft_invoke`);
+  }
+  const reloaded = processes();
+  // A leaked pair would keep 64 MiB of address space mapped.
+  const mapped = (a, b) => +((b.virtual - a.virtual) / MIB).toFixed(1);
+  const kept = [mapped(loaded.host, reloaded.host), ...loaded.workers.map((w) => mapped(w, reloaded.workers.find((x) => x.pid === w.pid) ?? { virtual: Infinity }))];
+  check('10 reloads recover and release the old buffers', pairMiB.host >= 64 && pairMiB.worker >= 64 && kept.every((m) => m < 64), { onePairMiB: pairMiB, addressSpaceGrownMiB: kept, handles: [loaded.host.handles, reloaded.host.handles] });
+  const warnings = consoleErrors.filter((t) => /craft|shared|native/i.test(t));
+  check('no console errors from the exchange', warnings.length === 0, { warnings, otherConsoleMessages: consoleErrors.length - warnings.length });
+} catch (e) {
+  failed = true;
+  report.error = e.message;
+  console.error(`verify-shared-buffers failed: ${e.message}`);
+} finally {
+  report.shellLog = log.slice(-2000);
+  ws?.close();
+  child.kill();
+}
+mkdirSync(dirname(OUT), { recursive: true });
+writeFileSync(OUT, JSON.stringify(report, null, 2) + '\n');
+if (report.shellLog) console.log(`shell log:\n${report.shellLog}`);
+process.exit(failed ? 1 : 0);

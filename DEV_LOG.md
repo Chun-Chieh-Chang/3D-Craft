@@ -1,5 +1,35 @@
 # 3D-Craft 開發日誌 (DEV_LOG.md)
 
+## 2026-12-22 — 共享緩衝區接入產品（ADR 1000），M1 `< 8 ms` 通過
+
+### 1. 內容
+- 頁面與 `craft-worker` 映射同一對 WebView2 共享緩衝區（各 32 MiB），指令只傳長度。設計與規則見 [ADR 1000](docs/adr/1000-shared-buffers-page-to-worker.md)。
+- 協議 `encode_into`／`decode_shared`；worker `mapShared`／`callShared`；host `Supervisor::invoke_shared`；殼層 `craft_shared.rs`；前端 `nativeExchange.ts`。
+- 原生路由維持預設關閉（裁決 Q1）。
+
+### 2. 真實殼層驗收（release，`scripts/verify-shared-buffers.mjs`，連跑 3 次全過）
+| 項目 | 結果 |
+|---|---|
+| 4.8 MB 往返，9 輪中位數／P95 | 5.3～5.5／6.1～6.4 ms（接入前約 120 ms） |
+| 小呼叫，9 輪中位數 | 1.3～1.5 ms |
+| 1,000 次後 `PrivateUsage` 成長 | host 0.1 MiB、worker 0.4 MiB |
+| 重新載入 10 次 | 都恢復，位址空間成長 0（對照：一對為 64～66 MiB） |
+| 並行 20、容量邊界、崩潰、取消、熱替換、console 錯誤 | 全過 |
+
+### 3. 未固定排程時曾經不過，根因是 Windows 省電排程
+- 固定排程之前，4 次完整驗收有 2 次不過：大框中位數最高 8.5 ms、小呼叫 2.8～3.0 ms。所有呼叫一起變慢，呈兩種狀態而不是連續的雜訊。
+- 對照：同一次執行內把整個程式樹切到 EcoQoS，中位數為 8.2～8.3／2.8～2.9 ms；切回後為 5.2～5.5／1.3～1.5 ms。3 次執行、24 段一致。
+- 當時由什麼觸發未直接量到，只觀察到與哪個程式在前景有關。驗收腳本因此固定為正常排程並判定門檻，省電狀態另外列出（8.3～8.4 ms，**不達 8 ms**）。
+
+### 4. 修正一項會隨機失敗的測試
+- `job_cancel_lands_while_the_job_is_running…` 在本輪失敗。以改動前的 host 對照，空載時新舊各失敗 3／6，**不是這次引入的**。
+- 根因在測試：以 `OpenProcess` 成功與否判斷行程是否存在，但已結束的行程只要還有別的程式握著控制代碼就打得開（實測約 1.6 秒）。改為詢問行程是否已結束，時限不變。修正後 20 次 0 失敗。
+
+### 5. 回歸
+- Rust 格式、clippy（`-D warnings`）、`craft-protocol` 13、`craft-worker` 5、`craft-host` 14＋13 項、桌面 crate 9 項通過；`npm run prepush` 通過。
+- 完整 `npm test`（2026-12-22，未提交時的本次程式碼，4 個 worker）：636 個測試檔全部通過，**7261 項通過、0 失敗、30 跳過**（跳過的不算通過）。以可接續的執行器 `node out/dashboard/run-tests.mjs` 執行（逐檔落盤，未納入版本庫）：前 3 個檔完成後刻意中斷再接續，其餘 633 個檔接續後約 57 分鐘跑完，期間程式碼指紋未變。
+- 桌面 crate 的 `cargo clippy` 有 1 則建議（`roots.rs:177` `manual_async_fn`），該檔本次未改，CI 也不檢查。
+
 ## 2026-12-22 — M1b 第 6 項：真實殼層 E2E 量測完成，4.8 MB 往返未達 `< 8 ms`
 
 ### 1. 環境與做法

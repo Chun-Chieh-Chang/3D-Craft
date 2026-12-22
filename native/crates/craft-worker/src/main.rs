@@ -10,15 +10,19 @@
 //! (`FLAG_PROGRESS`, never `FLAG_RESPONSE`) may precede the final response on the same pipe; each
 //! carries the request `id` it belongs to.
 
+mod shared;
+
 use std::io::{self, BufReader, Read, Write};
 
 use craft_kernel::mem::{process_memory, ProcessMemory};
 use craft_kernel::{BoolOp, Frame, Hand, KernelContext, ThreadSpec};
 use craft_protocol::frame::{
-    self, as_blob_ref, decode, encode, Blob, OwnedBlob, FLAG_ERROR, FLAG_PROGRESS, FLAG_RESPONSE,
+    self, as_blob_ref, decode, decode_shared, encode, encode_into, Blob, FrameError, OwnedBlob,
+    FLAG_ERROR, FLAG_PROGRESS, FLAG_RESPONSE,
 };
 use craft_protocol::rpc::{method, parse_locale, RpcError, RpcProgress, RpcRequest, RpcResponse};
 use rmpv::Value;
+use shared::SharedPair;
 
 /// A handler failure: either a structured RPC error (sent back as an error response) or a broken
 /// output pipe (the parent is gone; the process exits with an I/O error).
@@ -445,12 +449,122 @@ fn encode_progress(progress: &RpcProgress) -> io::Result<Vec<u8>> {
         .map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e.to_string()))
 }
 
+type Handled = Result<(Value, Vec<OwnedBlob>), Failure>;
+
+/// Turn a handler's outcome into response metadata, frame flags and blobs. A broken output pipe
+/// stays an I/O error.
+fn envelope(id: u64, handled: Handled) -> io::Result<(Value, u16, Vec<OwnedBlob>)> {
+    let (response, status, blobs) = match handled {
+        Ok((value, blobs)) => (RpcResponse::ok(id, value), 0, blobs),
+        Err(Failure::Rpc(err)) => (RpcResponse::err(id, err), FLAG_ERROR, vec![]),
+        Err(Failure::Io(e)) => return Err(e),
+    };
+    // Piggyback ground truth: the worker's true PrivateUsage at response time.
+    let response = match process_memory() {
+        Ok(mem) => response.with_private_bytes(mem.private_bytes),
+        Err(_) => response,
+    };
+    Ok(match frame::to_value(&response) {
+        Ok(meta) => (meta, FLAG_RESPONSE | status, blobs),
+        // Never fail silently: if the envelope cannot be encoded, send a minimal error.
+        Err(e) => {
+            let fallback = RpcResponse::err(id, RpcError::crash(e.to_string()));
+            let meta = frame::to_value(&fallback).unwrap_or(Value::Nil);
+            (meta, FLAG_RESPONSE | FLAG_ERROR, vec![])
+        }
+    })
+}
+
+/// The minimal error frame for a reply that could not be encoded.
+fn encode_crash(id: u64, error: FrameError) -> Vec<u8> {
+    let response = RpcResponse::err(id, RpcError::crash(error.to_string()));
+    let meta = frame::to_value(&response).unwrap_or(Value::Nil);
+    encode(&meta, &[], FLAG_RESPONSE | FLAG_ERROR).unwrap_or_default()
+}
+
+fn uint_arg(args: &[Value], index: usize) -> Result<u64, RpcError> {
+    args.get(index).and_then(Value::as_u64).ok_or_else(|| {
+        RpcError::invalid_input(format!("argument {index} must be an unsigned integer"))
+    })
+}
+
+/// `mapShared`: map a page's buffers, releasing the previous ones.
+fn map_shared(shared: &mut Option<SharedPair>, args: &[Value]) -> Handled {
+    let capacity = usize::try_from(uint_arg(args, 2)?)
+        .map_err(|_| RpcError::invalid_input("shared buffer capacity too large"))?;
+    let (request, reply, epoch) = (uint_arg(args, 0)?, uint_arg(args, 1)?, uint_arg(args, 3)?);
+    *shared = None;
+    let pair = SharedPair::map(request, reply, capacity, epoch)
+        .map_err(|e| RpcError::crash(format!("cannot map the shared buffers: {e}")))?;
+    *shared = Some(pair);
+    Ok((Value::Boolean(true), vec![]))
+}
+
+/// `callShared`: run the frame in the request buffer and encode its reply into the reply buffer.
+/// An error returned from here means the frame was not executed; a failure of the method itself is
+/// a normal (error) reply frame.
+fn call_shared(
+    worker: &mut Worker,
+    shared: &mut Option<SharedPair>,
+    outer_id: u64,
+    args: &[Value],
+    progress: &mut dyn FnMut(RpcProgress) -> io::Result<()>,
+) -> Handled {
+    let len = usize::try_from(uint_arg(args, 0)?).unwrap_or(usize::MAX);
+    let epoch = uint_arg(args, 1)?;
+    let pair = shared
+        .as_mut()
+        .filter(|pair| pair.epoch == epoch)
+        .ok_or_else(|| RpcError::invalid_input(format!("shared buffers {epoch} are not mapped")))?;
+    let bytes = pair
+        .request(len)
+        .ok_or_else(|| RpcError::invalid_input("request is longer than the shared buffer"))?;
+
+    let parsed = decode_shared(bytes).and_then(|decoded| {
+        let request: RpcRequest = frame::from_value(&decoded.metadata)?;
+        Ok((request, decoded.blobs))
+    });
+    let (page_id, handled) = match parsed {
+        Err(e) => (0, Err(RpcError::invalid_input(e.to_string()).into())),
+        Ok((mut request, blobs)) => {
+            let page_id = request.id;
+            // Progress frames travel on the pipe, where the host knows this call by its own id.
+            request.id = outer_id;
+            (page_id, worker.handle(request, &blobs, progress))
+        }
+    };
+
+    let (meta, flags, out_blobs) = envelope(page_id, handled)?;
+    let is_error = Value::Boolean(flags & FLAG_ERROR != 0);
+    let views: Vec<Blob<'_>> = out_blobs
+        .iter()
+        .map(|b| Blob {
+            dtype: b.dtype,
+            data: &b.data,
+        })
+        .collect();
+    let inline = match encode_into(&meta, &views, flags, pair.reply_mut()) {
+        Ok(n) => return Ok((Value::Array(vec![Value::from(n as u64), is_error]), vec![])),
+        // The work is done, so the reply goes back over the pipe instead of running it again.
+        Err(FrameError::BufferTooSmall { .. }) => {
+            encode(&meta, &views, flags).unwrap_or_else(|e| encode_crash(page_id, e))
+        }
+        Err(e) => encode_crash(page_id, e),
+    };
+    let reply = OwnedBlob {
+        dtype: frame::DType::U8,
+        data: inline,
+    };
+    Ok((Value::Array(vec![Value::from(0u64), is_error]), vec![reply]))
+}
+
 fn run() -> io::Result<()> {
     let stdin = io::stdin();
     let mut reader = BufReader::new(stdin.lock());
     let stdout = io::stdout();
     let mut writer = stdout.lock();
     let mut worker = Worker::new();
+    let mut shared: Option<SharedPair> = None;
 
     loop {
         let mut len_buf = [0u8; 4];
@@ -481,44 +595,23 @@ fn run() -> io::Result<()> {
                         let bytes = encode_progress(&p)?;
                         write_frame(&mut writer, &bytes)
                     };
-                    let handled = worker.handle(request, &decoded.blobs, &mut emit);
+                    let handled = match request.method.as_str() {
+                        method::MAP_SHARED => map_shared(&mut shared, &request.args),
+                        method::CALL_SHARED => {
+                            call_shared(&mut worker, &mut shared, id, &request.args, &mut emit)
+                        }
+                        _ => worker.handle(request, &decoded.blobs, &mut emit),
+                    };
                     (id, handled)
                 }
                 Err(e) => (0, Err(Failure::Rpc(RpcError::invalid_input(e.to_string())))),
             },
         };
 
-        let (response, status, out_blobs) = match handled {
-            Ok((value, blobs)) => (RpcResponse::ok(id, value), 0, blobs),
-            Err(Failure::Rpc(err)) => (RpcResponse::err(id, err), FLAG_ERROR, vec![]),
-            Err(Failure::Io(e)) => return Err(e),
-        };
-        // Piggyback ground truth: the worker's true PrivateUsage at response time.
-        let response = match process_memory() {
-            Ok(mem) => response.with_private_bytes(mem.private_bytes),
-            Err(_) => response,
-        };
-
-        let meta = match frame::to_value(&response) {
-            Ok(m) => m,
-            Err(e) => {
-                // Never fail silently: if the envelope cannot be encoded, send a minimal error.
-                let fallback = RpcResponse::err(id, RpcError::crash(e.to_string()));
-                let fallback_meta = frame::to_value(&fallback).unwrap_or(Value::Nil);
-                let bytes =
-                    encode(&fallback_meta, &[], FLAG_RESPONSE | FLAG_ERROR).unwrap_or_default();
-                write_frame(&mut writer, &bytes)?;
-                continue;
-            }
-        };
-        let flags = FLAG_RESPONSE | status;
+        let (meta, flags, out_blobs) = envelope(id, handled)?;
         let bytes = match frame::encode_owned(&meta, &out_blobs, flags) {
             Ok(b) => b,
-            Err(e) => {
-                let fallback = RpcResponse::err(id, RpcError::crash(e.to_string()));
-                let fallback_meta = frame::to_value(&fallback).unwrap_or(Value::Nil);
-                encode(&fallback_meta, &[], FLAG_RESPONSE | FLAG_ERROR).unwrap_or_default()
-            }
+            Err(e) => encode_crash(id, e),
         };
         write_frame(&mut writer, &bytes)?;
     }

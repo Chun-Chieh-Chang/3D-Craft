@@ -186,8 +186,12 @@ export function blobOf(value: ArrayBufferView): BlobInput {
 
 const align8 = (n: number): number => (n + 7) & ~7;
 
-/** Encode a frame. `metadata` is prepared first: `Map` → `$map` tag, `undefined` → `$undefined` tag. */
-export function encodeFrame(metadata: unknown, blobs: BlobInput[], flags = 0): Uint8Array {
+/**
+ * Encode a frame. `metadata` is prepared first: `Map` → `$map` tag, `undefined` → `$undefined` tag.
+ * With `target` (shared memory, possibly holding an older frame) the frame is written there and the
+ * result is a view of it; a frame that does not fit gets memory of its own.
+ */
+export function encodeFrame(metadata: unknown, blobs: BlobInput[], flags = 0, target?: Uint8Array): Uint8Array {
   if ((flags & ~KNOWN_FLAGS) !== 0) throw new RangeError(`unknown frame flags: ${flags}`);
   if (!Array.isArray(blobs) || blobs.length > MAX_BLOBS) throw new RangeError(`blob count out of range: ${blobs?.length}`);
 
@@ -215,9 +219,8 @@ export function encodeFrame(metadata: unknown, blobs: BlobInput[], flags = 0): U
   }
   if (cursor > MAX_FRAME_BYTES) throw new RangeError(`frame too large: ${cursor}`);
 
-  const buffer = new ArrayBuffer(cursor);
-  const view = new DataView(buffer);
-  const out = new Uint8Array(buffer);
+  const out = target && cursor <= target.byteLength ? target.subarray(0, cursor) : new Uint8Array(cursor);
+  const view = new DataView(out.buffer, out.byteOffset, cursor);
   view.setUint32(0, MAGIC, true);
   view.setUint16(4, VERSION, true);
   view.setUint16(6, flags, true);
@@ -230,10 +233,16 @@ export function encodeFrame(metadata: unknown, blobs: BlobInput[], flags = 0): U
     view.setBigUint64(at, BigInt(offsets[i]!), true);
     view.setBigUint64(at + 8, BigInt(blob.bytes.byteLength), true);
     view.setUint8(at + 16, blob.dtype);
-    // pad bytes [at+17 .. at+24] stay zero
+    out.fill(0, at + 17, at + BLOB_ENTRY_LEN);
   }
   out.set(metaBytes, tableEnd);
-  for (let i = 0; i < blobs.length; i++) out.set(blobs[i]!.bytes, offsets[i]!);
+  let written = tableEnd + metaBytes.byteLength;
+  for (let i = 0; i < blobs.length; i++) {
+    out.fill(0, written, offsets[i]!);
+    out.set(blobs[i]!.bytes, offsets[i]!);
+    written = offsets[i]! + blobs[i]!.bytes.byteLength;
+  }
+  out.fill(0, written);
   return out;
 }
 

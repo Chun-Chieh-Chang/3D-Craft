@@ -4,6 +4,8 @@
 #[cfg(windows)]
 mod folder;
 mod craft;
+#[cfg(windows)]
+mod craft_shared;
 mod roots;
 
 use serde::Serialize;
@@ -107,6 +109,10 @@ fn main() {
             mcp_launcher_info,
             dwg_convert,
             craft::craft_invoke,
+            #[cfg(windows)]
+            craft_shared::craft_shared_open,
+            #[cfg(windows)]
+            craft_shared::craft_invoke_shared,
             craft::craft_worker_cancel,
             craft::craft_job_spawn,
             craft::craft_job_cancel,

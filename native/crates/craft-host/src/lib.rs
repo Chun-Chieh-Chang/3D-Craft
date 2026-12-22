@@ -4,6 +4,8 @@
 
 mod job_object;
 pub mod pipe_shm;
+mod shared;
 mod supervisor;
 
+pub use shared::{SharedBuffers, SharedOutcome, SharedReply, SharedSection};
 pub use supervisor::{RoutedReply, Supervisor, DEFAULT_HEAP_GROWTH_LIMIT, DEFAULT_SWAP_BUDGET};

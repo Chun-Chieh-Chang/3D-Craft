@@ -139,6 +139,11 @@ pub enum FrameError {
         got: usize,
     },
     TooLarge(usize),
+    /// The destination given to [`encode_into`] cannot hold the frame.
+    BufferTooSmall {
+        need: usize,
+        got: usize,
+    },
 }
 
 impl std::fmt::Display for FrameError {
@@ -329,6 +334,41 @@ pub fn as_blob_ref(value: &Value) -> Option<usize> {
 
 /// Encode a frame. `flags` must contain only known bits; each blob must have an element-aligned length.
 pub fn encode(metadata: &Value, blobs: &[Blob<'_>], flags: u16) -> Result<Vec<u8>, FrameError> {
+    let layout = plan(metadata, blobs, flags)?;
+    let mut buf = vec![0u8; layout.total];
+    layout.write(blobs, flags, &mut buf);
+    Ok(buf)
+}
+
+/// As [`encode`], writing straight into `out` (a shared-memory view) and returning the frame length.
+/// Nothing is written when the frame does not fit. Every byte of the frame is written, so whatever
+/// an earlier frame left in `out` cannot leak into the padding.
+pub fn encode_into(
+    metadata: &Value,
+    blobs: &[Blob<'_>],
+    flags: u16,
+    out: &mut [u8],
+) -> Result<usize, FrameError> {
+    let layout = plan(metadata, blobs, flags)?;
+    if layout.total > out.len() {
+        return Err(FrameError::BufferTooSmall {
+            need: layout.total,
+            got: out.len(),
+        });
+    }
+    layout.write(blobs, flags, &mut out[..layout.total]);
+    Ok(layout.total)
+}
+
+/// Where each part of a frame goes, computed before any destination exists.
+struct Layout {
+    meta_bytes: Vec<u8>,
+    meta_start: usize,
+    offsets: Vec<usize>,
+    total: usize,
+}
+
+fn plan(metadata: &Value, blobs: &[Blob<'_>], flags: u16) -> Result<Layout, FrameError> {
     if flags & !KNOWN_FLAGS != 0 {
         return Err(FrameError::UnknownFlags(flags));
     }
@@ -381,27 +421,41 @@ pub fn encode(metadata: &Value, blobs: &[Blob<'_>], flags: u16) -> Result<Vec<u8
         return Err(FrameError::TooLarge(total));
     }
 
-    let mut buf = vec![0u8; total];
-    buf[0..4].copy_from_slice(&MAGIC);
-    put_u16(&mut buf, 4, VERSION);
-    put_u16(&mut buf, 6, flags);
-    put_u32(&mut buf, 8, meta_bytes.len() as u32);
-    put_u32(&mut buf, 12, blobs.len() as u32);
+    Ok(Layout {
+        meta_bytes,
+        meta_start,
+        offsets,
+        total,
+    })
+}
 
-    for (i, blob) in blobs.iter().enumerate() {
-        let at = HEADER_LEN + i * BLOB_ENTRY_LEN;
-        put_u64(&mut buf, at, offsets[i] as u64);
-        put_u64(&mut buf, at + 8, blob.data.len() as u64);
-        buf[at + 16] = blob.dtype as u8;
-        // pad bytes [at+17 .. at+24] stay zero
-    }
+impl Layout {
+    /// Write the whole frame. `buf` is exactly `total` bytes and may hold old data.
+    fn write(&self, blobs: &[Blob<'_>], flags: u16, buf: &mut [u8]) {
+        let meta_len = self.meta_bytes.len();
+        buf[0..4].copy_from_slice(&MAGIC);
+        put_u16(buf, 4, VERSION);
+        put_u16(buf, 6, flags);
+        put_u32(buf, 8, meta_len as u32);
+        put_u32(buf, 12, blobs.len() as u32);
 
-    buf[meta_start..meta_start + meta_bytes.len()].copy_from_slice(&meta_bytes);
-    for (i, blob) in blobs.iter().enumerate() {
-        let at = offsets[i];
-        buf[at..at + blob.data.len()].copy_from_slice(blob.data);
+        for (i, blob) in blobs.iter().enumerate() {
+            let at = HEADER_LEN + i * BLOB_ENTRY_LEN;
+            put_u64(buf, at, self.offsets[i] as u64);
+            put_u64(buf, at + 8, blob.data.len() as u64);
+            buf[at + 16] = blob.dtype as u8;
+            buf[at + 17..at + BLOB_ENTRY_LEN].fill(0);
+        }
+
+        let mut written = self.meta_start + meta_len;
+        buf[self.meta_start..written].copy_from_slice(&self.meta_bytes);
+        for (blob, &at) in blobs.iter().zip(&self.offsets) {
+            buf[written..at].fill(0);
+            written = at + blob.data.len();
+            buf[at..written].copy_from_slice(blob.data);
+        }
+        buf[written..].fill(0);
     }
-    Ok(buf)
 }
 
 /// Encode a frame from owned blobs (used when the payload must outlive the request frame).
@@ -422,27 +476,51 @@ pub fn encode_owned(
 
 /// Decode and validate a frame. Every invariant is checked before any value is trusted.
 pub fn decode(bytes: &[u8]) -> Result<DecodedFrame<'_>, FrameError> {
+    decode_parts(bytes, bytes)
+}
+
+/// As [`decode`], for a frame in memory another process can write. The header, blob table and
+/// metadata are copied once and only the copy is validated and read, so a range that passed the
+/// checks cannot change afterwards. Blob contents are still read in place.
+pub fn decode_shared(bytes: &[u8]) -> Result<DecodedFrame<'_>, FrameError> {
+    if bytes.len() < HEADER_LEN {
+        return decode_parts(bytes, bytes); // reports TooShort
+    }
+    let header = bytes[..HEADER_LEN].to_vec();
+    let meta_len = get_u32(&header, 8) as usize;
+    let blob_count = get_u32(&header, 12) as usize;
+    let mut head = header;
+    // Out-of-range counts are refused from the header alone, before anything past it is read.
+    if meta_len <= MAX_META_BYTES && blob_count <= MAX_BLOBS {
+        let end = (HEADER_LEN + blob_count * BLOB_ENTRY_LEN + meta_len).min(bytes.len());
+        head.extend_from_slice(&bytes[HEADER_LEN..end]);
+    }
+    decode_parts(bytes, &head)
+}
+
+/// `head` holds the frame from its start through the metadata; `bytes` is the whole frame.
+fn decode_parts<'a>(bytes: &'a [u8], head: &[u8]) -> Result<DecodedFrame<'a>, FrameError> {
     if bytes.len() < HEADER_LEN {
         return Err(FrameError::TooShort {
             need: HEADER_LEN,
             got: bytes.len(),
         });
     }
-    if bytes[0..4] != MAGIC {
+    if head[0..4] != MAGIC {
         let mut magic = [0u8; 4];
-        magic.copy_from_slice(&bytes[0..4]);
+        magic.copy_from_slice(&head[0..4]);
         return Err(FrameError::BadMagic(magic));
     }
-    let version = get_u16(bytes, 4);
+    let version = get_u16(head, 4);
     if version != VERSION {
         return Err(FrameError::UnsupportedVersion(version));
     }
-    let flags = get_u16(bytes, 6);
+    let flags = get_u16(head, 6);
     if flags & !KNOWN_FLAGS != 0 {
         return Err(FrameError::UnknownFlags(flags));
     }
-    let meta_len_raw = get_u32(bytes, 8);
-    let blob_count_raw = get_u32(bytes, 12);
+    let meta_len_raw = get_u32(head, 8);
+    let blob_count_raw = get_u32(head, 12);
     let meta_len =
         usize::try_from(meta_len_raw).map_err(|_| FrameError::MetaLenOutOfRange(meta_len_raw))?;
     let blob_count = usize::try_from(blob_count_raw)
@@ -479,7 +557,7 @@ pub fn decode(bytes: &[u8]) -> Result<DecodedFrame<'_>, FrameError> {
     }
 
     // Decode the metadata from an exact slice and require every byte to be consumed.
-    let mut cursor = Cursor::new(&bytes[table_end..meta_end]);
+    let mut cursor = Cursor::new(&head[table_end..meta_end]);
     let mut de = rmp_serde::Deserializer::new(&mut cursor);
     let metadata =
         Value::deserialize(&mut de).map_err(|e| FrameError::MetadataDecode(e.to_string()))?;
@@ -493,10 +571,10 @@ pub fn decode(bytes: &[u8]) -> Result<DecodedFrame<'_>, FrameError> {
     let mut expected_offset = raw_start;
     for i in 0..blob_count {
         let at = HEADER_LEN + i * BLOB_ENTRY_LEN;
-        let offset = get_u64(bytes, at);
-        let byte_len = get_u64(bytes, at + 8);
-        let dtype = DType::try_from(bytes[at + 16])?;
-        if bytes[at + 17..at + BLOB_ENTRY_LEN].iter().any(|b| *b != 0) {
+        let offset = get_u64(head, at);
+        let byte_len = get_u64(head, at + 8);
+        let dtype = DType::try_from(head[at + 16])?;
+        if head[at + 17..at + BLOB_ENTRY_LEN].iter().any(|b| *b != 0) {
             return Err(FrameError::NonZeroBlobPad);
         }
         if !offset.is_multiple_of(8) {
@@ -583,6 +661,73 @@ mod tests {
                 ]),
             ),
         ])
+    }
+
+    #[test]
+    fn encode_into_matches_encode_over_dirty_memory_and_respects_the_exact_size() {
+        let (a, b) = ([1u8, 2, 3], [9u8; 13]);
+        let blobs = [&a[..], &b[..], &[]].map(|data| Blob {
+            dtype: DType::U8,
+            data,
+        });
+        let expected = encode(&sample_metadata(), &blobs, FLAG_RESPONSE).unwrap();
+
+        let mut exact = vec![0xFFu8; expected.len()];
+        let n = encode_into(&sample_metadata(), &blobs, FLAG_RESPONSE, &mut exact).unwrap();
+        assert_eq!((n, &exact), (expected.len(), &expected));
+
+        let mut larger = vec![0xFFu8; expected.len() + 40];
+        let n = encode_into(&sample_metadata(), &blobs, FLAG_RESPONSE, &mut larger).unwrap();
+        assert_eq!(larger[..n], expected[..]);
+        assert!(
+            larger[n..].iter().all(|x| *x == 0xFF),
+            "bytes past the frame are untouched"
+        );
+
+        let mut short = vec![0xFFu8; expected.len() - 1];
+        assert_eq!(
+            encode_into(&sample_metadata(), &blobs, FLAG_RESPONSE, &mut short),
+            Err(FrameError::BufferTooSmall {
+                need: expected.len(),
+                got: expected.len() - 1
+            })
+        );
+        assert!(
+            short.iter().all(|x| *x == 0xFF),
+            "a refused frame writes nothing"
+        );
+    }
+
+    #[test]
+    fn decode_shared_agrees_with_decode_on_good_truncated_and_corrupt_frames() {
+        let data = [7u8; 24];
+        let blob = Blob {
+            dtype: DType::F64,
+            data: &data,
+        };
+        let good = encode(&sample_metadata(), &[blob], 0).unwrap();
+        let same = |bytes: &[u8]| {
+            let seen = |r: Result<DecodedFrame<'_>, FrameError>| {
+                r.map(|d| {
+                    let blobs: Vec<_> =
+                        d.blobs.iter().map(|b| (b.dtype, b.data.to_vec())).collect();
+                    (d.flags, d.metadata, blobs)
+                })
+            };
+            assert_eq!(seen(decode_shared(bytes)), seen(decode(bytes)));
+        };
+        same(&good);
+        for n in 0..good.len() {
+            same(&good[..n]);
+        }
+        // Every single-byte corruption gets the same verdict from both.
+        for i in 0..good.len() {
+            for flip in [0x01u8, 0x80, 0xFF] {
+                let mut bad = good.clone();
+                bad[i] ^= flip;
+                same(&bad);
+            }
+        }
     }
 
     #[test]

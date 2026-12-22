@@ -14,7 +14,7 @@ use std::sync::Arc;
 
 use craft_host::{Supervisor, DEFAULT_HEAP_GROWTH_LIMIT};
 use craft_protocol::frame::{self, decode, encode_owned, OwnedBlob, FLAG_ERROR, FLAG_RESPONSE};
-use craft_protocol::rpc::{RpcError, RpcProgress, RpcRequest, RpcResponse};
+use craft_protocol::rpc::{method, RpcError, RpcProgress, RpcRequest, RpcResponse};
 use tauri::Emitter;
 
 /// Event name the page listens on for `FLAG_PROGRESS` frames.
@@ -22,10 +22,10 @@ pub const PROGRESS_EVENT: &str = "craft://progress";
 
 /// Payload of a `craft://progress` event: the page request id, progress value and optional label.
 #[derive(Clone, serde::Serialize)]
-struct ProgressEvent {
-    id: u64,
-    value: f64,
-    label: Option<String>,
+pub(crate) struct ProgressEvent {
+    pub(crate) id: u64,
+    pub(crate) value: f64,
+    pub(crate) label: Option<String>,
 }
 
 /// The shared supervisor mounted as Tauri state.
@@ -60,15 +60,17 @@ fn encode_reply(response: &RpcResponse, blobs: &[OwnedBlob], is_error: bool) -> 
     encode_owned(&meta, blobs, flags).map_err(|e| format!("encode reply frame: {e}"))
 }
 
+/// An error reply frame.
+pub(crate) fn error_reply(id: u64, error: RpcError) -> Vec<u8> {
+    encode_reply(&RpcResponse::err(id, error), &[], true).unwrap_or_default()
+}
+
 /// Decode a request `CraftFrame` into its `RpcRequest` plus raw blobs.
 ///
 /// An error here is a protocol violation on the page side; we surface it as an `RpcResponse`
 /// error frame (id 0) so the caller always gets a well-formed reply rather than a thrown string.
 fn decode_request(bytes: &[u8]) -> Result<(RpcRequest, Vec<OwnedBlob>), Vec<u8>> {
-    let err_frame = |message: String| -> Vec<u8> {
-        let response = RpcResponse::err(0, RpcError::invalid_input(message));
-        encode_reply(&response, &[], true).unwrap_or_else(|_| Vec::new())
-    };
+    let err_frame = |message: String| error_reply(0, RpcError::invalid_input(message));
     let decoded = match decode(bytes) {
         Ok(d) => d,
         Err(e) => return Err(err_frame(format!("invalid request frame: {e}"))),
@@ -77,6 +79,10 @@ fn decode_request(bytes: &[u8]) -> Result<(RpcRequest, Vec<OwnedBlob>), Vec<u8>>
         Ok(r) => r,
         Err(e) => return Err(err_frame(format!("invalid request metadata: {e}"))),
     };
+    // These carry section handles the host duplicated; a page has no business sending any (ADR 1000).
+    if [method::MAP_SHARED, method::CALL_SHARED].contains(&request.method.as_str()) {
+        return Err(error_reply(request.id, RpcError::invalid_input(format!("unknown method: {}", request.method))));
+    }
     let blobs: Vec<OwnedBlob> = decoded.blobs.iter().map(OwnedBlob::from_blob).collect();
     Ok((request, blobs))
 }
@@ -198,4 +204,24 @@ pub async fn craft_job_call(
     .await
     .map(tauri::ipc::Response::new)
     .map_err(|e| format!("craft_job_call task failed: {e}"))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn host_only_methods_are_refused_from_the_page() {
+        let request = |name: &str| {
+            let request = RpcRequest { id: 9, method: name.into(), args: vec![] };
+            encode_owned(&frame::to_value(&request).unwrap(), &[], 0).unwrap()
+        };
+        assert!(decode_request(&request(method::ECHO_BLOBS)).is_ok());
+        for name in [method::MAP_SHARED, method::CALL_SHARED] {
+            let refusal = decode_request(&request(name)).unwrap_err();
+            let reply = decode(&refusal).unwrap();
+            let response: RpcResponse = frame::from_value(&reply.metadata).unwrap();
+            assert_eq!((response.id, response.error.unwrap().name.as_str()), (9, "TypeError"));
+        }
+    }
 }

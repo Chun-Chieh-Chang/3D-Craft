@@ -142,6 +142,12 @@ pub mod method {
     pub const PROGRESS_PROBE: &str = "progressProbe";
     /// Reports the worker's session mirror (`locale`, blob keys, retained parts): swap tests.
     pub const SESSION_PROBE: &str = "sessionProbe";
+    /// Host → worker only: map the page's shared buffers, `[request, reply, capacity, epoch]` with
+    /// section handles already duplicated into the worker (ADR 1000).
+    pub const MAP_SHARED: &str = "mapShared";
+    /// Host → worker only: run the request frame in the shared buffer, `[length, epoch]`. Answers
+    /// `[length, isError]`; length 0 means the reply did not fit and is carried as blob 0.
+    pub const CALL_SHARED: &str = "callShared";
 }
 
 /// Locales the worker accepts. A different value is refused, not defaulted.
