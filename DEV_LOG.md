@@ -1,5 +1,23 @@
 # 3D-Craft 開發日誌 (DEV_LOG.md)
 
+## 2026-12-22 — seed 88 判定與完整 `npm test` 結果
+
+### 1. seed 88（`tests/phase8/recognize-shared-blend-rebuild.test.ts`）：本輪未能重現
+- 同步後 `main`（`3bb6c5f`）單獨跑該檔：7／7 通過（205 秒）。
+- 同步前 `0bf15fa` 乾淨 worktree（另行 `npm ci`）單獨跑同一檔：7／7 通過（206 秒）。
+- `3bb6c5f` 完整 `npm test`：該檔未失敗。
+- 2026-12-21 那次紅燈的根因**未查明**；三次通過不代表已修復，也不據此標為「既有」。AGENTS.md 2026-11-26 記過此種子在 CI 上會變動。
+
+### 2. 完整 `npm test`（16 邏輯核心，`maxWorkers` 4，2628 秒）
+- 測試檔 629 通過、1 失敗、5 跳過（共 635）；測試 7249 通過、1 失敗、30 跳過（共 7280）。
+- 唯一失敗：`packages/io/test/names.test.ts`「leaves an untouched new document out of the browser tab title」。
+- **根因**：`a0aeaa2`（品牌改名）把 `windowTitle` 改為 `3D-Craft`，未同步更新本測試。同一檔在 `0bf15fa` 為 4／4 通過，屬改名引入的退步。
+- **修正**：測試期望值改為 `3D-Craft`（4 行）；單檔 4／4 通過、`npm run typecheck` 通過。修正後**未重跑**完整 `npm test`。
+- **預防**：改名這類跨套件字串變更，推送前須跑完整 `npm test`（`prepush` 只含型別檢查與 lint，攔不到）。
+- **觀察（未處理）**：`packages/drawing/src/pdf.ts` 的 PDF Producer 與 `packages/io/test/stl.test.ts` 所見的 STL 標頭仍為 `3D-Builder`。
+
+---
+
 ## 2026-12-21 — 第一次上游同步（3D-Builder `ea1ec1a7..87e7dfae`，依裁決 Q13）
 
 ### 1. 分出點

@@ -15,10 +15,9 @@
   2. 完整 `npm run verify:ui`：**305／305 通過**。第一輪有 1 項失敗：`tests/e2e/phase3-worker-crash.js`。它在同步**之前**的 `0bf15fa` 也失敗，原因是 M1 把 worker 移到 `store.transport` 之後，腳本仍攔 `store.remote`／`store.worker`；已改成在 `transport.call` 注入故障、以 `store.transport.worker` 判斷 worker 是否被換掉，單獨重跑通過。
   3. GitHub `Repository integrity`：Windows、Ubuntu、macOS 三平台通過、`deploy-pages` 通過。macOS 第一次是 GitHub 沒分配到 runner（job 被取消、一步都沒跑），重跑後通過。`full-suite` 與 `section-offset-cost` 是**跳過**（不是通過），Native CI 也沒有被這次推送觸發。
   4. **完整 `npm test`：未完成判定。** 在同步工作樹對 `9d8bb06d` 啟動後，結果出來前已見 1 項紅燈：`tests/phase8/recognize-shared-blend-rebuild.test.ts` 的 window-rounds fuzz seed 88（「同樣指令、同樣實體、較少重建」，約 29 秒後失敗）。AGENTS.md 2026-11-26 記過這個種子在 CI 上會變動。**尚未判定是否由這次同步引入，也不得標為「既有」**（AGENTS.md §3.6）：接手後先單獨重跑該檔，再在同步前的 `0bf15fa` 乾淨 worktree 重跑同一檔，結果相同才算既有；否則追到引入它的提交並修掉。
+- **2026-12-22 更新（取代上面第 4 項的待辦）**：seed 88 在 `3bb6c5f` 單檔、`0bf15fa` 單檔、`3bb6c5f` 完整 `npm test` 三次皆通過，**未能重現、根因未查明**，再出現時須保留完整失敗訊息再追。完整 `npm test`：7249 通過、1 失敗、30 跳過；失敗項 `packages/io/test/names.test.ts` 是改名提交 `a0aeaa2` 漏改測試，期望值已修正（單檔 4／4），修正後未重跑完整測試。詳見 `DEV_LOG.md` 2026-12-22。
 - **接手後建議順序**：
-  1. 處理上面的 seed 88 判定（依 §3.6：修掉，或向使用者說明並取得延後同意後寫進本檔）。
-  2. 拿到完整 `npm test` 的結果後，把它補進 `DEV_LOG.md`。
-  3. 再依第 3 節繼續 M1 驗收與 M2；M2 開工前的三項前提見 [docs/3d-craft-roadmap.md](docs/3d-craft-roadmap.md) §7。
+  1. 依第 3 節繼續 M1 驗收與 M2；M2 開工前的三項前提見 [docs/3d-craft-roadmap.md](docs/3d-craft-roadmap.md) §7。
 - **在其他電腦重現驗證的注意事項**：
   - `verify:ui` 預設佔用 `5391`、`9333`、`5393` 三個埠，若已有別的 dev server 佔用 `5391`，harness 會誤用它並讓一批腳本瞬間失敗卻仍以 exit 0 結束；用 `VERIFY_UI_ORIGIN`、`VERIFY_UI_DEBUG_PORT`、`VERIFY_UI_SAMPLES_PORT` 改用自己的埠，並確認結果行數是 305。
   - 在 worktree 裡不要搬動已 `npm ci` 的資料夾：`node_modules/@3db/*` 的連結存絕對路徑，搬動後會解析到別的目錄，型別檢查會出現兩份不同的 `Kernel`。需要搬動就重建連結，或重新 `npm ci`。

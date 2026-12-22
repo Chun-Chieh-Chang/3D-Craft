@@ -20,10 +20,10 @@ describe('part name (as SolidWorks names a part)', () => {
   });
 
   it('leaves an untouched new document out of the browser tab title', () => {
-    expect(windowTitle(null, false, '零件1')).toBe('3D-Builder');
-    expect(windowTitle(null, true, '零件1 *')).toBe('零件1 * - 3D-Builder');
-    expect(windowTitle('定位板.3dbx', false, '定位板.3dbx')).toBe('定位板.3dbx - 3D-Builder');
-    expect(windowTitle('定位板.3dbx', true, '定位板.3dbx *')).toBe('定位板.3dbx * - 3D-Builder');
+    expect(windowTitle(null, false, '零件1')).toBe('3D-Craft');
+    expect(windowTitle(null, true, '零件1 *')).toBe('零件1 * - 3D-Craft');
+    expect(windowTitle('定位板.3dbx', false, '定位板.3dbx')).toBe('定位板.3dbx - 3D-Craft');
+    expect(windowTitle('定位板.3dbx', true, '定位板.3dbx *')).toBe('定位板.3dbx * - 3D-Craft');
   });
 
   it('names files after it, safely', () => {
