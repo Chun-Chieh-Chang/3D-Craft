@@ -323,11 +323,33 @@ fn spawn_suspended_with_args(exe: &Path, args: &str) -> io::Result<Suspended> {
             return Err(e);
         }
     };
+    // Diagnostics: with CRAFT_WORKER_STDERR set, the worker's standard error is forwarded to the
+    // host's, so a worker that exits before answering says why (CI sets it). Off by default.
+    let errors = if std::env::var_os("CRAFT_WORKER_STDERR").is_some() {
+        match pipe(false) {
+            Ok(p) => Some(p),
+            Err(e) => {
+                unsafe {
+                    CloseHandle(child_in);
+                    CloseHandle(host_in);
+                    CloseHandle(host_out);
+                    CloseHandle(child_out);
+                }
+                return Err(e);
+            }
+        }
+    } else {
+        None
+    };
     let close_all = || unsafe {
         CloseHandle(child_in);
         CloseHandle(host_in);
         CloseHandle(host_out);
         CloseHandle(child_out);
+        if let Some((r, w)) = errors {
+            CloseHandle(r);
+            CloseHandle(w);
+        }
     };
 
     const PROC_THREAD_ATTRIBUTE_HANDLE_LIST: usize = 0x0002_0002;
@@ -347,7 +369,8 @@ fn spawn_suspended_with_args(exe: &Path, args: &str) -> io::Result<Suspended> {
         capability_count: 0,
         reserved: 0,
     };
-    let inherit = [child_in, child_out];
+    let inherit_all = [child_in, child_out, errors.map_or(0, |(_, w)| w)];
+    let inherit = &inherit_all[..if errors.is_some() { 3 } else { 2 }];
     let ok = unsafe {
         UpdateProcThreadAttribute(
             list_ptr,
@@ -363,7 +386,7 @@ fn spawn_suspended_with_args(exe: &Path, args: &str) -> io::Result<Suspended> {
                 0,
                 PROC_THREAD_ATTRIBUTE_HANDLE_LIST,
                 inherit.as_ptr() as *mut c_void,
-                std::mem::size_of_val(&inherit),
+                std::mem::size_of_val(inherit),
                 std::ptr::null_mut(),
                 std::ptr::null_mut(),
             ) != 0
@@ -384,7 +407,7 @@ fn spawn_suspended_with_args(exe: &Path, args: &str) -> io::Result<Suspended> {
     startup.startup.flags = STARTF_USESTDHANDLES;
     startup.startup.std_input = child_in;
     startup.startup.std_output = child_out;
-    startup.startup.std_error = 0; // no stderr: the worker writes nothing there that matters
+    startup.startup.std_error = errors.map_or(0, |(_, w)| w); // none unless diagnosing
     startup.attribute_list = list_ptr;
 
     let application = wide(exe.as_os_str());
@@ -412,6 +435,16 @@ fn spawn_suspended_with_args(exe: &Path, args: &str) -> io::Result<Suspended> {
         // EOF propagates when the worker exits.
         CloseHandle(child_in);
         CloseHandle(child_out);
+        if let Some((_, w)) = errors {
+            CloseHandle(w);
+        }
+    }
+    if let Some((r, _)) = errors {
+        // SAFETY: `r` is the host's own read end, owned from here on by the thread.
+        let mut from = unsafe { File::from_raw_handle(r as *mut c_void) };
+        std::thread::spawn(move || {
+            let _ = io::copy(&mut from, &mut io::stderr());
+        });
     }
     if created == 0 {
         unsafe {

@@ -78,6 +78,9 @@ jobs:
         # `cargo test -p craft-host` does not rebuild the sibling binary; it must exist in target/debug.
         run: cargo build --manifest-path native/Cargo.toml -p craft-worker
       - name: Test craft-protocol, craft-worker and craft-host
+        env:
+          # A sandboxed file job that exits before init reports why on stderr (ADR 1002).
+          CRAFT_WORKER_STDERR: "1"
         run: cargo test --manifest-path native/Cargo.toml -p craft-protocol -p craft-worker -p craft-host -- --test-threads=2
 
   cross-platform-check:
