@@ -10,7 +10,7 @@
 
 ## 2. 決定
 
-1. **worker 一開始就接管管道**（`craft-worker/src/channel.rs`）：複製原本的 stdout handle 作為私有通道，再把 C 執行期的 fd 1 與 `STD_OUTPUT_HANDLE` 導向 `NUL`。之後 `std::cout`、`printf`、`println!` 與直接寫標準輸出 handle 都碰不到回覆。
+1. **worker 一開始就接管管道**（`craft-worker/src/channel.rs`）：複製原本的 stdout handle 作為私有通道，再把 C 執行期的 fd 1 與 `STD_OUTPUT_HANDLE` 導向 `NUL`。**2026-12-22 更正（ADR 1002）**：Windows 改為導向 worker 自己的一條管道，由一個執行緒讀出後丟棄，不再用 `NUL`。原因是在讀檔 job 的 AppContainer 內，CI 的 Windows Server 拒絕開啟 `NUL`，worker 會在 init 前就以代碼 1 結束；本機 Windows 11 允許，所以本機測不到。之後 `std::cout`、`printf`、`println!` 與直接寫標準輸出 handle 都碰不到回覆。
 2. **OCCT 訊息隨回覆傳回**：移除預設輸出器，改裝收集器。`RpcResponse` 新增 `messages`（`gravity`、`text`）與 `messages_dropped`，屬於引發它的那一次呼叫；沒有訊息時不寫這兩個欄位，資料框與以前相同。每次最多 200 則、每則 1000 位元組，超過的只計數。和 OCCT 自己的輸出器一樣，不收 trace。文字是 OCCT 的英文原文，供診斷用，不直接給使用者看。
 
 ## 3. 沒有採用的做法

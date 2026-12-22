@@ -38,6 +38,11 @@
    - **同一個性質也進一般測試**（`craft-protocol/tests/frame_mutation.rs`）：在穩定版工具鏈上，用合法 frame 與它們的突變，每次 `cargo test` 都跑。
    - **BinTools 不 fuzz**：預編譯的 OCCT 沒有插樁，libFuzzer 拿不到覆蓋率，ASan 也看不到 OCCT 內部的記憶體錯誤，只能抓到真的崩潰，容易被誤讀成「已 fuzz、安全」。它的風險改記為路線圖 §M2 的待辦「BinTools 隔離」。
 
+8. **CI 首跑後的兩項修正**：
+   - 在 CI 的 Windows Server 上，容器內的 worker 開不了 `NUL`，在 init 前以代碼 1 結束（本機 Windows 11 允許，所以本機三項 IGES／上限／取消測試都過）。ADR 1001 的輸出丟棄改為 worker 自己的管道加一個讀出丟棄的執行緒，不再依賴 `NUL`。
+   - 為了查出這件事：worker 在 init 前結束時，啟動錯誤會附上它的結束代碼；設定 `CRAFT_WORKER_STDERR` 時（Native CI 有設），讀檔 job 的 stderr 會轉給 host。預設不轉。
+   - **本機的隔離驗證比預期弱**：拿掉 `TKernel.dll` 上給容器的讀取權限，本機的讀檔 job 仍然載入得了它，所以本機證明不了「授權確實必要」。原因未查。CI 上的結果才是授權機制的真正驗證。
+
 ## 3. 沒有採用的做法
 
 - **Low integrity**：最簡單，但讀得到使用者檔案，不符合要求（見 §1）。
