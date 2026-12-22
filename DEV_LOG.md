@@ -1,5 +1,38 @@
 # 3D-Craft 開發日誌 (DEV_LOG.md)
 
+## 2026-12-22 — 讀檔 job 的 AppContainer 降權與 CraftFrame fuzz（ADR 1002，M2 前提）
+
+**裁決（使用者，同日）**：AppContainer；只套用讀檔的一次性 job；記憶體 4 GiB、不設 CPU 上限；fuzz 只做 `CraftFrame`，BinTools 改記為待辦「BinTools 隔離」。
+
+**查證後更正路線圖**：路線圖寫「至少 Low integrity」並要求「讀不到使用者檔案系統」，兩者矛盾。Low integrity 只擋寫入，所以採 AppContainer。
+
+**做法**：見 [ADR 1002](docs/adr/1002-file-job-sandbox-and-fuzz.md)。
+
+**驗證**：
+- **容器內自我回報**：在 AppContainer 內，讀使用者暫存檔得到 `PermissionDenied`，寫檔得到 `PermissionDenied`，連本機埠得到 `TimedOut`；host 對同一檔案、同一個埠都成功。
+- **真實 worker**：`igesReadProbe` 在容器內讀損壞的 IGES 樣本，得到 5 面，與未降權時相同。上限調為 256 MiB 時，讀檔 job 配置 512 MiB 失敗，`Compute` job 同樣的配置成功。
+- **突變**：拿掉 AppContainer 屬性、拿掉記憶體上限、在 `decode` 植入 panic，三者都使對應的測試轉紅。
+- **`frame_mutation`**：20 萬筆輸入中 12,461 筆可解碼，往返全部穩定。
+- **全部測試**：`craft-host` 39 項、`craft-protocol` 15 項全過；Windows Clippy（警告視為錯誤）通過；Linux 目標的 `cargo check` 通過；Tauri 端的 `cargo check` 通過。
+
+**量測**（release，各 40 次，兩輪）：
+
+| 種類 | 啟動加初始化中位數 | P95 |
+|---|---|---|
+| `Compute` | 13.96～14.30 ms | 123～127 ms |
+| `ReadsFiles` | 27.10～31.69 ms | 136～139 ms |
+
+**過程中發現**：
+- **測試會跑到舊的 worker**：`cargo test -p craft-host` 不會重建 `craft-worker`。`target/debug` 裡的 worker 停在 12-20，沒有 `igesReadProbe`，第一次跑得到「unknown method」。改原生 worker 後，要先 `cargo build -p craft-worker` 再測 host。
+- **本機無法跑 cargo-fuzz**：Windows MSVC 的 libFuzzer 需要 Visual Studio 的 ASan 元件，即使 `-s none` 也連結不了。所以真正的 fuzz 放在 Linux CI，本機改用穩定版的突變測試檢查同一性質。
+- **Tauri 端要先重新 stage 啟動器**：檢查 Tauri 端前，必須先 `npm run stage-mcp -w @3db/desktop`。品牌更名後，忽略資料夾 `binaries/` 裡只有舊名的啟動器，Tauri 的建置腳本找不到 `3d-craft-mcp`。
+- **工具鏈變動**：本機新增 nightly 工具鏈、`cargo-fuzz` 0.13.2、`x86_64-unknown-linux-gnu` 標準函式庫；rustup 自動更新到 1.29.4。
+
+**未完成**：
+- `native-fuzz.yml` 還沒在 GitHub 上跑過。
+- STEP 讀檔器在容器內的行為還沒驗證。
+- Tauri capability 與 `csp: null` 還沒處理。
+
 ## 2026-12-22 — worker 的回覆通道與 stdout 分離（ADR 1001，M2 第一項）
 
 **重現**：新增 `stdoutProbe` 後、修正前，`reply_channel` 測試失敗：`KernelCrash: worker exited: bad frame length 2021161080`。另以 15 個正常與損壞的 IGES 檔實測 OCCT 讀檔器，每一個都印 `Total number of loaded entities N.`，所以不只有「帶警告的檔案」會破壞資料流，任何 IGES 檔都會。

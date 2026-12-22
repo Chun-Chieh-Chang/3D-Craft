@@ -1,0 +1,25 @@
+# Fuzz targets for the native side (roadmap §M2 "不可信檔案的隔離" item 2, ADR 1002).
+# A workspace of its own: it needs the nightly toolchain and libFuzzer, which the main workspace
+# must not. Run: cargo +nightly fuzz run craft_frame_decode
+[package]
+name = "craft-fuzz"
+version = "0.0.0"
+publish = false
+edition = "2021"
+
+[package.metadata]
+cargo-fuzz = true
+
+[dependencies]
+libfuzzer-sys = "0.4"
+craft-protocol = { path = "../crates/craft-protocol" }
+
+[[bin]]
+name = "craft_frame_decode"
+path = "fuzz_targets/craft_frame_decode.rs"
+test = false
+doc = false
+bench = false
+
+[workspace]
+members = ["."]

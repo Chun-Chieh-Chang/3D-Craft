@@ -5,8 +5,14 @@
 mod job_object;
 pub mod pipe_shm;
 mod power;
+mod sandbox;
 mod shared;
 mod supervisor;
 
+#[cfg(windows)]
+pub use sandbox::process_in_app_container;
 pub use shared::{SharedBuffers, SharedOutcome, SharedReply, SharedSection};
-pub use supervisor::{RoutedReply, Supervisor, DEFAULT_HEAP_GROWTH_LIMIT, DEFAULT_SWAP_BUDGET};
+pub use supervisor::{
+    JobKind, RoutedReply, Supervisor, DEFAULT_HEAP_GROWTH_LIMIT, DEFAULT_SWAP_BUDGET,
+    FILE_JOB_MEMORY_LIMIT,
+};

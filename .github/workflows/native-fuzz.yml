@@ -1,0 +1,59 @@
+# Coverage-guided fuzzing of the native side (roadmap §M2 "不可信檔案的隔離" item 2, ADR 1002).
+#
+# Linux only: CraftFrame decoding is pure Rust, and libFuzzer needs the AddressSanitizer runtime,
+# which the Windows runners' MSVC toolchain does not ship by default. The same property runs on
+# every `cargo test` in crates/craft-protocol/tests/frame_mutation.rs, on all platforms.
+# BinTools (OCCT) is not fuzzed here: the prebuilt OCCT is not instrumented, so libFuzzer would
+# see no coverage and AddressSanitizer no memory errors inside it (decision 2026-12-22; the risk is
+# tracked as the roadmap §M2 todo "BinTools 隔離" instead).
+name: Native fuzz
+
+on:
+  push:
+    paths:
+      - 'native/crates/craft-protocol/**'
+      - 'native/fuzz/**'
+      - '.github/workflows/native-fuzz.yml'
+  workflow_dispatch:
+    inputs:
+      seconds:
+        description: How long to fuzz each target
+        type: number
+        default: 600
+  schedule:
+    # Nightly, after the 02:00 full unit suite of Repository integrity.
+    - cron: '30 3 * * *'
+
+permissions:
+  contents: read
+
+jobs:
+  craft-frame-decode:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install nightly Rust and cargo-fuzz
+        run: |
+          rustup toolchain install nightly --profile minimal
+          cargo +nightly install cargo-fuzz --locked
+      # The corpus grows run after run; a fresh key each run saves what this run found.
+      - name: Restore the corpus
+        uses: actions/cache@v4
+        with:
+          path: native/fuzz/corpus
+          key: fuzz-corpus-${{ github.run_id }}
+          restore-keys: fuzz-corpus-
+      - name: Fuzz craft_frame_decode
+        working-directory: native/fuzz
+        env:
+          # A push gets a short smoke run; the schedule and a manual run get the full time.
+          SECONDS_TO_RUN: ${{ github.event_name == 'push' && 60 || inputs.seconds || 600 }}
+        run: cargo +nightly fuzz run craft_frame_decode -- -max_total_time=$SECONDS_TO_RUN -rss_limit_mb=2048
+      - name: Keep the failing input
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: craft-frame-decode-artifacts
+          path: native/fuzz/artifacts
+          if-no-files-found: ignore

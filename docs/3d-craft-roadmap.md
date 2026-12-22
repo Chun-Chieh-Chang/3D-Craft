@@ -429,6 +429,9 @@ C++ 例外一旦穿透 `extern "C"` / `cxx` 邊界進入 Rust stack frame 即屬
 - **取消語意**：`JobApi` 的 `cancel()` 與逾時必須在 job 執行中可送達（M1b 第 3 項）；頁面收到 `JobStopped`，`reason` 為 `'cancelled' | 'time' | 'crashed'` 三者之一（`apps/web/src/worker/job.ts` 現行定義）。
 - **資料通道與 stdout 分離（2026-12-21 第二輪審查；硬性前提，2026-12-22 已完成，見 [ADR 1001](adr/1001-worker-reply-channel.md)）**：見 §2.3「資料通道不得是 stdout」。M2 的四個方法全都會呼叫 OCCT 讀檔器，這一項沒修，第一個帶警告的 IGES 檔就會讓通道失效。
 - **不可信檔案的隔離（2026-12-21 第二輪審查；硬性前提）**：WASM 版解析 STEP／IGES／STL／`BinTools` 是在瀏覽器沙盒裡；搬到原生之後，同樣的 OCCT 解析程式碼以使用者完整權限執行。M2 正是第一批「讀外部檔案」的原生方法，OCCT 讀檔器若有記憶體損毀缺陷，影響範圍就從「分頁崩潰」擴大成「可在使用者帳號下執行程式」。要求：(1) 讀檔用的一次性 worker 以受限權限執行（Windows：restricted token 或 AppContainer，至少 Low integrity；Job Object 加記憶體與 CPU 時間上限），讀不到使用者檔案系統，只吃 host 傳進來的位元組；(2) 對 `CraftFrame` 解碼與 `BinTools` 讀取各建一個 fuzz harness（`cargo fuzz`），列入 Nightly；(3) Tauri 自訂命令（`craft_invoke` 等）以 capability 明確列出允許的視窗來源，現行 `tauri.conf.json` 的 `csp: null` 在原生命令開放後要重新評估。降權後的實測開銷（spawn 時間）一併寫入 `DEV_LOG.md`，再決定是否只對讀檔 job 套用。
+  - **2026-12-22 部分完成（[ADR 1002](adr/1002-file-job-sandbox-and-fuzz.md)）**：(1) 讀檔的一次性 job（`JobKind::ReadsFiles`）改在無 capability 的 AppContainer 內啟動，巢狀 Job Object 每行程記憶體上限 4 GiB、不設 CPU 上限，以暫停狀態建立後才入 Job；常駐 worker 與 `Compute` job 不變。**更正上方要求**：Low integrity 只擋寫入、仍讀得到使用者檔案，達不到「讀不到使用者檔案系統」，所以採 AppContainer。實測降權每次啟動多約 13～17 ms（中位數 27～32 ms 對 14 ms）。(2) `CraftFrame` 解碼的 cargo-fuzz 目標進每晚 `native-fuzz.yml`（Linux），同一性質也進一般 `cargo test`；**BinTools 不 fuzz**（OCCT 未插樁，只能抓崩潰，裁決 2026-12-22）。(3) Tauri capability／`csp: null` 仍未處理。
+  - **待辦「BinTools 隔離」（2026-12-22 登錄）**：常駐 worker 以完整權限解碼頁面送來的 BinTools，且沒有 fuzz，是降權後剩下的主要攻擊面。決定前先量「把 BinTools 解碼移進沙箱」對 M1 延遲的影響；在那之前，不得把讀檔 job 的降權寫成「原生解析已隔離」。
+  - **對 `probeIges < 40 ms` 的影響**：降權後光啟動就約 27～32 ms，留給解析的大約只剩 10 ms。開工 `probeIges` 時先量，必要時讓讀檔 job 預熱備用行程。
 
 #### 核心工作項目
 1. **`ProbeApi.probeIges`**：於 Ephemeral `craft-worker` 透過記憶體串流執行 `IGESControl_Reader` + `repairImport`，省去每次載入 43 MB WASM 的啟動延遲，逾時即由 `craft-host` 直接 OS `kill`。

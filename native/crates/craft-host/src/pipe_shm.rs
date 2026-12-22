@@ -11,11 +11,13 @@
 //!   large request cannot deadlock against a large response on a full pipe buffer.
 //! - Progress frames (`FLAG_PROGRESS`, never `FLAG_RESPONSE`) may interleave before the final
 //!   response on the same pipe; they are decoded by request `id` and delivered to the callback.
-//! - The child handle lives behind its own `Arc<Mutex<Child>>` ([`WorkerKiller`]) so another thread
+//! - The process handle lives behind its own `Arc<Mutex<Process>>` ([`WorkerKiller`]) so another thread
 //!   can kill a spinning worker without touching the channel's I/O borrow.
+//! - Workers for untrusted files start in an AppContainer through [`WorkerChannel::spawn_sandboxed`]
+//!   (ADR 1002); the channel is the same, only the process and its pipes are created differently.
 
 use std::io::{self, BufReader, Read, Write};
-use std::process::{Child, ChildStdin, ChildStdout, Command, ExitStatus, Stdio};
+use std::process::{Child, Command, ExitStatus, Stdio};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
@@ -25,10 +27,48 @@ use craft_protocol::frame::{
 };
 use craft_protocol::rpc::{method, RpcProgress, RpcRequest, RpcResponse};
 
+/// Held while a worker is created, by both spawn paths. A child inherits every inheritable handle
+/// that exists while it is created, unless its creator restricts the list as the sandbox path
+/// does; `std::process::Command` does not. Without this lock a resident worker spawned at the
+/// same moment could inherit a sandboxed job's pipe ends and keep them open, so the host would
+/// never see EOF from that job.
+static SPAWN_LOCK: Mutex<()> = Mutex::new(());
+
+/// The worker process, created either by `std::process::Command` or by the sandbox.
+pub(crate) enum Process {
+    Std(Child),
+    #[cfg(windows)]
+    Sandboxed(crate::sandbox::RawProcess),
+}
+
+impl Process {
+    fn kill(&mut self) -> io::Result<()> {
+        match self {
+            Process::Std(c) => c.kill(),
+            #[cfg(windows)]
+            Process::Sandboxed(p) => p.kill(),
+        }
+    }
+    fn try_wait(&mut self) -> io::Result<Option<ExitStatus>> {
+        match self {
+            Process::Std(c) => c.try_wait(),
+            #[cfg(windows)]
+            Process::Sandboxed(p) => p.try_wait(),
+        }
+    }
+    fn wait(&mut self) -> io::Result<ExitStatus> {
+        match self {
+            Process::Std(c) => c.wait(),
+            #[cfg(windows)]
+            Process::Sandboxed(p) => p.wait(),
+        }
+    }
+}
+
 /// Cloneable handle that can terminate the worker without touching its I/O state.
 #[derive(Clone)]
 pub struct WorkerKiller {
-    child: Arc<Mutex<Child>>,
+    child: Arc<Mutex<Process>>,
 }
 
 impl WorkerKiller {
@@ -50,10 +90,13 @@ impl WorkerKiller {
 
 /// A running worker process with its framed channel.
 pub struct WorkerChannel {
-    child: Arc<Mutex<Child>>,
+    child: Arc<Mutex<Process>>,
     pid: u32,
-    stdin: Option<ChildStdin>,
-    stdout: BufReader<ChildStdout>,
+    stdin: Option<Box<dyn Write + Send>>,
+    stdout: BufReader<Box<dyn Read + Send>>,
+    /// The sandboxed worker's own job (memory cap). Dropped with the channel, which kills the
+    /// worker if it is still running.
+    _limits: Option<crate::job_object::LimitedJob>,
     next_id: u64,
     /// Monotonic id for logs and hot-swap bookkeeping.
     pub generation: u64,
@@ -68,7 +111,12 @@ impl WorkerChannel {
             .stdout(Stdio::piped())
             .stderr(Stdio::null());
         crate::job_object::configure_child(&mut command);
-        let mut child = command.spawn()?;
+        let mut child = {
+            let _guard = SPAWN_LOCK
+                .lock()
+                .map_err(|_| io::Error::other("spawn lock poisoned"))?;
+            command.spawn()?
+        };
         let pid = child.id();
         let stdin = child
             .stdin
@@ -79,13 +127,61 @@ impl WorkerChannel {
             .take()
             .ok_or_else(|| io::Error::other("worker stdout missing"))?;
         Ok(Self {
-            child: Arc::new(Mutex::new(child)),
+            child: Arc::new(Mutex::new(Process::Std(child))),
             pid,
-            stdin: Some(stdin),
-            stdout: BufReader::new(stdout),
+            stdin: Some(Box::new(stdin)),
+            stdout: BufReader::new(Box::new(stdout)),
+            _limits: None,
             next_id: 0,
             generation,
         })
+    }
+
+    /// Spawn the worker inside the AppContainer for untrusted files (ADR 1002): it reads nothing
+    /// but its own executable and DLLs, has no network, and is killed if it commits more than
+    /// `process_memory` bytes. It joins `host_job` (dies with the host) before it runs.
+    #[cfg(windows)]
+    pub fn spawn_sandboxed(
+        exe: &std::path::Path,
+        generation: u64,
+        host_job: &crate::job_object::JobGuard,
+        process_memory: usize,
+    ) -> io::Result<Self> {
+        let suspended = {
+            let _guard = SPAWN_LOCK
+                .lock()
+                .map_err(|_| io::Error::other("spawn lock poisoned"))?;
+            crate::sandbox::spawn_suspended(exe)?
+        };
+        // Order matters: the host job first, then the worker's own job nests inside it.
+        let process = suspended.process.handle();
+        host_job.assign_handle(process)?;
+        let limits = crate::job_object::LimitedJob::with_process_memory(process_memory)?;
+        limits.assign_handle(process)?;
+        let (process, stdin, stdout) = suspended.resume();
+        let pid = process.id();
+        Ok(Self {
+            child: Arc::new(Mutex::new(Process::Sandboxed(process))),
+            pid,
+            stdin: Some(Box::new(stdin)),
+            stdout: BufReader::new(Box::new(stdout)),
+            _limits: Some(limits),
+            next_id: 0,
+            generation,
+        })
+    }
+
+    #[cfg(not(windows))]
+    pub fn spawn_sandboxed(
+        _exe: &std::path::Path,
+        _generation: u64,
+        _host_job: &crate::job_object::JobGuard,
+        _process_memory: usize,
+    ) -> io::Result<Self> {
+        Err(io::Error::new(
+            io::ErrorKind::Unsupported,
+            "no sandbox for file-reading jobs on this platform (ADR 1002)",
+        ))
     }
 
     pub fn pid(&self) -> u32 {
@@ -213,7 +309,7 @@ impl WorkerChannel {
     }
 }
 
-fn read_frame(stdout: &mut BufReader<ChildStdout>) -> io::Result<Vec<u8>> {
+fn read_frame(stdout: &mut BufReader<Box<dyn Read + Send>>) -> io::Result<Vec<u8>> {
     let mut len_buf = [0u8; 4];
     stdout.read_exact(&mut len_buf)?;
     let len = u32::from_le_bytes(len_buf) as usize;
@@ -234,7 +330,7 @@ fn invalid(message: impl Into<String>) -> io::Error {
 
 /// Read frames until the final response for `id`, handing every progress frame to `on_progress`.
 fn read_outcome(
-    stdout: &mut BufReader<ChildStdout>,
+    stdout: &mut BufReader<Box<dyn Read + Send>>,
     id: u64,
     on_progress: &mut dyn FnMut(RpcProgress),
 ) -> io::Result<RpcOutcome> {

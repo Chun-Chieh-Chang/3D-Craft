@@ -10,7 +10,7 @@ use std::sync::Arc;
 use std::thread;
 use std::time::{Duration, Instant};
 
-use craft_host::Supervisor;
+use craft_host::{JobKind, Supervisor};
 use craft_protocol::frame::{blob_ref, DType, OwnedBlob};
 use craft_protocol::rpc::{method, RpcProgress};
 use rmpv::Value;
@@ -280,7 +280,7 @@ fn high_water_hot_swap_replaces_the_process_with_real_memory() {
 #[test]
 fn ephemeral_job_cancel_kills_the_process() {
     let sup = Supervisor::new(worker_path(), 512 * MIB).expect("supervisor");
-    let job = sup.spawn_job().expect("spawn job");
+    let job = sup.spawn_job(JobKind::Compute).expect("spawn job");
     let pid = sup.job_pid(job).expect("job pid");
     let reply = sup
         .job_call(job, method::MEMORY_PROBE, vec![])
@@ -303,7 +303,7 @@ fn ephemeral_job_cancel_kills_the_process() {
 fn job_cancel_lands_while_the_job_is_running_and_the_resident_worker_stays_responsive() {
     let sup = Arc::new(Supervisor::new(worker_path(), 512 * MIB).expect("supervisor"));
     sup.start().expect("start");
-    let job = sup.spawn_job().expect("spawn job");
+    let job = sup.spawn_job(JobKind::Compute).expect("spawn job");
     let job_pid = sup.job_pid(job).expect("job pid");
 
     // The job spins for 10 s, uninterruptible by protocol.
@@ -693,7 +693,7 @@ fn progress_frames_arrive_before_the_answer() {
 #[test]
 fn job_call_forwards_blobs_and_progress() {
     let sup = Supervisor::new(worker_path(), 512 * MIB).expect("supervisor");
-    let job = sup.spawn_job().expect("spawn job");
+    let job = sup.spawn_job(JobKind::Compute).expect("spawn job");
     let payload = b"job blob payload".to_vec();
     let blob = OwnedBlob {
         dtype: DType::U8,
@@ -841,7 +841,7 @@ fn the_host_and_every_worker_stay_out_of_power_saving() {
     let sup = Supervisor::new(worker_path(), 512 * MIB).expect("supervisor");
     sup.start().expect("start");
     let standby = wait_for_standby(&sup, 10_000);
-    let job = sup.spawn_job().expect("spawn job");
+    let job = sup.spawn_job(JobKind::Compute).expect("spawn job");
     let pids = [
         std::process::id(),
         sup.active_pid().expect("active pid"),

@@ -20,66 +20,18 @@ impl JobGuard {
     pub fn install() -> io::Result<Self> {
         #[cfg(windows)]
         {
-            unsafe {
-                let handle = CreateJobObjectW(std::ptr::null_mut(), std::ptr::null());
-                if handle == 0 {
-                    return Err(io::Error::last_os_error());
-                }
-                // JOBOBJECT_EXTENDED_LIMIT_INFORMATION (info class 9) with KILL_ON_JOB_CLOSE.
-                // KILL_ON_JOB_CLOSE is only accepted in the extended limit flags, not the basic ones.
-                #[repr(C)]
-                #[derive(Default)]
-                struct BasicLimits {
-                    per_process_user_time: i64,
-                    per_job_user_time: i64,
-                    limit_flags: u32,
-                    minimum_working_set: usize,
-                    maximum_working_set: usize,
-                    active_process_limit: u32,
-                    affinity: usize,
-                    priority_class: u32,
-                    scheduling_class: u32,
-                }
-                #[repr(C)]
-                #[derive(Default)]
-                struct IoCounters {
-                    read_ops: u64,
-                    write_ops: u64,
-                    other_ops: u64,
-                    read_bytes: u64,
-                    write_bytes: u64,
-                    other_bytes: u64,
-                }
-                #[repr(C)]
-                #[derive(Default)]
-                struct ExtendedLimits {
-                    basic: BasicLimits,
-                    io: IoCounters,
-                    process_memory_limit: usize,
-                    job_memory_limit: usize,
-                    peak_process_memory: usize,
-                    peak_job_memory: usize,
-                }
-                const JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE: u32 = 0x0000_2000;
-                const JOBOBJECT_EXTENDED_LIMIT_INFORMATION: u32 = 9;
-                let mut info: ExtendedLimits = ExtendedLimits::default();
-                info.basic.limit_flags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
-                let ok = SetInformationJobObject(
-                    handle,
-                    JOBOBJECT_EXTENDED_LIMIT_INFORMATION,
-                    &mut info as *mut _ as *mut std::ffi::c_void,
-                    std::mem::size_of::<ExtendedLimits>() as u32,
-                );
-                if ok == 0 {
-                    let err = io::Error::last_os_error();
-                    CloseHandle(handle);
-                    return Err(err);
-                }
-                Ok(Self { handle })
-            }
+            let handle = create_job(JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE, 0)?;
+            Ok(Self { handle })
         }
         #[cfg(not(windows))]
         Ok(Self {})
+    }
+
+    /// Add a child created suspended (the sandbox path), by its process handle. No PID race: the
+    /// child has not run yet.
+    #[cfg(windows)]
+    pub fn assign_handle(&self, process: isize) -> io::Result<()> {
+        assign(self.handle, process)
     }
 
     /// Add a just-spawned child to the job. Must be called immediately after spawn (before the
@@ -106,6 +58,114 @@ impl JobGuard {
             let _ = pid;
         }
         Ok(())
+    }
+}
+
+/// A Job Object of its own for one sandboxed worker (ADR 1002). Assigned after the host job, so
+/// Windows nests it inside: the host job still kills the worker if the host dies, and this one
+/// adds a per-process memory cap that must not apply to the resident worker. Dropping it closes
+/// the job, which kills the worker (`KILL_ON_JOB_CLOSE`).
+pub struct LimitedJob {
+    #[cfg(windows)]
+    handle: isize,
+}
+
+impl LimitedJob {
+    /// A job whose processes are killed when they commit more than `process_memory` bytes.
+    #[cfg(windows)]
+    pub fn with_process_memory(process_memory: usize) -> io::Result<Self> {
+        const JOB_OBJECT_LIMIT_PROCESS_MEMORY: u32 = 0x0000_0100;
+        let handle = create_job(
+            JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE | JOB_OBJECT_LIMIT_PROCESS_MEMORY,
+            process_memory,
+        )?;
+        Ok(Self { handle })
+    }
+
+    #[cfg(windows)]
+    pub fn assign_handle(&self, process: isize) -> io::Result<()> {
+        assign(self.handle, process)
+    }
+}
+
+impl Drop for LimitedJob {
+    fn drop(&mut self) {
+        #[cfg(windows)]
+        unsafe {
+            CloseHandle(self.handle);
+        }
+    }
+}
+
+#[cfg(windows)]
+const JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE: u32 = 0x0000_2000;
+
+#[cfg(windows)]
+fn assign(job: isize, process: isize) -> io::Result<()> {
+    if unsafe { AssignProcessToJobObject(job, process) } == 0 {
+        return Err(io::Error::last_os_error());
+    }
+    Ok(())
+}
+
+/// Create a job with the given extended limit flags (KILL_ON_JOB_CLOSE is only accepted there,
+/// not in the basic flags) and per-process memory limit (0 = none).
+#[cfg(windows)]
+fn create_job(limit_flags: u32, process_memory: usize) -> io::Result<isize> {
+    #[repr(C)]
+    #[derive(Default)]
+    struct BasicLimits {
+        per_process_user_time: i64,
+        per_job_user_time: i64,
+        limit_flags: u32,
+        minimum_working_set: usize,
+        maximum_working_set: usize,
+        active_process_limit: u32,
+        affinity: usize,
+        priority_class: u32,
+        scheduling_class: u32,
+    }
+    #[repr(C)]
+    #[derive(Default)]
+    struct IoCounters {
+        read_ops: u64,
+        write_ops: u64,
+        other_ops: u64,
+        read_bytes: u64,
+        write_bytes: u64,
+        other_bytes: u64,
+    }
+    #[repr(C)]
+    #[derive(Default)]
+    struct ExtendedLimits {
+        basic: BasicLimits,
+        io: IoCounters,
+        process_memory_limit: usize,
+        job_memory_limit: usize,
+        peak_process_memory: usize,
+        peak_job_memory: usize,
+    }
+    const JOBOBJECT_EXTENDED_LIMIT_INFORMATION: u32 = 9;
+    unsafe {
+        let handle = CreateJobObjectW(std::ptr::null_mut(), std::ptr::null());
+        if handle == 0 {
+            return Err(io::Error::last_os_error());
+        }
+        let mut info = ExtendedLimits::default();
+        info.basic.limit_flags = limit_flags;
+        info.process_memory_limit = process_memory;
+        let ok = SetInformationJobObject(
+            handle,
+            JOBOBJECT_EXTENDED_LIMIT_INFORMATION,
+            &mut info as *mut _ as *mut std::ffi::c_void,
+            std::mem::size_of::<ExtendedLimits>() as u32,
+        );
+        if ok == 0 {
+            let err = io::Error::last_os_error();
+            CloseHandle(handle);
+            return Err(err);
+        }
+        Ok(handle)
     }
 }
 

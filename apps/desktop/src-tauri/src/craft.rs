@@ -158,10 +158,18 @@ pub async fn craft_worker_cancel(state: tauri::State<'_, CraftState>) -> Result<
 }
 
 /// Spawn an ephemeral job worker; returns its numeric job handle for `craft_job_call`/cancel.
+/// `kind` is required: `"readsFiles"` for a job that parses bytes of an outside file (it runs in
+/// the AppContainer with a memory cap, ADR 1002), `"compute"` for one on the app's own data. Any
+/// other value is refused rather than defaulted, so a file job cannot start unsandboxed by mistake.
 #[tauri::command]
-pub async fn craft_job_spawn(state: tauri::State<'_, CraftState>) -> Result<u64, String> {
+pub async fn craft_job_spawn(state: tauri::State<'_, CraftState>, kind: String) -> Result<u64, String> {
+    let kind = match kind.as_str() {
+        "readsFiles" => craft_host::JobKind::ReadsFiles,
+        "compute" => craft_host::JobKind::Compute,
+        other => return Err(format!("InvalidInput: unknown job kind {other:?} (readsFiles | compute)")),
+    };
     let supervisor = state.supervisor.clone();
-    tauri::async_runtime::spawn_blocking(move || supervisor.spawn_job().map_err(|e| e.to_string()))
+    tauri::async_runtime::spawn_blocking(move || supervisor.spawn_job(kind).map_err(|e| e.to_string()))
         .await
         .map_err(|e| format!("craft_job_spawn task failed: {e}"))?
 }

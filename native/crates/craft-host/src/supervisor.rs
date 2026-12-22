@@ -23,7 +23,7 @@
 use std::collections::HashMap;
 use std::io;
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, TryLockError};
 use std::thread;
 use std::time::{Duration, Instant};
@@ -203,6 +203,9 @@ struct Shared {
     buffers: Mutex<Option<Arc<SharedBuffers>>>,
     /// Held for one whole shared call: there is a single pair of buffers.
     exchange: Mutex<()>,
+    /// Per-process memory cap of file-reading jobs; [`FILE_JOB_MEMORY_LIMIT`] unless a test lowers
+    /// it so the cap can really be hit.
+    file_job_memory: AtomicUsize,
     _job: JobGuard,
 }
 
@@ -220,6 +223,20 @@ struct Inner {
     swap_suspended: bool,
     shutting_down: bool,
 }
+
+/// What a one-shot job does, which decides how its worker is started (ADR 1002).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum JobKind {
+    /// Parses bytes of a file from outside (IGES, STEP, STL, ...): runs in the AppContainer with
+    /// [`FILE_JOB_MEMORY_LIMIT`]. Fails on platforms without that sandbox rather than run bare.
+    ReadsFiles,
+    /// Works on data the app produced itself: same rights as the resident worker.
+    Compute,
+}
+
+/// Memory a file-reading job may commit before Windows kills it (裁決 2026-12-22: 4 GiB, no CPU
+/// limit; the host's cancel and timeout already stop a job that spins).
+pub const FILE_JOB_MEMORY_LIMIT: usize = 4 << 30;
 
 enum SwapDecision {
     None,
@@ -260,6 +277,7 @@ impl Supervisor {
                 }),
                 buffers: Mutex::new(None),
                 exchange: Mutex::new(()),
+                file_job_memory: AtomicUsize::new(FILE_JOB_MEMORY_LIMIT),
                 _job: job,
             }),
         })
@@ -343,8 +361,14 @@ impl Supervisor {
     }
 
     /// Spawn an ephemeral worker for a one-shot job. Returns a job handle for spawn/cancel.
-    pub fn spawn_job(&self) -> io::Result<u64> {
-        self.shared.spawn_job()
+    /// Change the memory cap of file-reading jobs spawned from now on (tests use a small value to
+    /// hit it for real; the product keeps [`FILE_JOB_MEMORY_LIMIT`]).
+    pub fn set_file_job_memory_limit(&self, bytes: usize) {
+        self.shared.file_job_memory.store(bytes, Ordering::SeqCst);
+    }
+
+    pub fn spawn_job(&self, kind: JobKind) -> io::Result<u64> {
+        self.shared.spawn_job(kind)
     }
 
     /// Cancel a job by hard-killing its process: 0 residual threads and memory. Succeeds while the
@@ -617,13 +641,30 @@ impl Shared {
     /// Spawn one worker, assign it to the Job Object and run `init` (returns its post-init
     /// baseline from the piggybacked `PrivateUsage`).
     fn spawn_slot(&self) -> io::Result<Arc<WorkerSlot>> {
+        self.spawn_slot_as(JobKind::Compute)
+    }
+
+    /// As [`spawn_slot`]; a `ReadsFiles` worker starts sandboxed and is already in the host job
+    /// when it first runs.
+    fn spawn_slot_as(&self, kind: JobKind) -> io::Result<Arc<WorkerSlot>> {
         let generation = self.next_generation()?;
-        let mut channel = WorkerChannel::spawn(&self.worker_exe, generation)?;
-        if let Err(e) = self._job.assign(channel.pid()) {
-            let _ = channel.kill();
-            let _ = channel.wait();
-            return Err(e);
-        }
+        let mut channel = match kind {
+            JobKind::Compute => {
+                let mut channel = WorkerChannel::spawn(&self.worker_exe, generation)?;
+                if let Err(e) = self._job.assign(channel.pid()) {
+                    let _ = channel.kill();
+                    let _ = channel.wait();
+                    return Err(e);
+                }
+                channel
+            }
+            JobKind::ReadsFiles => WorkerChannel::spawn_sandboxed(
+                &self.worker_exe,
+                generation,
+                &self._job,
+                self.file_job_memory.load(Ordering::SeqCst),
+            )?,
+        };
         let killer = channel.killer();
         let pid = channel.pid();
         // The host waits on every exchange, so it needs this as much as the worker. Set here, it
@@ -1052,8 +1093,8 @@ impl Shared {
         Ok(())
     }
 
-    fn spawn_job(self: &Arc<Self>) -> io::Result<u64> {
-        let slot = self.spawn_slot()?;
+    fn spawn_job(self: &Arc<Self>, kind: JobKind) -> io::Result<u64> {
+        let slot = self.spawn_slot_as(kind)?;
         let mut state = self.lock_state()?;
         state.next_job += 1;
         let id = state.next_job;

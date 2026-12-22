@@ -7,7 +7,7 @@
 | 項目 | 程式來源值 |
 |---|---|
 | 零件／組合件／工程圖 Schema | 98／9／51 |
-| ADR 文件 | 305 |
+| ADR 文件 | 306 |
 | 瀏覽器檔案／可執行腳本／呼叫 | 248／243／305 |
 | 實機清單項目 | 101 |
 | 本地 wiki/ | 不存在；未假定另有遠端 wiki |
@@ -679,6 +679,7 @@ Cargo.lock：423個package條目（含本專案）；`native/Cargo.lock`：44個
 - [ADR 0304：曲面建模人體工學升級（草圖平坦曲面、逐邊填補連續性與縫織實體預設命名）](<adr/0304-surface-ergonomics-flat-sketch-fill-continuity-knit-name.md>)
 - [ADR 1000：頁面與原生 worker 共用 WebView2 共享緩衝區](<adr/1000-shared-buffers-page-to-worker.md>)
 - [ADR 1001：worker 的回覆通道與 stdout 分離](<adr/1001-worker-reply-channel.md>)
+- [ADR 1002：讀檔 job 的 AppContainer 降權與 CraftFrame fuzz](<adr/1002-file-job-sandbox-and-fuzz.md>)
 
 ### 架構路線圖
 
