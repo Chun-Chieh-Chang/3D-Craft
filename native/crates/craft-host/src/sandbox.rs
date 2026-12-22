@@ -114,7 +114,12 @@ pub fn grant_worker_files(exe: &Path) -> io::Result<()> {
     for file in worker_files(exe)? {
         match grant_read_execute(&file, sid) {
             Ok(()) => {}
-            Err(e) if e.kind() == io::ErrorKind::PermissionDenied => {}
+            Err(e) if e.kind() == io::ErrorKind::PermissionDenied => {
+                eprintln!(
+                    "craft-host: cannot grant the sandbox read access to {}: {e}",
+                    file.display()
+                );
+            }
             Err(e) => return Err(e),
         }
     }

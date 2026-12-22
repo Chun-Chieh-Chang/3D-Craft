@@ -677,9 +677,29 @@ impl Shared {
         let base = match init_worker(&mut channel) {
             Ok(base) => base,
             Err(e) => {
+                // A worker that dies before answering init says why only through its exit code
+                // (0xC0000135: a DLL was not found; 0xC0000022: access denied, e.g. a file the
+                // sandbox cannot read). Wait for it briefly and report the code with the error.
+                let mut exited = None;
+                for _ in 0..40 {
+                    if let Ok(Some(status)) = channel.try_wait() {
+                        exited = Some(status);
+                        break;
+                    }
+                    std::thread::sleep(Duration::from_millis(25));
+                }
                 let _ = channel.kill();
-                let _ = channel.wait();
-                return Err(e);
+                let status = exited.or_else(|| channel.wait().ok());
+                return Err(match status.and_then(|s| s.code()) {
+                    Some(code) => io::Error::new(
+                        e.kind(),
+                        format!(
+                            "{e} (worker exited with code {code:#010X})",
+                            code = code as u32
+                        ),
+                    ),
+                    None => e,
+                });
             }
         };
         Ok(Arc::new(WorkerSlot {
