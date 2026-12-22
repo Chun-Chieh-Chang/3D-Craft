@@ -30,7 +30,7 @@ function eachFacet(meshes: readonly StlSource[], scale: number, fn: (v: readonly
  * A mesh's triangles already run counter-clockwise seen from outside, so the facet normals come from the corners. The header never starts with
  * "solid" (readers take such a file for ASCII), and a name too long for it is cut on a character, not inside one.
  */
-export function binaryStl(meshes: readonly StlSource[], name = '3D-Builder', unit: StlUnit = 'mm'): Uint8Array {
+export function binaryStl(meshes: readonly StlSource[], name = '3D-Craft', unit: StlUnit = 'mm'): Uint8Array {
   const triangles = meshes.reduce((n, m) => n + m.indices.length / 3, 0);
   const out = new Uint8Array(84 + 50 * triangles);
   const view = new DataView(out.buffer);
@@ -51,13 +51,13 @@ export function binaryStl(meshes: readonly StlSource[], name = '3D-Builder', uni
 }
 
 /** A name as an ASCII STL may hold it: printable ASCII, every other character `_`. */
-export const stlAsciiName = (name: string): string => Array.from(name.trim() || '3D-Builder', (c) => (/^[\x21-\x7e]$/.test(c) ? c : '_')).join('');
+export const stlAsciiName = (name: string): string => Array.from(name.trim() || '3D-Craft', (c) => (/^[\x21-\x7e]$/.test(c) ? c : '_')).join('');
 
 /**
  * ASCII STL (F4.1, ADR 0221): `solid <name>`, a `facet normal … outer loop vertex ×3 endloop endfacet` per triangle, `endsolid <name>`. Each number is
  * written with nine significant digits, which gives back the float32 a binary STL would hold exactly.
  */
-export function asciiStl(meshes: readonly StlSource[], name = '3D-Builder', unit: StlUnit = 'mm'): string {
+export function asciiStl(meshes: readonly StlSource[], name = '3D-Craft', unit: StlUnit = 'mm'): string {
   const solid = stlAsciiName(name);
   const num = (x: number) => Math.fround(x).toExponential(8);
   const lines = [`solid ${solid}`];

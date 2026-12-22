@@ -55,7 +55,7 @@ export interface ControlledAttachmentEvidence {
   integrityOk: boolean;
   /** Specific integrity failures when `integrityOk === false`. */
   integrityErrors?: readonly string[];
-  /** Mapping from 3D-Builder persistent face ref (e.g. "import1:f203") to STEP face ID (e.g. 27739). */
+  /** Mapping from 3D-Craft persistent face ref (e.g. "import1:f203") to STEP face ID (e.g. 27739). */
   faceIndex: ReadonlyMap<string, number> | Readonly<Record<string, number>>;
 }
 

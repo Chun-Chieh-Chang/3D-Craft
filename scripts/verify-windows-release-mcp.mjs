@@ -37,7 +37,7 @@ for (let cycle = 1; cycle <= 2; cycle++) {
   transport.stderr?.resume();
   try {
     await client.connect(transport);
-    assert.deepEqual(client.getServerVersion(), { name: '3d-builder', version });
+    assert.deepEqual(client.getServerVersion(), { name: '3d-craft', version });
     const response = await client.callTool({ name: 'live_status', arguments: {} });
     const { listening, connected } = JSON.parse(response.content[0].text);
     assert.equal(listening, true);

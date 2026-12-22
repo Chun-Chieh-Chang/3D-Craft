@@ -355,13 +355,13 @@ Cargo.lock：423個package條目（含本專案）；`native/Cargo.lock`：44個
 
 ### 工作規則
 
-- [3D-Builder Agent 自我演化與系統防禦規則庫 (AGENTS.md)](<../AGENTS.md>)
+- [3D-Craft Agent 自我演化與系統防禦規則庫 (AGENTS.md)](<../AGENTS.md>)
 - [版本規則](<versioning.md>)
 
 ### 平台操作
 
-- [3D-Builder 桌面版（Tauri 2）](<../apps/desktop/README.md>)
-- [@3db/mcp — 讓 AI 代理操作 3D-Builder（ADR 0237）](<../apps/mcp/README.md>)
+- [3D-Craft 桌面版（Tauri 2）](<../apps/desktop/README.md>)
+- [@3db/mcp — 讓 AI 代理操作 3D-Craft（ADR 0237）](<../apps/mcp/README.md>)
 - [從 Agent 發起照片建模](<photo-to-cad.md>)
 
 ### 授權

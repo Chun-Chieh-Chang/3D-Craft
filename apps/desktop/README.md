@@ -1,4 +1,4 @@
-# 3D-Builder 桌面版（Tauri 2）
+# 3D-Craft 桌面版（Tauri 2）
 
 網頁版放進一個原生視窗：`apps/web` 的建置結果（`apps/web/dist`）由 Tauri 的 WebView2 載入，**不另寫原生程式**。OCCT 的 WASM（42.7 MB）隨安裝檔，離線可啟動。檔案存取走 WebView2 自己的 File System Access API（`showOpenFilePicker`、`showSaveFilePicker`、`showDirectoryPicker`，Windows 原生對話框），所以 `apps/web/src/files.ts` 沒有為桌面版改過。決定與驗證見 [ADR 0052](../../docs/adr/0052-desktop-shell.md)。
 
@@ -13,7 +13,7 @@
 
 ```bash
 npm run dev -w @3db/desktop      # 開發：啟動 vite（5391）與原生視窗
-npm run build -w @3db/desktop    # 安裝檔：apps/desktop/src-tauri/target/release/bundle/nsis/3D-Builder_<版本>_x64-setup.exe
+npm run build -w @3db/desktop    # 安裝檔：apps/desktop/src-tauri/target/release/bundle/nsis/3D-Craft_<版本>_x64-setup.exe
 ```
 
 第一次建置要編譯全部 Rust 套件（約 5 分鐘），之後約 2 分鐘。
@@ -27,10 +27,10 @@ npm run build -w @3db/desktop    # 安裝檔：apps/desktop/src-tauri/target/rel
 
 ## 與 AI 代理合作（內建 MCP）
 
-桌面版安裝檔內建本機 MCP 伺服器與執行環境，您不需安裝 Node.js，即可讓 AI 代理操作 3D-Builder。詳細工具與各客戶端範例見 [MCP 說明](../mcp/README.md) 與 [共用建模指引](../../docs/photo-to-cad.md)。
+桌面版安裝檔內建本機 MCP 伺服器與執行環境，您不需安裝 Node.js，即可讓 AI 代理操作 3D-Craft。詳細工具與各客戶端範例見 [MCP 說明](../mcp/README.md) 與 [共用建模指引](../../docs/photo-to-cad.md)。
 
 1. 開啟桌面版，選取「工具 → AI 控制」。
-2. 確認「工作資料夾」路徑（預設為 `Documents\3D-Builder`），按「複製 MCP 設定」。
+2. 確認「工作資料夾」路徑（預設為 `Documents\3D-Craft`），按「複製 MCP 設定」。
 3. 將設定貼入 AI 代理（例如 Claude Code、Codex、Antigravity、OpenCode）的 MCP 設定檔，並重新啟動 AI 代理。
 
 設定完成後有兩種用法：

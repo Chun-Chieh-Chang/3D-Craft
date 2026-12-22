@@ -30,7 +30,7 @@ export const evaluate = {
   'ai.setup.check': '偵測本機 MCP',
   'ai.setup.download': '下載 Windows 桌面安裝程式',
   'ai.setup.install': '（內含 MCP），安裝後開啟桌面版的「工具 → AI 控制」。',
-  'ai.setup.configure': '將桌面版提供的 MCP 設定貼入 AI 客戶端，並把以下環境變數合併到同一個 3d-builder 伺服器項目。',
+  'ai.setup.configure': '將桌面版提供的 MCP 設定貼入 AI 客戶端，並把以下環境變數合併到同一個 3d-craft 伺服器項目。',
   'ai.setup.start': '重新啟動 AI 客戶端，請它呼叫 live_status 取得連線碼，再貼到本頁配對。',
   'ai.setup.docs': '查看其他平台與手動設定方法',
   'measure.noElement': '找不到要測量的元素',

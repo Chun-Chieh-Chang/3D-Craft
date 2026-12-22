@@ -81,9 +81,9 @@ function uniqueNames(names: readonly string[]): string[] {
 }
 
 /** A name or file name as OBJ may hold it: its keywords are split at blanks, so none. */
-export const objName = (name: string): string => name.trim().replace(/[\s#]+/g, '_') || '3D-Builder';
+export const objName = (name: string): string => name.trim().replace(/[\s#]+/g, '_') || '3D-Craft';
 
-const MARK = '# 3D-Builder';
+const MARK = '# 3D-Craft';
 /** Whether a material file was written by this program, so that writing it again replaces nothing of someone else's. */
 export const isOwnMtl = (text: string): boolean => text.startsWith(MARK);
 
@@ -213,7 +213,7 @@ export function writeGlb(scene: MeshScene): Uint8Array {
     ...(node.pose ? { translation: node.pose.position.map((x) => x / GLTF_SCALE), rotation: [...node.pose.rotation] } : {}),
   }));
   const json = new TextEncoder().encode(
-    JSON.stringify({ asset: { version: '2.0', generator: '3D-Builder' }, scene: 0, scenes: [{ nodes: gltfNodes.map((_, i) => i) }], nodes: gltfNodes, meshes, materials, accessors, bufferViews, buffers: [{ byteLength: length }] }),
+    JSON.stringify({ asset: { version: '2.0', generator: '3D-Craft' }, scene: 0, scenes: [{ nodes: gltfNodes.map((_, i) => i) }], nodes: gltfNodes, meshes, materials, accessors, bufferViews, buffers: [{ byteLength: length }] }),
   );
 
   const jsonLength = Math.ceil(json.length / 4) * 4;

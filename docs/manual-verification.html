@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>3D-Builder 實機驗證清單</title>
+<title>3D-Craft 實機驗證清單</title>
 <script>try { document.documentElement.dataset.theme = localStorage.getItem('3db-manual-theme') === 'dark' ? 'dark' : 'light'; } catch (e) { document.documentElement.dataset.theme = 'light'; }</script>
 <style>
 /* One hue, everything else derived from it (the same logic as apps/web/src/app.css): the greys are the accent
@@ -69,7 +69,7 @@ code{background:var(--chip);padding:0 4px;border-radius:4px}
 </head>
 <body>
 <header>
-<h1>3D-Builder 實機驗證清單</h1>
+<h1>3D-Craft 實機驗證清單</h1>
 <div class="bar">
 <div class="prog" aria-label="完成進度"><i id="pbar"></i></div>
 <span class="stat" id="pstat"></span>
@@ -206,7 +206,7 @@ code{background:var(--chip);padding:0 4px;border-radius:4px}
 <p class="auto user"><b>你已確認通過（2026-10-05）。</b>啟動程式、選對瀏覽器。</p>
 <div class="inner">
 <p class="why"><b>為什麼要做：</b>程式用到瀏覽器的「檔案系統存取」功能，只有 Edge 與 Chrome 有，Firefox、Safari 不行。</p>
-<h4>怎麼做</h4><ol><li>在專案資料夾（放 3D-Builder 程式碼的那個資料夾）開終端機，輸入 npm run dev。</li><li>用 Edge 或 Chrome 開 http://127.0.0.1:5391 。第一次會下載約 43 MB 的幾何核心，畫面上會有載入進度。</li><li>看到上方有「特徵｜鈑金｜草圖｜工具｜檔案｜檢視」分頁就是好了。</li></ol>
+<h4>怎麼做</h4><ol><li>在專案資料夾（放 3D-Craft 程式碼的那個資料夾）開終端機，輸入 npm run dev。</li><li>用 Edge 或 Chrome 開 http://127.0.0.1:5391 。第一次會下載約 43 MB 的幾何核心，畫面上會有載入進度。</li><li>看到上方有「特徵｜鈑金｜草圖｜工具｜檔案｜檢視」分頁就是好了。</li></ol>
 <h4>應該看到</h4><ul><li>畫面左邊有設計樹、中間是 3D 視窗、上方是分頁。</li><li>按一下「檔案」分頁裡的「新示範件」，3D 視窗出現一個方塊（有圓角）。</li></ul>
 <p class="report"><b>有問題時請回報：</b>若打不開：請貼終端機最後 20 行字。</p>
 <label class="note">備註<textarea rows="2" placeholder="做到哪一步、畫面訊息原文、和預期的差別…"></textarea></label>
@@ -236,7 +236,7 @@ code{background:var(--chip);padding:0 4px;border-radius:4px}
 <p class="auto user"><b>你已確認通過（2026-10-09）。</b>桌面版安裝檔在沒有開發工具的 Windows 上安裝、斷網使用、解除安裝。</p>
 <div class="inner">
 <p class="why"><b>為什麼要做：</b>要確認安裝檔不依賴這台電腦上的開發環境（Rust、Node 等），而且「原生」的開檔與存檔視窗能用。</p>
-<h4>怎麼做</h4><ol><li>安裝檔在這台電腦：apps\desktop\src-tauri\target\release\bundle\nsis\3D-Builder_0.1.0_x64-setup.exe（沒有的話在專案資料夾執行 npm run build -w @3db/desktop 重做，約要幾分鐘）。把它複製到另一個 Windows 帳號或另一台電腦。</li><li>雙擊安裝。Windows 會跳「不明發行者」的警告（因為沒有簽章，這是預期的），選「仍要執行」。</li><li>把網路線拔掉或關 Wi-Fi，從開始選單啟動 3D-Builder。</li><li>做一個新零件：畫矩形、標尺寸、伸長。按「儲存檔案」，應該跳出 Windows 原生的存檔視窗，存成 .3dbx。</li><li>關掉程式再開，按「開啟舊檔」選回剛存的檔，內容要一樣。</li><li>按「新組合件」→ 開始組合件，選一個真的資料夾（放有零件檔的），開一個 .3dba，零件都要讀到。存檔。</li><li>到「設定 → 應用程式」解除安裝，確認安裝資料夾與桌面／開始選單捷徑都不見了。</li></ol>
+<h4>怎麼做</h4><ol><li>安裝檔在這台電腦：apps\desktop\src-tauri\target\release\bundle\nsis\3D-Craft_0.1.0_x64-setup.exe（沒有的話在專案資料夾執行 npm run build -w @3db/desktop 重做，約要幾分鐘）。把它複製到另一個 Windows 帳號或另一台電腦。</li><li>雙擊安裝。Windows 會跳「不明發行者」的警告（因為沒有簽章，這是預期的），選「仍要執行」。</li><li>把網路線拔掉或關 Wi-Fi，從開始選單啟動 3D-Craft。</li><li>做一個新零件：畫矩形、標尺寸、伸長。按「儲存檔案」，應該跳出 Windows 原生的存檔視窗，存成 .3dbx。</li><li>關掉程式再開，按「開啟舊檔」選回剛存的檔，內容要一樣。</li><li>按「新組合件」→ 開始組合件，選一個真的資料夾（放有零件檔的），開一個 .3dba，零件都要讀到。存檔。</li><li>到「設定 → 應用程式」解除安裝，確認安裝資料夾與桌面／開始選單捷徑都不見了。</li></ol>
 <h4>應該看到</h4><ul><li>每一步都沒有錯誤訊息；原生視窗可用；斷網也能完整操作；解除安裝後沒有殘留的程式資料夾與捷徑。</li><li>已知的限制（不算問題）：沒有自動更新、圖示是暫用的、解除安裝不會清掉自動存檔的還原副本。</li></ul>
 <p class="report"><b>有問題時請回報：</b>請回報：哪一步失敗、Windows 版本、有沒有跳出任何錯誤視窗。</p>
 <label class="note">備註<textarea rows="2" placeholder="做到哪一步、畫面訊息原文、和預期的差別…"></textarea></label>
@@ -593,7 +593,7 @@ code{background:var(--chip);padding:0 4px;border-radius:4px}
 <li>勾選「角度」，間隔 <code>15</code>，按「直線」畫一條大約 15° 的線（相差 3° 以內；也要離場上已有線的方向 3° 以上，不然會先出現「平行」跟著那條線）。<span class="see">線被轉到剛好 15°。取消勾選角度。</span></li>
 <li>按「直線」，起點設好後，<b>按住 Shift</b> 再按終點（方向一樣要離已有的線 3° 以上）。<span class="see">線的長度是網格間距（5）的整數倍。</span></li>
 <li>在「點」或「直線」工具啟用時按滑鼠右鍵 →「快速抓取」→ 選「交點」。把游標移到一條線的端點附近。<span class="see">只剩「交點」會吸；端點與中點都不吸；左邊面板寫「快速抓取：只留『交點』」。換一個工具（或在面板按「取消快速抓取」）就結束。</span></li>
-<li>草圖圖片：用 eDrawings 開一個零件，存一張標準視圖的圖片（「另存新檔」選 PNG）。在 3D-Builder 新零件選「前基準面」進入草圖，按「草圖」分頁的「草圖圖片…」，選那張圖。<span class="see">圖片出現在草圖平面上，半透明；左邊面板「草圖圖片」區列出它的中心、寬高、轉角與不透明度。</span>按「以兩點校正比例」，在圖上點兩個點（例如零件的兩端），輸入你在 eDrawings 量到的實際距離（mm），按「套用」。<span class="see">圖片以第一個點為中心放大或縮小，兩點之間的距離變成你輸入的值。</span>用「直線」照著圖描輪廓，再用智慧型尺寸標上量到的尺寸。<span class="see">圖片不影響草圖的狀態與輪廓；離開草圖後圖片不顯示，再進入這張草圖又出現。刪除圖片會連圖片資料一起刪。</span></li><li>平常選邊線與頂點：開一個有方塊的零件（什麼指令都沒開），在 3D 視窗直接點一條邊。<span class="see">那條邊變色，圖形區底下寫「已選取 1 個邊線／頂點…」與邊的名稱；按住 Ctrl 再點另一條邊或一個角，兩個都選著。左上角「選擇濾器」（按 F5 顯示）是單選：按「面」，邊線會變淡、再點邊就點不到；按「邊線」，實體會變半透明、點面沒有反應；按「清除」（F6）就恢復。「頂點」本來就只在滑過或選取時才畫出來，選別的種類時沒有畫面上的變化，只是點不到。</span>選好兩條邊，按「特徵」→「圓角」。<span class="see">圓角面板一開始「要圓角的項目」裡就有那兩條邊（角不算）。點空白處放掉所有選取。</span></li></ol>
+<li>草圖圖片：用 eDrawings 開一個零件，存一張標準視圖的圖片（「另存新檔」選 PNG）。在 3D-Craft 新零件選「前基準面」進入草圖，按「草圖」分頁的「草圖圖片…」，選那張圖。<span class="see">圖片出現在草圖平面上，半透明；左邊面板「草圖圖片」區列出它的中心、寬高、轉角與不透明度。</span>按「以兩點校正比例」，在圖上點兩個點（例如零件的兩端），輸入你在 eDrawings 量到的實際距離（mm），按「套用」。<span class="see">圖片以第一個點為中心放大或縮小，兩點之間的距離變成你輸入的值。</span>用「直線」照著圖描輪廓，再用智慧型尺寸標上量到的尺寸。<span class="see">圖片不影響草圖的狀態與輪廓；離開草圖後圖片不顯示，再進入這張草圖又出現。刪除圖片會連圖片資料一起刪。</span></li><li>平常選邊線與頂點：開一個有方塊的零件（什麼指令都沒開），在 3D 視窗直接點一條邊。<span class="see">那條邊變色，圖形區底下寫「已選取 1 個邊線／頂點…」與邊的名稱；按住 Ctrl 再點另一條邊或一個角，兩個都選著。左上角「選擇濾器」（按 F5 顯示）是單選：按「面」，邊線會變淡、再點邊就點不到；按「邊線」，實體會變半透明、點面沒有反應；按「清除」（F6）就恢復。「頂點」本來就只在滑過或選取時才畫出來，選別的種類時沒有畫面上的變化，只是點不到。</span>選好兩條邊，按「特徵」→「圓角」。<span class="see">圓角面板一開始「要圓角的項目」裡就有那兩條邊（角不算）。點空白處放掉所有選取。</span></li></ol>
 <h4>應該看到</h4><ul><li>每種抓取都顯示名稱並建立對應的關係；網格與角度預設不啟用；關掉「啟用抓取」什麼都不會自動做；快速抓取只留一種。</li></ul>
 <p class="report"><b>有問題時請回報：</b>哪一步、游標旁的名稱和實際吸到的位置、和預期的差別。</p>
 <label class="note">備註<textarea rows="2" placeholder="做到哪一步、畫面訊息原文、和預期的差別…"></textarea></label>
@@ -789,7 +789,7 @@ code{background:var(--chip);padding:0 4px;border-radius:4px}
 <div class="inner">
 <p class="why"><b>為什麼要做：</b>最重要的互通測試。</p>
 <p class="why helpref"><b>程式內的說明（按 F1，或功能列最右的「說明」搜尋）：</b>輸出 STEP。這一項驗出問題、修好時，這些說明也要一起改。</p>
-<h4>先準備</h4><p>一個有零組件的組合件（<a href="#recipe-e">做法 E</a> 開啟 <code>夾具組\夾具 組合件.3dba</code>），再準備一個含次組合件的（例如 D1 做的）。這一項要用 eDrawings 或別的 CAD 開輸出的檔案。</p><h4>怎麼做</h4><ol><li>「檔案」→「輸出 STEP」。<span class="see">瀏覽器下載一個以組合件名稱命名的 .step 檔（下載資料夾裡）。最下方出現「已輸出 …」。</span></li><li>用 eDrawings（或別的 CAD）開它。看左邊的零件樹、位置、顏色。<span class="see">階層對：零件名稱是檔名、零組件像「削邊銷<2>」；位置和 3D-Builder 畫面一致。</span></li><li>含次組合件的組合件也輸出、開一次。<span class="see">次組合件在樹裡是一層。</span></li><li>（有 SolidWorks 的同事可以幫忙）請他開啟：它是不是一個組合件、零件數對不對。</li></ol>
+<h4>先準備</h4><p>一個有零組件的組合件（<a href="#recipe-e">做法 E</a> 開啟 <code>夾具組\夾具 組合件.3dba</code>），再準備一個含次組合件的（例如 D1 做的）。這一項要用 eDrawings 或別的 CAD 開輸出的檔案。</p><h4>怎麼做</h4><ol><li>「檔案」→「輸出 STEP」。<span class="see">瀏覽器下載一個以組合件名稱命名的 .step 檔（下載資料夾裡）。最下方出現「已輸出 …」。</span></li><li>用 eDrawings（或別的 CAD）開它。看左邊的零件樹、位置、顏色。<span class="see">階層對：零件名稱是檔名、零組件像「削邊銷<2>」；位置和 3D-Craft 畫面一致。</span></li><li>含次組合件的組合件也輸出、開一次。<span class="see">次組合件在樹裡是一層。</span></li><li>（有 SolidWorks 的同事可以幫忙）請他開啟：它是不是一個組合件、零件數對不對。</li></ol>
 <h4>應該看到</h4><ul><li>結構與位置一致。有問題請截圖 eDrawings 的零件樹。</li></ul>
 <p class="report"><b>有問題時請回報：</b>請截圖 eDrawings 的零件樹。</p>
 <label class="note">備註<textarea rows="2" placeholder="做到哪一步、畫面訊息原文、和預期的差別…"></textarea></label>
@@ -1249,7 +1249,7 @@ code{background:var(--chip);padding:0 4px;border-radius:4px}
 <div class="inner">
 <p class="why"><b>為什麼要做：</b>偏移曲面會被轉成 B 樣條再輸出，別的軟體讀不讀得進沒有試過。</p>
 <p class="why helpref"><b>程式內的說明（按 F1，或功能列最右的「說明」搜尋）：</b>輸出 STEP。這一項驗出問題、修好時，這些說明也要一起改。</p>
-<h4>先準備</h4><p>G4 做出來的型面塊。這一項要用 eDrawings 或你的 CAD 開輸出的檔案。</p><h4>怎麼做</h4><ol><li>「檔案」→「輸出 STEP」，在視窗按「輸出」。<span class="see">瀏覽器下載一個 .step 檔。注意最下方有沒有警告（轉換器中止時會警告「…轉成 B 樣條失敗，照原樣輸出」）。</span></li><li>用 eDrawings 或你的 CAD 開它。<span class="see">能開、形狀與 3D-Builder 一致。偏移曲面是轉成 B 樣條再輸出的，別的 CAD 讀不讀得進沒有試過。</span></li></ol>
+<h4>先準備</h4><p>G4 做出來的型面塊。這一項要用 eDrawings 或你的 CAD 開輸出的檔案。</p><h4>怎麼做</h4><ol><li>「檔案」→「輸出 STEP」，在視窗按「輸出」。<span class="see">瀏覽器下載一個 .step 檔。注意最下方有沒有警告（轉換器中止時會警告「…轉成 B 樣條失敗，照原樣輸出」）。</span></li><li>用 eDrawings 或你的 CAD 開它。<span class="see">能開、形狀與 3D-Craft 一致。偏移曲面是轉成 B 樣條再輸出的，別的 CAD 讀不讀得進沒有試過。</span></li></ol>
 <h4>應該看到</h4><ul><li>能開、形狀一致。有問題請說明開啟用的軟體與版本、有沒有報錯。</li></ul>
 <p class="report"><b>有問題時請回報：</b>請說明開啟用的軟體與版本、有沒有報錯。</p>
 <label class="note">備註<textarea rows="2" placeholder="做到哪一步、畫面訊息原文、和預期的差別…"></textarea></label>
@@ -1599,7 +1599,7 @@ code{background:var(--chip);padding:0 4px;border-radius:4px}
 <p class="auto user"><b>已確認沒有殘留（2026-11-03）。</b>在自己的 Chrome 開 <code>http://127.0.0.1:5391</code>，沒有跳出「找到沒有儲存的零件」，畫面直接是新零件。桌面版的那一份已隨 L1 一起刪掉。</p>
 <div class="inner">
 <p class="why"><b>為什麼要做：</b>舊測試的副本。</p>
-<h4>怎麼做</h4><ol><li>復原副本放在瀏覽器的 IndexedDB（資料庫 <code>3d-builder</code>、項目 <code>recovery</code>），每個網址各一份：網頁版是 <code>127.0.0.1:5391</code>，桌面版是 <code>tauri.localhost</code>。</li><li>2026-11-03 在自己的 Chrome 開 <code>http://127.0.0.1:5391</code>：沒有跳出「找到沒有儲存的零件」，也沒有復原提示，等於沒有殘留。</li><li>桌面版那一份在 %LOCALAPPDATA%\app.3dbuilder.desktop 裡，已隨 L1 刪除。</li><li>之後的自動測試腳本會自己收尾：<code>scripts/verify-ui.mjs</code> 每一支都從空的瀏覽器儲存開始跑。</li><li>若日後又跳出這個視窗，按「捨棄」即可——那是你自己留下來、還沒存檔的零件。</li></ol>
+<h4>怎麼做</h4><ol><li>復原副本放在瀏覽器的 IndexedDB（資料庫 <code>3d-craft</code>、項目 <code>recovery</code>），每個網址各一份：網頁版是 <code>127.0.0.1:5391</code>，桌面版是 <code>tauri.localhost</code>。</li><li>2026-11-03 在自己的 Chrome 開 <code>http://127.0.0.1:5391</code>：沒有跳出「找到沒有儲存的零件」，也沒有復原提示，等於沒有殘留。</li><li>桌面版那一份在 %LOCALAPPDATA%\app.3dbuilder.desktop 裡，已隨 L1 刪除。</li><li>之後的自動測試腳本會自己收尾：<code>scripts/verify-ui.mjs</code> 每一支都從空的瀏覽器儲存開始跑。</li><li>若日後又跳出這個視窗，按「捨棄」即可——那是你自己留下來、還沒存檔的零件。</li></ol>
 <h4>應該看到</h4><ul><li>不再跳出。</li></ul>
 
 <label class="note">備註<textarea rows="2" placeholder="做到哪一步、畫面訊息原文、和預期的差別…"></textarea></label>
@@ -1676,7 +1676,7 @@ document.getElementById('expand').onclick = () => items.forEach(el => el.open = 
 document.getElementById('collapse').onclick = () => items.forEach(el => el.open = false);
 document.getElementById('reset').onclick = () => { if (confirm('清除這個瀏覽器裡所有的狀態與備註？（不能復原）')) { state = {}; save(); items.forEach(paint); progress(); applyFilter(); } };
 document.getElementById('copy').onclick = async () => {
-  const lines = ['3D-Builder 實機驗證結果（' + new Date().toLocaleString() + '）', ''];
+  const lines = ['3D-Craft 實機驗證結果（' + new Date().toLocaleString() + '）', ''];
   META.forEach(m => { const s = state[m.id] || {}; if (s.st || s.note) lines.push('[' + LABEL[s.st || ''] + '] ' + m.id + ' ' + m.title + (s.note ? '\n    備註：' + s.note.replace(/\n/g, '\n    ') : '')); });
   const autoIds = items.filter(el => el.dataset.auto === 'full').map(el => el.dataset.id);
   const userIds = items.filter(el => el.dataset.auto === 'user').map(el => el.dataset.id);

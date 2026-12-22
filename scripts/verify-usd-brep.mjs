@@ -1,5 +1,5 @@
 /**
- * Independent-kernel (NVIDIA usd-brep / SMLib) acceptance probe for 3D-Builder.
+ * Independent-kernel (NVIDIA usd-brep / SMLib) acceptance probe for 3D-Craft.
  *
  * Validates the exact B-Rep shapes prepared for STEP export (`portableShape` -> `.brep`)
  * using NVIDIA's standalone OCCT `.brep` parser (`occt_to_usd`, no OCCT linkage) and

@@ -66,7 +66,7 @@ export async function writeThreeMf(objects: readonly ThreeMfObject[]): Promise<U
   // row vectors (3MF 1.3 §3.3): x → (1, 0, 0), y → (0, 0, 1), z → (0, −1, 0)
   const items = objects.map((_, i) => `<item objectid="${i + 1}" transform="1 0 0 0 0 1 0 -1 0 0 0 0"/>`).join('');
   const model = `<?xml version="1.0" encoding="UTF-8"?>
-<model unit="millimeter" xml:lang="en-US" xmlns="http://schemas.microsoft.com/3dmanufacturing/core/2015/02"><metadata name="Application">3D-Builder</metadata><resources>${parts.join('')}</resources><build>${items}</build></model>`;
+<model unit="millimeter" xml:lang="en-US" xmlns="http://schemas.microsoft.com/3dmanufacturing/core/2015/02"><metadata name="Application">3D-Craft</metadata><resources>${parts.join('')}</resources><build>${items}</build></model>`;
   const enc = new TextEncoder();
   return writeZip([
     { name: '[Content_Types].xml', data: enc.encode(CONTENT_TYPES) },

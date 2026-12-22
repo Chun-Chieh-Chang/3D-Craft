@@ -14,7 +14,7 @@ import { writeZip } from './zip';
  */
 export const PACKAGE_FILE_EXTENSION = '.3dbp';
 export const MANIFEST = '3dbp.json';
-const FORMAT = '3d-builder-package';
+const FORMAT = '3d-craft-package';
 const VERSION = 1;
 
 export interface PackageFile {

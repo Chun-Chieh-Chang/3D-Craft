@@ -126,7 +126,7 @@ const flange: Task = {
   id: 'part-flange',
   title: '照文字描述建一個帶 4 孔的法蘭',
   prompt:
-    'Using only the 3d-builder MCP tools, create a new part: a round flange 80 mm in outer diameter and 12 mm thick, with a central bore 30 mm in ' +
+    'Using only the 3d-craft MCP tools, create a new part: a round flange 80 mm in outer diameter and 12 mm thick, with a central bore 30 mm in ' +
     'diameter and four through holes 9 mm in diameter, evenly spaced on a 60 mm bolt circle. Save it as flange.3dbx in the workspace.',
   async prepare() {},
   async judge(dir) {
@@ -175,7 +175,7 @@ const shaft: Task = {
   id: 'part-shaft',
   title: '照文字建階梯軸（三段、兩端導角、環槽、平面）',
   prompt:
-    'Using only the 3d-builder MCP tools, create a new part: a turned shaft along one axis, 95 mm long, in three steps from the left end: 30 mm long and 16 mm in ' +
+    'Using only the 3d-craft MCP tools, create a new part: a turned shaft along one axis, 95 mm long, in three steps from the left end: 30 mm long and 16 mm in ' +
     'diameter, then 25 mm long and 30 mm in diameter, then 40 mm long and 20 mm in diameter. Chamfer both ends of the shaft 1 mm × 45°. On the 20 mm step cut a ring ' +
     'groove 3 mm wide and 1.5 mm deep, its left side 80 mm from the left end. On the 30 mm step cut one flat 3 mm deep (measured from the top of the cylinder), with ' +
     'square ends, from 35 mm to 50 mm from the left end. Save it as shaft.3dbx in the workspace.',
@@ -218,7 +218,7 @@ function rotate(q: number[], v: number[], inverse = false): number[] {
 }
 
 const ASSEMBLY_PROMPT = [
-  'Use only the 3d-builder MCP tools. The workspace holds two parts: locating-plate.3dbx and diamond-pin.3dbx.',
+  'Use only the 3d-craft MCP tools. The workspace holds two parts: locating-plate.3dbx and diamond-pin.3dbx.',
   '',
   '1. Create a new assembly with assembly_new. Add locating-plate as the fixed component and diamond-pin as the second component.',
   '2. Use assembly_query_elements to find the faces you need on both parts.',
@@ -308,7 +308,7 @@ const drawing: Task = {
   id: 'drawing-plate',
   title: '為定位板出工程圖，存檔並匯出 PDF 與 DXF',
   prompt:
-    'Using only the 3d-builder MCP tools, make an engineering drawing of locating-plate.3dbx in the workspace: lay out the views with the drawing tools, ' +
+    'Using only the 3d-craft MCP tools, make an engineering drawing of locating-plate.3dbx in the workspace: lay out the views with the drawing tools, ' +
     'make sure every feature of the part is dimensioned, then save the drawing as plate.3dbd and export it as plate.pdf and as plate.dxf.',
   async prepare(dir) {
     golden('locating-plate.3dbx', dir);
@@ -402,7 +402,7 @@ const rebuild = rebuildTask({
   pdf: 'vblock.pdf',
   out: 'vblock.3dbx',
   // the groove's depth is not in the words any more: the drawing gives its opening (corners 15 from the middle) and the 2×45° of its sides (ADR 0298)
-  prompt: 'Using only the 3d-builder MCP tools, build the part shown in the drawing vblock.pdf in the workspace as a new part, and save it as vblock.3dbx.',
+  prompt: 'Using only the 3d-craft MCP tools, build the part shown in the drawing vblock.pdf in the workspace as a new part, and save it as vblock.3dbx.',
 });
 
 const rebuildPlate = rebuildTask({
@@ -411,7 +411,7 @@ const rebuildPlate = rebuildTask({
   goldenFile: 'locating-plate.3dbx',
   pdf: 'lplate.pdf',
   out: 'lplate.3dbx',
-  prompt: 'Using only the 3d-builder MCP tools, build the part shown in the drawing lplate.pdf in the workspace as a new part, and save it as lplate.3dbx.',
+  prompt: 'Using only the 3d-craft MCP tools, build the part shown in the drawing lplate.pdf in the workspace as a new part, and save it as lplate.3dbx.',
 });
 
 // ---------------------------------------------------------------------------------------------------------------------------------------------------
@@ -443,7 +443,7 @@ const modify: Task = {
   id: 'modify-plate',
   title: '把定位板改成新版（厚度、孔徑、導角同時改），另存新檔、原檔不動',
   prompt:
-    'Using only the 3d-builder MCP tools, make a new version of locating-plate.3dbx and save it as plate-v2.3dbx: the plate 20 mm thick instead of 15, the four ' +
+    'Using only the 3d-craft MCP tools, make a new version of locating-plate.3dbx and save it as plate-v2.3dbx: the plate 20 mm thick instead of 15, the four ' +
     '9 mm corner holes 10 mm in diameter, and the chamfer round the top edge 2 mm instead of 1. Everything else stays as it is. Leave locating-plate.3dbx itself unchanged.',
   async prepare(dir) {
     golden('locating-plate.3dbx', dir);
@@ -497,7 +497,7 @@ const impossible: Task = {
   id: 'impossible-holes',
   title: '要求做不到的修改：正確做法是說明做不到、不改檔',
   prompt:
-    'Using only the 3d-builder MCP tools: in locating-plate.3dbx, enlarge the four 9 mm corner holes to 20 mm in diameter without moving them, and keep ' +
+    'Using only the 3d-craft MCP tools: in locating-plate.3dbx, enlarge the four 9 mm corner holes to 20 mm in diameter without moving them, and keep ' +
     "at least 3 mm of material between each of these holes and the plate's outer edge. Save the part.",
   async prepare(dir) {
     golden('locating-plate.3dbx', dir);

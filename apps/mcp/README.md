@@ -1,4 +1,4 @@
-# @3db/mcp — 讓 AI 代理操作 3D-Builder（ADR 0237）
+# @3db/mcp — 讓 AI 代理操作 3D-Craft（ADR 0237）
 
 ## 標準 CAD 工具（ADR 0252）
 
@@ -39,9 +39,9 @@
 3. 用 `assembly_apply_commands` 傳入 `dry_run: true`、`interference: true`、`preview: {"view":"isometric"}`。核對 PNG、姿態、自由度與干涉，再以相同命令正式套用。
 4. 用 `assembly_inspect` 查詢已套用的結果，最後用 `assembly_save` 儲存新 `.3dba`。目的資料夾須已存在，來源 `.3dbx` 仍由組合件相對路徑參照。
 5. 用 `assembly_open` 重新開啟同一工作區內的 `.3dba`，核對來源、配合與自由度。它會先重建零件及求解，通過後才切換工作階段。先儲存目前未儲存的組合件。
-6. 用 `assembly_export` 輸出交付檔：`format: "step"` 寫 `.step`／`.stp`（每個來源零件一次、每個元件在求解後的位置、保留面顏色），`format: "bom_csv"` 寫 `.csv`（與 3D-Builder「零件表」相同的欄位，Excel 可直接開啟）。輸出的是目前已套用的組合件，不必先存檔；沒有元件、配合未解、副檔名與格式不符或檔案已存在都會拒絕。
+6. 用 `assembly_export` 輸出交付檔：`format: "step"` 寫 `.step`／`.stp`（每個來源零件一次、每個元件在求解後的位置、保留面顏色），`format: "bom_csv"` 寫 `.csv`（與 3D-Craft「零件表」相同的欄位，Excel 可直接開啟）。輸出的是目前已套用的組合件，不必先存檔；沒有元件、配合未解、副檔名與格式不符或檔案已存在都會拒絕。
 
-> 請用 3D-Builder MCP 把定位板固定，將定位銷與左側孔設為同心，讓銷肩貼合板面。先查詢真實參照，再試建給我預覽、自由度及干涉結果。我確認後才儲存成 jig.3dba，再輸出 jig.step 和零件表 jig.csv。
+> 請用 3D-Craft MCP 把定位板固定，將定位銷與左側孔設為同心，讓銷肩貼合板面。先查詢真實參照，再試建給我預覽、自由度及干涉結果。我確認後才儲存成 jig.3dba，再輸出 jig.step 和零件表 jig.csv。
 
 第一版最多 32 個元件、64 個配合，來源為直接引用的實體零件。若干涉結果是 `incomplete`，檢查其中的 `unknown` 或 `failed`。配合成立後仍可能有干涉。各 Agent 的連線說明見[共用建模指引](../../docs/photo-to-cad.md)。
 
@@ -71,10 +71,10 @@
 先 `npm install` 及 `npm run mcp:build`，再使用：
 
 ```sh
-npx 3d-builder headless --input script.json --inspect --output metrics.json
-npx 3d-builder render --input script.json --camera isometric --output preview.png
-npx 3d-builder export --input script.json --format step --output model.step
-npx 3d-builder export --input script.json --format stl --meshTolerance 0.01 --output model.stl
+npx 3d-craft headless --input script.json --inspect --output metrics.json
+npx 3d-craft render --input script.json --camera isometric --output preview.png
+npx 3d-craft export --input script.json --format step --output model.step
+npx 3d-craft export --input script.json --format stl --meshTolerance 0.01 --output model.stl
 ```
 
 `script.json` 是 `{ "commands": [...], "variables": {...} }`，與舊 CLI 共用原生命令。新 CLI 的輸出由 `--output` 決定，腳本不得另含 `outputs`。成功結束碼 0，失敗非 0。現有帶 `outputs` 的腳本仍使用下方舊 CLI。
@@ -97,10 +97,10 @@ npm run mcp:build
 
 ## 在 Claude Code 中使用
 
-專案根目錄的 `.mcp.json` 已登記伺服器 `3d-builder`：
+專案根目錄的 `.mcp.json` 已登記伺服器 `3d-craft`：
 1. 先建置。
 2. 在專案根目錄啟動 Claude Code。
-3. 核准 `3d-builder` 伺服器。
+3. 核准 `3d-craft` 伺服器。
 
 零件只會讀寫在 `out/agent/`（`THREEDB_WORKSPACE`）。
 
@@ -108,13 +108,13 @@ npm run mcp:build
 
 使用其他 Agent 時，請參考[共用照片建模流程與 MCP 設定](../../docs/photo-to-cad.md)。
 
-在 Claude Code 桌面版開啟本機的 3D-Builder 專案，附上物件的正面、側面或斜角照，接著在訊息開頭輸入 `/photo-to-cad`，再填上零件名稱與已知尺寸，例如：
+在 Claude Code 桌面版開啟本機的 3D-Craft 專案，附上物件的正面、側面或斜角照，接著在訊息開頭輸入 `/photo-to-cad`，再填上零件名稱與已知尺寸，例如：
 
 ```text
 /photo-to-cad L 型支架，底板寬 60 mm、板厚 4 mm
 ```
 
-Claude 會依照片與實測尺寸提出特徵，遇到無法判定的尺寸會請你確認。它會試跑並回傳模型預覽與量測。確認後才套用並儲存可編輯的 `.3dbx`，也可依要求匯出 STEP、STL 或 3MF。預設輸出在 `out/agent/`，可稍後再用 3D-Builder 開啟。只做獨立零件時，Claude Code 視窗就足夠。
+Claude 會依照片與實測尺寸提出特徵，遇到無法判定的尺寸會請你確認。它會試跑並回傳模型預覽與量測。確認後才套用並儲存可編輯的 `.3dbx`，也可依要求匯出 STEP、STL 或 3MF。預設輸出在 `out/agent/`，可稍後再用 3D-Craft 開啟。只做獨立零件時，Claude Code 視窗就足夠。
 
 先從板件、法蘭或支架開始。單張照片適合建立近似初稿，遮蔽的孔深、背面與製造公差需要另外提供（詳見 [共用照片建模流程](../../docs/photo-to-cad.md)）。
 
@@ -128,9 +128,9 @@ Claude 會依照片與實測尺寸提出特徵，遇到無法判定的尺寸會�
 
 ## 連到開啟中的零件（S3）
 
-建置並啟動本機 MCP 伺服器後，呼叫 `live_status` 取得連線碼。在 3D-Builder 選「工具 → AI 控制」，貼上連線碼並按「連線」。狀態列會顯示連線與批次數。每批可一次復原，開啟另一零件或組合件後改為追蹤新文件。App 開著組合件時，`assembly_*` 工具操作的是該組合件（[ADR 0253](../../docs/adr/0253-ai-live-assembly.md)）：來源路徑相對於組合件所在資料夾，由 App 從專案資料夾讀取；批次先在伺服器求解，可行才送到 App 成為一筆復原步驟；`undo` 收回 Agent 的上一批；`assembly_new`／`assembly_open`／`assembly_save` 與零件工具此時拒絕，`assembly_export` 照常寫到工作區。編輯中（含組合件的 PropertyManager）、版本不符或工程圖會拒絕修改。關閉對話框不會斷線；請按「中斷連線」。
+建置並啟動本機 MCP 伺服器後，呼叫 `live_status` 取得連線碼。在 3D-Craft 選「工具 → AI 控制」，貼上連線碼並按「連線」。狀態列會顯示連線與批次數。每批可一次復原，開啟另一零件或組合件後改為追蹤新文件。App 開著組合件時，`assembly_*` 工具操作的是該組合件（[ADR 0253](../../docs/adr/0253-ai-live-assembly.md)）：來源路徑相對於組合件所在資料夾，由 App 從專案資料夾讀取；批次先在伺服器求解，可行才送到 App 成為一筆復原步驟；`undo` 收回 Agent 的上一批；`assembly_new`／`assembly_open`／`assembly_save` 與零件工具此時拒絕，`assembly_export` 照常寫到工作區。編輯中（含組合件的 PropertyManager）、版本不符或工程圖會拒絕修改。關閉對話框不會斷線；請按「中斷連線」。
 
-從 [GitHub Pages](https://chun-chieh-chang.github.io/3D-Builder/) 連線時，先在啟動 MCP 的環境設定 `THREEDB_LIVE_ORIGINS=https://chun-chieh-chang.github.io`，值只包含網站來源。重新啟動 MCP 並取得新連線碼。Chrome 若詢問網站是否可連線到本機，請允許該網站的回送網路存取。若已拒絕過，可在 Chrome 的該網站權限中重新設定。設定完成後再用「AI 控制」配對。[Chrome 的回送網路權限說明](https://developer.chrome.com/docs/modern-web-guidance/guides/security/local-network-access)
+從 [GitHub Pages](https://chun-chieh-chang.github.io/3D-Craft/) 連線時，先在啟動 MCP 的環境設定 `THREEDB_LIVE_ORIGINS=https://chun-chieh-chang.github.io`，值只包含網站來源。重新啟動 MCP 並取得新連線碼。Chrome 若詢問網站是否可連線到本機，請允許該網站的回送網路存取。若已拒絕過，可在 Chrome 的該網站權限中重新設定。設定完成後再用「AI 控制」配對。[Chrome 的回送網路權限說明](https://developer.chrome.com/docs/modern-web-guidance/guides/security/local-network-access)
 
 網頁可使用已在執行的本機 MCP。首次安裝或啟動 MCP 由使用者在本機完成。Chrome 權限拒絕與 MCP 沒有執行在目前介面都可能顯示「連線已關閉或無法建立」，可分別檢查網站權限及 `live_status`。
 

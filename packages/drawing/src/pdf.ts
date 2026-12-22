@@ -248,7 +248,7 @@ export function toPdf(sceneOrScenes: Scene | readonly Scene[], options: PdfOptio
     add(`<< /Type /XObject /Subtype /Image /Width ${img.image.width} /Height ${img.image.height} /ColorSpace /DeviceGray /BitsPerComponent 8 ${decode(1)} /Length ${img.image.alpha.length} >>\nstream\n`, img.image.alpha, '\nendstream');
   });
 
-  const info = add(`<< /Title ${textString(options.title ?? '')} /Producer ${textString('3D-Builder')} >>`);
+  const info = add(`<< /Title ${textString(options.title ?? '')} /Producer ${textString('3D-Craft')} >>`);
 
   const chunks: Uint8Array[] = [];
   let at = 0;

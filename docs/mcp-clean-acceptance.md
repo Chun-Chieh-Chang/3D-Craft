@@ -26,7 +26,7 @@ v0.8.0 的桌面版把 MCP 伺服器與 Node.js 執行環境一起安裝（sidec
 node scripts/verify-mcp-acceptance.mjs <launcher 路徑> <工作資料夾> [報告路徑]
 ```
 
-launcher 是安裝後的 `3d-builder-mcp.exe`。腳本會在呼叫端指定的工作資料夾下建立一個隨機的臨時目錄，並以空 `PATH` 啟動 sidecar，因此不依賴系統 Node.js，也不依賴使用者的家目錄；中文與空格的路徑條件由呼叫端指定的工作資料夾提供（2026-12-01 的手動層用的是倉庫外、中文＋空格的工作區）。
+launcher 是安裝後的 `3d-craft-mcp.exe`。腳本會在呼叫端指定的工作資料夾下建立一個隨機的臨時目錄，並以空 `PATH` 啟動 sidecar，因此不依賴系統 Node.js，也不依賴使用者的家目錄；中文與空格的路徑條件由呼叫端指定的工作資料夾提供（2026-12-01 的手動層用的是倉庫外、中文＋空格的工作區）。
 
 CI：`workflow_dispatch` 觸發 `.github/workflows/windows-release-package.yml`，在既有的安裝步驟之後接三步——安裝後的端到端驗收、已安裝 payload 與暫存 payload 的位元比對、靜默解除安裝後確認檔案已移除。報告隨 `windows-release-package` 產物保存 14 天。
 

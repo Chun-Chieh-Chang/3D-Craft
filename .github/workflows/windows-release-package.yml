@@ -62,7 +62,7 @@ jobs:
         run: |
           $ErrorActionPreference = 'Stop'
           $version = (Get-Content -LiteralPath 'apps/desktop/src-tauri/tauri.conf.json' -Raw | ConvertFrom-Json).version
-          $installer = Get-Item -LiteralPath "apps/desktop/src-tauri/target/release/bundle/nsis/3D-Builder_${version}_x64-setup.exe"
+          $installer = Get-Item -LiteralPath "apps/desktop/src-tauri/target/release/bundle/nsis/3D-Craft_${version}_x64-setup.exe"
           $locked = (New-Item -ItemType Directory -Path (Join-Path $env:RUNNER_TEMP 'locked-install') -Force).FullName
           icacls $locked /deny "$($env:USERNAME):(OI)(CI)(WD,AD)" | Out-Null
           if ($LASTEXITCODE -ne 0) { throw 'icacls failed' }
@@ -85,7 +85,7 @@ jobs:
             throw 'Invalid previous release version or checksum'
           }
           if ([version]$env:PREVIOUS_VERSION -ge [version]$version) { throw 'Previous release must be older' }
-          $installer = Get-Item -LiteralPath "apps/desktop/src-tauri/target/release/bundle/nsis/3D-Builder_${version}_x64-setup.exe"
+          $installer = Get-Item -LiteralPath "apps/desktop/src-tauri/target/release/bundle/nsis/3D-Craft_${version}_x64-setup.exe"
           $oldName = "3D-Builder_$($env:PREVIOUS_VERSION)_x64-setup.exe"
           $oldInstaller = Join-Path $env:RUNNER_TEMP $oldName
           $oldUrl = "https://github.com/$env:GITHUB_REPOSITORY/releases/download/v$($env:PREVIOUS_VERSION)/$oldName"
@@ -105,7 +105,7 @@ jobs:
           $previousApp = Install-Desktop $oldInstaller $env:PREVIOUS_VERSION
           $app = Install-Desktop $installer.FullName $version
           if ($previousApp.FullName -ne $app.FullName) { throw 'Upgrade did not reuse the existing installation path' }
-          $launcher = Get-Item -LiteralPath (Join-Path $app.DirectoryName '3d-builder-mcp.exe')
+          $launcher = Get-Item -LiteralPath (Join-Path $app.DirectoryName '3d-craft-mcp.exe')
           New-Item -ItemType Directory -Path out/windows-release -Force | Out-Null
           node scripts/verify-windows-release-mcp.mjs $launcher.FullName $version $env:PREVIOUS_VERSION
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
@@ -138,7 +138,7 @@ jobs:
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
-          $launcher = Join-Path $env:LOCALAPPDATA '3D-Builder/3d-builder-mcp.exe'
+          $launcher = Join-Path $env:LOCALAPPDATA '3D-Builder/3d-craft-mcp.exe'
           if (-not (Test-Path -LiteralPath $launcher)) { throw "Installed launcher missing: $launcher" }
           $env:MCP_ACCEPTANCE_MODE = 'ci-clean-windows-runner'
           $env:MCP_ACCEPTANCE_NOTE = 'Official installer installed silently on a clean ephemeral Windows runner; the sidecar runs outside the repository with an empty PATH and without a system Node.'
@@ -160,7 +160,7 @@ jobs:
           if (-not $uninstaller) { throw "No uninstaller found in $installDir" }
           $process = Start-Process -FilePath $uninstaller.FullName -ArgumentList '/S' -WindowStyle Hidden -Wait -PassThru
           if ($process.ExitCode -ne 0) { throw "Uninstaller exit code: $($process.ExitCode)" }
-          foreach ($left in @('3d-builder-mcp.exe', 'craft-worker.exe', 'mcp/node.exe', 'mcp/dist/server.mjs')) {
+          foreach ($left in @('3d-craft-mcp.exe', 'craft-worker.exe', 'mcp/node.exe', 'mcp/dist/server.mjs')) {
             if (Test-Path -LiteralPath (Join-Path $installDir $left)) { throw "The uninstall left $left behind" }
           }
       - uses: actions/upload-artifact@v4

@@ -412,7 +412,7 @@ export class CadSession {
           if (written.mtl) {
             const mtlPath = await this.inside(join(dirname(full), mtlName));
             const there = await readFile(mtlPath, 'utf8').catch(() => null);
-            if (there !== null && !isOwnMtl(there)) throw new AgentError(`${mtlName} already exists and was not written by 3D-Builder: export to another name`);
+            if (there !== null && !isOwnMtl(there)) throw new AgentError(`${mtlName} already exists and was not written by 3D-Craft: export to another name`);
             await mkdir(dirname(full), { recursive: true });
             await writeFile(mtlPath, written.mtl);
             warnings.push(`the colors are in ${mtlName}, beside the OBJ`);

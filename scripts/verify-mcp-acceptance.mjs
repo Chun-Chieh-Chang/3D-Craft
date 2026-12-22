@@ -1,5 +1,5 @@
 /**
- * End-to-end acceptance of an installed 3D-Builder MCP sidecar: initialize, tools/list, read-only calls, part, assembly, drawing,
+ * End-to-end acceptance of an installed 3D-Craft MCP sidecar: initialize, tools/list, read-only calls, part, assembly, drawing,
  * exports and reopen. The launcher runs outside the repository with an empty PATH so a missing system Node cannot hide behind the
  * developer's own toolchain.
  *
@@ -125,7 +125,7 @@ let failure;
 try {
   await recordStep('initialize-tools-list-read-only-calls', async () => {
     await client.connect(transport);
-    assert.deepEqual(client.getServerVersion(), { name: '3d-builder', version: expectedVersion });
+    assert.deepEqual(client.getServerVersion(), { name: '3d-craft', version: expectedVersion });
     const { tools } = await client.listTools();
     const names = tools.map((tool) => tool.name);
     assert.ok(names.length >= 39, `expected at least 39 tools, got ${names.length}`);

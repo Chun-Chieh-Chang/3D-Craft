@@ -106,7 +106,7 @@ describe('reading a package', () => {
     expect(back.files[1]!.bytes).toEqual(PIN);
   });
   const manifest = (m: unknown) => ({ name: MANIFEST, data: new TextEncoder().encode(JSON.stringify(m)) });
-  const ok = { format: '3d-builder-package', version: 1, main: 'a.3dbx', files: ['a.3dbx'] };
+  const ok = { format: '3d-craft-package', version: 1, main: 'a.3dbx', files: ['a.3dbx'] };
   it('refuses a path that would leave the folder, whatever the rest is', async () => {
     for (const bad of ['../a.3dbx', 'x/../../a.3dbx', '/a.3dbx', 'C:/a.3dbx', 'a\\b.3dbx', 'x/./a.3dbx', MANIFEST]) {
       const zip = await writeZip([manifest({ ...ok, main: bad, files: [bad] }), { name: bad, data: PIN }]);

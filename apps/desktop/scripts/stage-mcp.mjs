@@ -1,7 +1,7 @@
 /**
  * Stages the self-contained MCP server runtime and native launcher for Tauri desktop bundling:
  *   - Builds `@3db/mcp` (`apps/mcp/dist/`)
- *   - Compiles the tiny Rust launcher `3d-builder-mcp.exe` into `src-tauri/binaries/3d-builder-mcp-x86_64-pc-windows-msvc.exe`
+ *   - Compiles the tiny Rust launcher `3d-craft-mcp.exe` into `src-tauri/binaries/3d-craft-mcp-x86_64-pc-windows-msvc.exe`
  *   - Populates `src-tauri/resources/mcp/` with `node.exe`, `dist/`, `package.json`, `licenses/dxf-parser-MIT.txt`, and the stripped runtime `node_modules/`
  *     (only `opencascade_single.wasm` from `libcascade`, no multi-thread WASM, symbols, `.d.ts`, or docs).
  */
@@ -32,8 +32,8 @@ run(npmCmd, ['run', 'build', '-w', '@3db/mcp']);
 
 // 2. Compile zero-dependency Rust launcher directly into src-tauri/binaries/<name>-<triple><ext>
 mkdirSync(binDir, { recursive: true });
-const launcherSrc = join(__dirname, '3d-builder-mcp.rs');
-const stagedLauncher = join(binDir, `3d-builder-mcp-${targetTriple}${exeExt}`);
+const launcherSrc = join(__dirname, '3d-craft-mcp.rs');
+const stagedLauncher = join(binDir, `3d-craft-mcp-${targetTriple}${exeExt}`);
 run(rustcCmd, ['-O', '-C', 'strip=symbols', launcherSrc, '-o', stagedLauncher]);
 
 // 3. Reset resources/mcp/

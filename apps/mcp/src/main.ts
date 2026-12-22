@@ -1,5 +1,5 @@
 /**
- * Starts the 3D-Builder MCP server on stdin/stdout (ADR 0237). The workspace folder, where parts are read and written, is `THREEDB_WORKSPACE`, else the
+ * Starts the 3D-Craft MCP server on stdin/stdout (ADR 0237). The workspace folder, where parts are read and written, is `THREEDB_WORKSPACE`, else the
  * folder the server was started in. `THREEDB_LOCALE` is `zh-TW` (the default) or `en`: the language of the program's own messages.
  * The live link to the open app (ADR 0238) listens on 127.0.0.1 (`THREEDB_LIVE_PORT`, else a free port; `THREEDB_LIVE=off` turns it off;
  * `THREEDB_LIVE_ORIGINS` adds allowed page origins, comma-separated). Nothing but MCP messages may go to stdout, so the log goes to stderr.
@@ -60,14 +60,14 @@ async function main(): Promise<void> {
     // Closing the client pipe must also release the loopback listener. Otherwise the desktop
     // launcher can be killed by the client timeout while its Node child keeps the port.
     void Promise.all([live?.stop(), server.close()]).catch((error) => {
-      log(`3d-builder MCP shutdown failed: ${String(error)}`);
+      log(`3d-craft MCP shutdown failed: ${String(error)}`);
       process.exitCode = 1;
     });
   });
-  log(`3d-builder MCP ${VERSION}: kernel ready in ${Date.now() - began} ms, workspace ${root}${live ? `, live link code ${live.code}` : ''}`);
+  log(`3d-craft MCP ${VERSION}: kernel ready in ${Date.now() - began} ms, workspace ${root}${live ? `, live link code ${live.code}` : ''}`);
 }
 
 main().catch((e) => {
-  process.stderr.write(`3d-builder MCP failed to start: ${e instanceof Error ? (e.stack ?? e.message) : String(e)}\n`);
+  process.stderr.write(`3d-craft MCP failed to start: ${e instanceof Error ? (e.stack ?? e.message) : String(e)}\n`);
   process.exit(1);
 });

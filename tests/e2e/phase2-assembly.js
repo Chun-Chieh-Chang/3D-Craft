@@ -1558,7 +1558,7 @@ asm.progress = async (base = globalThis.__samplesOrigin) => {
 /** Forgets the remembered project folder: run before reloading for openFresh(). */
 asm.forget = () =>
   new Promise((resolve) => {
-    const q = indexedDB.deleteDatabase('3d-builder');
+    const q = indexedDB.deleteDatabase('3d-craft');
     q.onsuccess = q.onerror = q.onblocked = () => resolve('forgotten; reload the page now');
   });
 

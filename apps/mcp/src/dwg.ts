@@ -68,7 +68,7 @@ export async function dwgConverter(): Promise<string> {
   }
   const exe = process.platform === 'win32' ? 'dxf2dwg.exe' : 'dxf2dwg';
   const dirs = [
-    join(process.env.LOCALAPPDATA ?? join(homedir(), '.local', 'share'), '3D-Builder', 'converters', 'libredwg'),
+    join(process.env.LOCALAPPDATA ?? join(homedir(), '.local', 'share'), '3D-Craft', 'converters', 'libredwg'),
     ...(process.env.PATH ?? '').split(delimiter).filter(Boolean),
   ];
   for (const dir of dirs) {

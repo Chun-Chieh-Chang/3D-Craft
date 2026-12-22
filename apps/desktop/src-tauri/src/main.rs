@@ -58,8 +58,8 @@ struct McpLauncherInfo {
 /// The folder the MCP server should open when the client configuration does not name one.
 fn workspace_folder(home: Option<&std::path::Path>) -> std::path::PathBuf {
     match home {
-        Some(home) => home.join("Documents").join("3D-Builder"),
-        None => std::env::temp_dir().join("3D-Builder"),
+        Some(home) => home.join("Documents").join("3D-Craft"),
+        None => std::env::temp_dir().join("3D-Craft"),
     }
 }
 
@@ -75,7 +75,7 @@ fn mcp_launcher_info() -> McpLauncherInfo {
         .and_then(|p| p.parent().map(|d| d.to_path_buf()));
     match dir {
         Some(d) => {
-            let launcher = d.join("3d-builder-mcp.exe");
+            let launcher = d.join("3d-craft-mcp.exe");
             let runtime = d.join("mcp").join("node.exe");
             let server = d.join("mcp").join("dist").join("server.mjs");
             McpLauncherInfo {
@@ -137,13 +137,13 @@ mod tests {
     #[test]
     fn the_default_workspace_is_a_real_folder_under_the_home_directory() {
         let home = std::path::Path::new("C:\\Users\\me");
-        assert_eq!(workspace_folder(Some(home)), std::path::PathBuf::from("C:\\Users\\me\\Documents\\3D-Builder"));
+        assert_eq!(workspace_folder(Some(home)), std::path::PathBuf::from("C:\\Users\\me\\Documents\\3D-Craft"));
     }
 
     #[test]
     fn without_a_home_directory_the_workspace_is_under_the_temporary_directory() {
         let folder = workspace_folder(None);
-        assert!(folder.ends_with("3D-Builder"));
+        assert!(folder.ends_with("3D-Craft"));
         assert!(folder.starts_with(std::env::temp_dir()));
     }
 }

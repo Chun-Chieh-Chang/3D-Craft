@@ -51,6 +51,7 @@ describe('writeZip / readZip', () => {
   it('reads archives written by CPython zipfile: comment, directory, stored, UTF-8 name', async () => {
     const back = await readZip(fixture('python-zipfile.zip'));
     expect(back.map((e) => e.name)).toEqual(['docs/readme.txt', 'stored.bin', '基準面.txt']);
+    // the bytes come from a file CPython wrote: they are not ours to rename (the fixture says 3D-Builder)
     expect(str(back[0]!.data)).toBe('hello 3D-Builder\n'.repeat(50));
     expect(back[1]!.data).toEqual(Uint8Array.from({ length: 256 }, (_, i) => i));
     expect(str(back[2]!.data)).toBe('偏移、角度、三點');

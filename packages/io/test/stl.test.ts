@@ -161,7 +161,7 @@ describe('STL writing (F4.1, ADR 0221)', () => {
   it('an ASCII name is printable ASCII, every other character an underscore', () => {
     expect(stlAsciiName('定位板 A-1')).toBe('____A-1');
     expect(asciiStl([box()], '定位板').split('\n')[0]).toBe('solid ___');
-    expect(asciiStl([box()], '').split('\n')[0]).toBe('solid 3D-Builder');
+    expect(asciiStl([box()], '').split('\n')[0]).toBe('solid 3D-Craft');
   });
 });
 

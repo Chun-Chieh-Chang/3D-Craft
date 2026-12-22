@@ -427,7 +427,7 @@
 
 - 來源：[tangency-labs/solidcraft](https://github.com/tangency-labs/solidcraft)，提交 `bbc3aa4301380f4d6180ccbb12c35162d1fd98a1`。
 - 作者：Copyright (c) 2026 SolidCraft contributors；依上游逐檔 `ATTRIBUTION.md`，使用其原創 UI SVG 素材，選用 **MIT** 授權。
-- 125 份原始 SVG 保存在 `apps/web/src/icons/solidcraft/`，來源路徑及 SHA-256 見該目錄 `manifest.json`。執行時的配色及除料／部分展開等提示由 3D-Builder 衍生。
+- 125 份原始 SVG 保存在 `apps/web/src/icons/solidcraft/`，來源路徑及 SHA-256 見該目錄 `manifest.json`。執行時的配色及除料／部分展開等提示由 3D-Craft 衍生。
 - 完整 MIT 聲明放在 `apps/web/public/licenses/solidcraft-icons-MIT.txt`，建置會隨網頁成品散佈。未使用上游品牌標誌。
 
 ## DWG／DXF 索引色表（2026-11-23）

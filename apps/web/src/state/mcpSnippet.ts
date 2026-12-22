@@ -11,7 +11,7 @@ export function buildMcpSnippet(launcherPath: string, workspace: string): string
   const folder = workspace.trim();
   const config: McpClientConfig = {
     mcpServers: {
-      '3d-builder': {
+      '3d-craft': {
         command: launcherPath,
         args: folder ? ['--workspace', folder] : [],
       },

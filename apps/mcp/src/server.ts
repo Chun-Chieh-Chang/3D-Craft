@@ -101,7 +101,7 @@ export const TOOLS: Tool[] = [
   {
     name: 'live_status',
     description:
-      "The live link to the open 3D-Builder app (ADR 0238). Not connected: give the user the connection code to type into the app (AI 控制…, in the 工具 menu). Connected: your batches are applied to the part or assembly on the user's screen as one undo step each, and the user's own changes come back to you. open says which document the app shows.",
+      "The live link to the open 3D-Craft app (ADR 0238). Not connected: give the user the connection code to type into the app (AI 控制…, in the 工具 menu). Connected: your batches are applied to the part or assembly on the user's screen as one undo step each, and the user's own changes come back to you. open says which document the app shows.",
     inputSchema: { type: 'object', properties: {} },
   },
   { name: 'session_status', description: 'The kernel heap (bytes), the shapes the session holds, and how many times the kernel was loaded again because its heap grew.', inputSchema: { type: 'object', properties: {} } },
@@ -263,7 +263,7 @@ export async function callTool(
       case 'live_status':
         return json(
           live
-            ? { listening: true, connected: linked, code: live.code, ...(linked ? { appVersion: live.version, open: live.open.kind } : { tell: 'In 3D-Builder: 工具 → AI 控制…, type this code, then 連線.' }) }
+            ? { listening: true, connected: linked, code: live.code, ...(linked ? { appVersion: live.version, open: live.open.kind } : { tell: 'In 3D-Craft: 工具 → AI 控制…, type this code, then 連線.' }) }
             : { listening: false, why: 'the live link is off (THREEDB_LIVE=off)' },
         );
       case 'query_elements':
@@ -319,7 +319,7 @@ export function serial(): <T>(job: () => Promise<T>) => Promise<T> {
 }
 
 export function createServer(session: CadSession, version: string, live: LiveBridge | null = null, run = serial()): Server {
-  const server = new Server({ name: '3d-builder', version }, { capabilities: { tools: {}, logging: {} }, instructions: INSTRUCTIONS });
+  const server = new Server({ name: '3d-craft', version }, { capabilities: { tools: {}, logging: {} }, instructions: INSTRUCTIONS });
   // every rebuild as it happens (a notification; the client may show it or not): rebuild_events has the same, to ask for
   session.onEvent = (event) => {
     server.sendLoggingMessage({ level: event.failed.length && event.committed ? 'warning' : 'info', logger: 'rebuild', data: event }).catch(() => undefined);

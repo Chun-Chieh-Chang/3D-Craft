@@ -27,7 +27,7 @@ const diagrams: Readonly<Record<string, string>> = {
   'new-drawing': '<path d="M12 5h29l11 11v43H12Z" fill="#e2e8ef"/><path d="M41 5v11h11M20 23h12v12H20Zm18 0h7v12h-7ZM20 41h12v9H20Z" stroke="#236ead"/>',
 };
 
-/** 3D-Builder-specific cues. Never substitute unrelated artwork for an unsupported command. */
+/** 3D-Craft-specific cues. Never substitute unrelated artwork for an unsupported command. */
 function variant(id: string, svg: string): string {
   if (diagrams[id]) return diagram(diagrams[id]);
   if (cut.has(id)) return svg.replace('</svg>', '<circle cx="51" cy="51" r="11" fill="#fff" stroke="#b43737" stroke-width="2.55"/><path d="M45 51h12" stroke="#b43737" stroke-width="4.25" stroke-linecap="round"/></svg>');

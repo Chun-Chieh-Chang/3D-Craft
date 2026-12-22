@@ -187,7 +187,7 @@ export class LiveBridge {
       this.pending = { doc: msg.doc, open: msg.open, version: msg.version };
       this.open = msg.open;
       this.version = msg.version;
-      if (first) this.send({ type: 'welcome', protocol: LIVE_PROTOCOL, server: '3d-builder-mcp' });
+      if (first) this.send({ type: 'welcome', protocol: LIVE_PROTOCOL, server: '3d-craft-mcp' });
       return;
     }
     if (msg.type === 'result' || msg.type === 'file') {

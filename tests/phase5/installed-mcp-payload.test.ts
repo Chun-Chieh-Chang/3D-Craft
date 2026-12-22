@@ -15,7 +15,7 @@ let staged = '';
 
 beforeAll(async () => {
   root = await mkdtemp(join(tmpdir(), 'payload-'));
-  installed = join(root, '3D-Builder', 'mcp');
+  installed = join(root, '3D-Craft', 'mcp');
   staged = join(root, 'staged');
   await mkdir(join(installed, 'dist'), { recursive: true });
   await mkdir(join(staged, 'dist'), { recursive: true });
@@ -59,7 +59,7 @@ describe('comparing the installed MCP payload with the staged one', () => {
 
   it('the verification reads the mcp folder of the installation and writes a report', async () => {
     const reportPath = join(root, 'report.json');
-    const { report, problems } = await verifyInstalledPayload(join(root, '3D-Builder'), staged, reportPath);
+    const { report, problems } = await verifyInstalledPayload(join(root, '3D-Craft'), staged, reportPath);
     expect(problems).toEqual([]);
     expect(report.ok).toBe(true);
     expect(report.files).toBe(2);

@@ -2,7 +2,7 @@
 
 Test-only DXF files downloaded 2026-10-29 from the test resources of the open-source JavaScript DXF parser [bjnortier/dxf](https://github.com/bjnortier/dxf), commit `cb571d1d7631dd0daaf923a256d75ef0917ff806`, folder `test/resources`. That project is MIT-licensed (`LICENSE.txt` here, copyright Ben Nortier). Keep the license and this attribution with the files; they are not product assets.
 
-They were saved by other CAD programs, not by 3D-Builder: the files that begin with a `999` comment name the writer (`dxfrw` is LibreCAD's DXF library, `dxflib` QCAD's); the others carry no writer's comment and are AutoCAD-format files (AC1018 and AC1032 with the `ACDSDATA` section AutoCAD 2013 and later write). They check the sketch import of ADR 0219 in `tests/phase5/dxf-import-external.test.ts` and `tests/phase5/dxf-import-solid.test.ts`.
+They were saved by other CAD programs, not by 3D-Craft: the files that begin with a `999` comment name the writer (`dxfrw` is LibreCAD's DXF library, `dxflib` QCAD's); the others carry no writer's comment and are AutoCAD-format files (AC1018 and AC1032 with the `ACDSDATA` section AutoCAD 2013 and later write). They check the sketch import of ADR 0219 in `tests/phase5/dxf-import-external.test.ts` and `tests/phase5/dxf-import-solid.test.ts`.
 
 | Fixture | `$ACADVER` | Writer | What it checks | SHA-256 |
 |---|---|---|---|---|

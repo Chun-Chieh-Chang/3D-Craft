@@ -3,5 +3,5 @@
   "version": "0.0.0",
   "private": true,
   "type": "module",
-  "bin": { "3d-builder": "bin/3d-builder.mjs" }
+  "bin": { "3d-craft": "bin/3d-craft.mjs" }
 }

@@ -13,7 +13,7 @@ const SHA256 = '956d6ec5ac9333e0cbb7e08491b0b77f9b7a419ee7437a134d0be450b9267642
 
 export async function installDwg(archivePath?: string): Promise<string> {
   if (process.platform !== 'win32' || !process.env.LOCALAPPDATA) throw new Error('On Linux/macOS install LibreDWG 0.14.9228+ with dxf2dwg and dwg2dxf on PATH.');
-  const parent = join(process.env.LOCALAPPDATA, '3D-Builder', 'converters');
+  const parent = join(process.env.LOCALAPPDATA, '3D-Craft', 'converters');
   const destination = join(parent, 'libredwg');
   try {
     const info = await run(join(destination, 'dxf2dwg.exe'), ['--version'], { windowsHide: true, timeout: 10000 });

@@ -3,7 +3,7 @@
   "version": "0.0.0",
   "private": true,
   "type": "module",
-  "description": "MCP server that lets an AI agent build and check 3D-Builder parts through the same commands the app uses (ADR 0237).",
+  "description": "MCP server that lets an AI agent build and check 3D-Craft parts through the same commands the app uses (ADR 0237).",
   "scripts": {
     "build": "vite build"
   },

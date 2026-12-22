@@ -28,7 +28,7 @@
     "active": true,
     "useLocalToolsDir": true,
     "targets": ["nsis"],
-    "externalBin": ["binaries/3d-builder-mcp"],
+    "externalBin": ["binaries/3d-craft-mcp"],
     "resources": {
       "resources/mcp/": "mcp/",
       "resources/native/": ""

@@ -1,5 +1,5 @@
 /**
- * Headless 3D-Builder (ADR 0237): runs a modelling script without a window.
+ * Headless 3D-Craft (ADR 0237): runs a modelling script without a window.
  *
  *   node apps/mcp/dist/cli.mjs run <script.json> [--set name=value ...] [--out <folder>]
  *

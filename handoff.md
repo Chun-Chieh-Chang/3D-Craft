@@ -96,7 +96,7 @@
    5. `npm run measure:desktop-e2e -- --n 200 --warmup 10`（腳本：[scripts/measure-desktop-e2e.mjs](scripts/measure-desktop-e2e.mjs)，輸出 `out/e2e-desktop.json`）
 
    把中位數與 P95 寫入 `DEV_LOG.md`，和 `< 8 ms` 門檻比較（未達標時依數據決定是否共用記憶體，不以 Node／管道代理數據宣稱達標）。本機目前 `desktop.exe` 卡在 **Tauri/tao 事件迴圈啟動**（`app.run()` 後連 `Ready` 都沒有、`setup` 從未執行、無 renderer 行程；以不含 M1b 程式碼的最小 Tauri 示範程式重現），需在可啟動桌面殼層的實機執行或釐清此環境問題。完整診斷見 `DEV_LOG.md` 2026-12-20 M1b 第 4 節。
-2. **Windows release package（暫緩）**：依使用者 2026-12-20 指示，待專案完成後再按需求處理；屆時一併更新 workflow 內舊 `3D-Builder` 名稱／前版 Release 假設與完整發行驗收，本階段不執行。
+2. **Windows release package（暫緩）**：依使用者 2026-12-20 指示，待專案完成後再按需求處理；2026-12-22 品牌更名依使用者裁決**只改了產物名稱**（安裝檔 `3D-Craft_<版本>_x64-setup.exe`、啟動器 `3d-craft-mcp.exe`）；安裝目錄 `%LOCALAPPDATA%\3D-Builder` 與前版升級測試（舊安裝檔名 `3D-Builder_…`、「沿用既有安裝路徑」）**未改**，因此第 141 行目前是 `3D-Builder/3d-craft-mcp.exe` 這種新舊混合路徑，且新安裝檔預設裝到 `%LOCALAPPDATA%\3D-Craft`，識別碼也已是 `app.3dcraft.desktop`，升級前提可能已不成立。屆時須一併重新設計安裝目錄與升級路徑、完成發行驗收，並手動觸發一次此 workflow；本階段不執行，也未觸發驗證。
 
 **開工 M2 前先讀（2026-12-21 第二輪計畫審查）**：[docs/3d-craft-roadmap.md](docs/3d-craft-roadmap.md) §7。兩項 M2 硬性前提：worker 的資料通道必須與 stdout 分離（OCCT 預設把訊息寫到 `std::cout`，讀檔器一出警告就會破壞資料框）；讀不可信檔案的 worker 必須降權並加 fuzz。三項已於 2026-12-21 由使用者裁決：**Q11** M2 只原生化 `probeIges`、`readStepAssembly` 與 `motionSweep` 的距離計算（姿態仍由 TS 求解），`recognizeFeatures` 移到 M4b 之後，PlaneGCS 移到 M4a；**Q12** M4a 開工前做 1 週的「同行程 TS 引擎 + N-API 核心」探針，結果出來再由使用者定 M4 路線；**Q13** 3D-Builder 照常開發、3D-Craft 每週同步，M4a 起上游只收修正，Schema 版號跟上游，3D-Craft 自有 ADR 從 `1000` 起。**M2 開工前的順序**：(1) ~~第一次上游同步~~ **2026-12-21 完成**（分出點 `ea1ec1a7`，帶進 6 個程式提交、Schema 升到 98；下次從上游 `87e7dfae` 之後開始，見 `DEV_LOG.md` 同日）；(2) ~~stdout 通道分離~~ **2026-12-22 完成**（ADR 1001）；(3) 讀檔 worker 降權與 fuzz；(4) 確認 `sweepAssemblyMotion` 的姿態不依賴逐格碰撞結果。
 

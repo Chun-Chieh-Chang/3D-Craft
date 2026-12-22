@@ -84,7 +84,7 @@ function bump(kind, dryRun) {
   if (after.length) throw new Error(after.join('\n'));
   git('add', ...PLACES.map((p) => p.file));
   git('commit', '-m', `chore(desktop): bump the desktop app to ${next}`);
-  git('tag', '-a', `v${next}`, '-m', `3D-Builder ${next}`);
+  git('tag', '-a', `v${next}`, '-m', `3D-Craft ${next}`);
   console.log(`${now} → ${next}: committed and tagged v${next}. Push both when the release is ready:\n  git push origin HEAD v${next}`);
 }
 

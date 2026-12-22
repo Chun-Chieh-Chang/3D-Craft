@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// The agent benchmark (tests/agent-bench/README.md): each task, a number of times, given to Claude Code with only the 3d-builder MCP tools; what it
+// The agent benchmark (tests/agent-bench/README.md): each task, a number of times, given to Claude Code with only the 3d-craft MCP tools; what it
 // leaves in its workspace is then judged by measurement. Run on this computer by hand: every attempt is a real Claude run billed to the signed-in account.
 //
 //   npm run bench:agent                        all eight tasks, three times each
@@ -32,13 +32,13 @@ function vitestStep(step, env) {
   if (r.status !== 0) throw new Error(`the ${step} step failed (exit ${r.status})`);
 }
 
-/** One attempt: Claude Code in the workspace with only the 3d-builder tools; its stream is kept as transcript.jsonl. */
+/** One attempt: Claude Code in the workspace with only the 3d-craft tools; its stream is kept as transcript.jsonl. */
 function attempt(dir, prompt, model) {
   const server = join(ROOT, 'apps/mcp/dist/server.mjs');
-  writeFileSync(join(dir, 'mcp.json'), JSON.stringify({ mcpServers: { '3d-builder': { command: 'node', args: [server, '--workspace', dir], env: { THREEDB_LIVE: 'off' } } } }, null, 1));
+  writeFileSync(join(dir, 'mcp.json'), JSON.stringify({ mcpServers: { '3d-craft': { command: 'node', args: [server, '--workspace', dir], env: { THREEDB_LIVE: 'off' } } } }, null, 1));
   return new Promise((done) => {
     const started = Date.now();
-    const claudeArgs = ['-p', '--mcp-config', 'mcp.json', '--strict-mcp-config', '--allowedTools', 'mcp__3d-builder', '--output-format', 'stream-json', '--verbose'];
+    const claudeArgs = ['-p', '--mcp-config', 'mcp.json', '--strict-mcp-config', '--allowedTools', 'mcp__3d-craft', '--output-format', 'stream-json', '--verbose'];
     if (model) claudeArgs.push('--model', model);
     const child = spawn('claude', claudeArgs, { cwd: dir, shell: true });
     const out = [];
@@ -61,7 +61,7 @@ function attemptFacts(dir) {
   const path = join(dir, 'transcript.jsonl');
   const lines = existsSync(path) ? readFileSync(path, 'utf8').split('\n').filter(Boolean).map((l) => { try { return JSON.parse(l); } catch { return null; } }).filter(Boolean) : [];
   const tools = [];
-  for (const l of lines) if (l.type === 'assistant') for (const c of l.message?.content ?? []) if (c.type === 'tool_use') tools.push(c.name.replace(/^mcp__3d-builder__/, ''));
+  for (const l of lines) if (l.type === 'assistant') for (const c of l.message?.content ?? []) if (c.type === 'tool_use') tools.push(c.name.replace(/^mcp__3d-craft__/, ''));
   const result = lines.findLast((l) => l.type === 'result');
   // the model Claude Code says it ran (its `system` `init` event), which is what the flag asked for or, with no flag, the account's default
   const model = lines.find((l) => l.type === 'system' && l.subtype === 'init')?.model ?? null;

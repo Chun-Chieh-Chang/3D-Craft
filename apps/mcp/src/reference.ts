@@ -114,7 +114,7 @@ Build the part with the commands above, then check it against the drawing in two
 };
 
 /** How to work with the part, sent to the agent when it connects. */
-export const INSTRUCTIONS = `3D-Builder is a parametric CAD program. Part and headless assembly work each have their own session.
+export const INSTRUCTIONS = `3D-Craft is a parametric CAD program. Part and headless assembly work each have their own session.
 
 Read the rules of these tasks before you start them, with command_reference:
 - topic 'drawing' before any engineering drawing (drawing_* tools);

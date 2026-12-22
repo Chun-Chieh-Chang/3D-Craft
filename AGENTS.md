@@ -1,4 +1,4 @@
-# 3D-Builder Agent 自我演化與系統防禦規則庫 (AGENTS.md)
+# 3D-Craft Agent 自我演化與系統防禦規則庫 (AGENTS.md)
 
 本文件依據全域規則《自主進化與錯誤萃取元規則 (Proactive Self-Evolution Meta-Rule)》建立，記錄在開發過程中萃取出的系統脆弱點、失敗模式、根因分析 (RCA) 與強制執行的防禦 SOP。所有參與本專案的 AI Agent 與開發者必須強制遵守。
 

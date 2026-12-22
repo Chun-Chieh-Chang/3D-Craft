@@ -1,6 +1,6 @@
 {
   "mcpServers": {
-    "3d-builder": {
+    "3d-craft": {
       "command": "node",
       "args": ["apps/mcp/dist/server.mjs"],
       "env": { "THREEDB_WORKSPACE": "out/agent", "THREEDB_LOCALE": "zh-TW" }

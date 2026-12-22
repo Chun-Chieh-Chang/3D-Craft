@@ -49,8 +49,8 @@ declare global {
 }
 
 /** Save and import keep their shared browser history. Open has its own. */
-const PICKER_ID = '3d-builder-parts';
-const OPEN_PICKER_ID = '3d-builder-open';
+const PICKER_ID = '3d-craft-parts';
+const OPEN_PICKER_ID = '3d-craft-open';
 const LAST_OPEN = 'last-open-file';
 const PART_TYPE: PickerType = { get description() { return t('picker.part'); }, accept: { 'application/octet-stream': [PART_FILE_EXTENSION] } };
 /** Parts saved before `.3dbx` were bare document text (`.3db.json`). */
@@ -332,7 +332,7 @@ export async function pickProjectFolder(mode: 'read' | 'readwrite' = 'read', sta
 // ---------------------------------------------------------------- the project folder across sessions (B9.4)
 
 /** Folder handles can be kept in IndexedDB; the browser asks for the permission again when one is used. */
-const DB_NAME = '3d-builder';
+const DB_NAME = '3d-craft';
 const HANDLES = 'handles';
 
 function database(): Promise<IDBDatabase> {

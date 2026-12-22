@@ -13,7 +13,7 @@ import type { OpfsWrite, OpfsWritten } from './worker/opfsWrite.worker';
  * imported again from one, the page asks the browser to keep its storage (`navigator.storage.persist`), and the date of the last export is kept so
  * the user is reminded.
  */
-const CONTAINER = '3d-builder-projects';
+const CONTAINER = '3d-craft-projects';
 
 export function browserProjectsAvailable(): boolean {
   return typeof navigator !== 'undefined' && typeof navigator.storage?.getDirectory === 'function';

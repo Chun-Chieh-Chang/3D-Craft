@@ -109,7 +109,7 @@ it('builds a separate assembly over stdio and leaves the part session intact', a
 it('runs the new headless, render and export commands as real processes', () => {
   const input = join(root, 'input.json');
   writeFileSync(input, JSON.stringify({ commands: PLATE_WITH_HOLE }));
-  const cli = resolve(here, '../../packages/cli/bin/3d-builder.mjs');
+  const cli = resolve(here, '../../packages/cli/bin/3d-craft.mjs');
   for (const [verb, extra, file] of [
     ['headless', ['--inspect'], 'metrics.json'],
     ['render', ['--camera', 'isometric'], 'preview.png'],

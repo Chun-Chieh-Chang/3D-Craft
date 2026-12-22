@@ -1,6 +1,6 @@
 # 從 Agent 發起照片建模
 
-先在 3D-Builder 專案根目錄執行 `npm run mcp:build`。在本機 Agent 附上照片和已知尺寸，並啟用本機 `3d-builder` MCP。建立獨立零件時由 Agent 回傳預覽和檔案，之後可開啟 `.3dbx` 繼續編輯。
+先在 3D-Craft 專案根目錄執行 `npm run mcp:build`。在本機 Agent 附上照片和已知尺寸，並啟用本機 `3d-craft` MCP。建立獨立零件時由 Agent 回傳預覽和檔案，之後可開啟 `.3dbx` 繼續編輯。
 
 ## 給 Agent 的建模流程
 
@@ -37,29 +37,29 @@
 
 可將下列文字與照片一起送出：
 
-> 請讀取專案的 docs/photo-to-cad.md，使用 3d-builder MCP 依照流程建模。底板寬 60 mm、板厚 4 mm。請建議加工方式並給我工序表。看不清楚的孔徑、孔距與背面請先問我。先給我預覽和尺寸，確認後才儲存 .3dbx。
+> 請讀取專案的 docs/photo-to-cad.md，使用 3d-craft MCP 依照流程建模。底板寬 60 mm、板厚 4 mm。請建議加工方式並給我工序表。看不清楚的孔徑、孔距與背面請先問我。先給我預覽和尺寸，確認後才儲存 .3dbx。
 
 ## 從組件照片拆件與還原組立
 
-準備組裝狀態的照片、不同方向的視角和一個已知實測尺寸。能安全拆開時，補交拆開的零件與接合處近照。先用視覺模型讀圖，將證據整理成零件清單，再用 [Anatomy](https://github.com/wheresryan22/anatomy) 的等角插圖呈現拆件關係。Anatomy 會依提供的規格繪製示意，精確尺寸、特徵與配合由 3D-Builder 建立及求解。
+準備組裝狀態的照片、不同方向的視角和一個已知實測尺寸。能安全拆開時，補交拆開的零件與接合處近照。先用視覺模型讀圖，將證據整理成零件清單，再用 [Anatomy](https://github.com/wheresryan22/anatomy) 的等角插圖呈現拆件關係。Anatomy 會依提供的規格繪製示意，精確尺寸、特徵與配合由 3D-Craft 建立及求解。
 
 1. **建立拆件清單。** 對每個零件類型記錄 `partId`、名稱、數量、照片與對應區域、已知尺寸、未知項目。用獨立的 `instanceId` 標識每個實例，例如同一支銷的 `pin-left` 和 `pin-right`。可見的接縫列為拆件依據。遮蔽的分界、孔深、螺紋、墊片及扣件另列待核對，避免用零件外觀推定數量或規格。
 2. **出拆解示意。** 若客戶端有 Anatomy skill，以拆件清單作為插圖輸入，標出零件 ID、實例 ID、方向及待核對區域。沒有安裝 Anatomy 時，仍可先交付有照片編號的拆件清單，等使用者核對後再建模。示意圖的間距僅供解說。若沒有真實拆裝順序的證據，標為「拆解示意」。
 3. **逐件特徵化。** 用上節的照片建模流程，由草圖、尺寸與原生特徵建立每種已確認的零件。依據清單檢查幾何預覽和實測尺寸，將同型零件共用一份 `.3dbx`，把不同尺寸、左右手或不同孔位的零件各自建檔。估計值沿用 `estimate: true`。缺少定位或配合的關鍵尺寸時，請使用者補量或確認可採用的估值。
 4. **還原組立。** 預設使用獨立的 MCP 組合件工作階段。以已知基準固定第一件，以實例 ID 指定每個配合端點。用 `assembly_query_elements` 取得實際面參照，將確認的平面貼合、平面距離或圓柱同心交給 `assembly_apply_commands` 試跑，附上 `dry_run: true`、`interference: true` 及 `preview: {"view":"isometric"}`。檢查相對位姿、配合、剩餘自由度與干涉。保留設計上預期的自由度，並回報無法判定的干涉。若某個孔位或配合方式仍有多個候選，先列出差異讓使用者確認。MCP 首版的工具範圍及路徑規則見[組裝零件指引](../apps/mcp/README.md#透過-agent-組裝零件)。
-5. **儲存並重開核對。** 按使用者確認的方案套用批次，將原生 `.3dba` 與來源 `.3dbx` 保存在同一交付資料夾樹。用 `assembly_open` 重開並重新求解，核對來源檔、實例數量、配合與姿態。可依需求附組立 PNG、BOM 和 STEP。需要以真實 CAD 位姿產生互動拆解頁時，在 3D-Builder 設定爆炸步驟，再用「檔案 → 輸出互動拆解示意」。
+5. **儲存並重開核對。** 按使用者確認的方案套用批次，將原生 `.3dba` 與來源 `.3dbx` 保存在同一交付資料夾樹。用 `assembly_open` 重開並重新求解，核對來源檔、實例數量、配合與姿態。可依需求附組立 PNG、BOM 和 STEP。需要以真實 CAD 位姿產生互動拆解頁時，在 3D-Craft 設定爆炸步驟，再用「檔案 → 輸出互動拆解示意」。
 
 例如，照片中看到一塊底板和兩支同型定位銷時，底板有一個 `partId`，定位銷有一個 `partId` 和兩個 `instanceId`。每支銷的配合都要指向底板上各自查到的孔壁。若照片只看見銷頭，仍需確認銷徑、有效長度、孔徑及肩部是否貼合板面。組立後沿用同一份實例對照表核對 BOM 和預覽。
 
-> 請依 3D-Builder 的照片拆件與還原組立流程處理這組照片。先列零件、數量、照片依據與待量尺寸，並用 Anatomy 呈現拆解示意。經我確認零件與配合後，試建可編輯的 `.3dbx` 與 `.3dba`，回傳預覽、自由度、干涉及重開核對結果。
+> 請依 3D-Craft 的照片拆件與還原組立流程處理這組照片。先列零件、數量、照片依據與待量尺寸，並用 Anatomy 呈現拆解示意。經我確認零件與配合後，試建可編輯的 `.3dbx` 與 `.3dba`，回傳預覽、自由度、干涉及重開核對結果。
 
 ## 設定本機 MCP
 
-在支援本機 stdio 的客戶端，加入名為 `3d-builder` 的伺服器。指令是 `node`，第一個參數是已建置的 `apps/mcp/dist/server.mjs` 絕對路徑。將 `THREEDB_WORKSPACE` 設為 `out/agent` 的絕對路徑。以下 PowerShell 指令以目前專案路徑註冊 Codex：
+在支援本機 stdio 的客戶端，加入名為 `3d-craft` 的伺服器。指令是 `node`，第一個參數是已建置的 `apps/mcp/dist/server.mjs` 絕對路徑。將 `THREEDB_WORKSPACE` 設為 `out/agent` 的絕對路徑。以下 PowerShell 指令以目前專案路徑註冊 Codex：
 
 ```powershell
 $project = (Get-Location).Path
-codex mcp add 3d-builder --env "THREEDB_WORKSPACE=$project/out/agent" -- node "$project/apps/mcp/dist/server.mjs"
+codex mcp add 3d-craft --env "THREEDB_WORKSPACE=$project/out/agent" -- node "$project/apps/mcp/dist/server.mjs"
 ```
 
 - **Claude Code**：使用專案的 `.mcp.json`，附照後執行 `/photo-to-cad`。
@@ -75,27 +75,27 @@ codex mcp add 3d-builder --env "THREEDB_WORKSPACE=$project/out/agent" -- node "$
 ```json
 {
   "mcpServers": {
-    "3d-builder": {
+    "3d-craft": {
       "command": "node",
-      "args": ["D:/Self-developed_Apps/G3/3D-Builder/apps/mcp/dist/server.mjs"],
+      "args": ["D:/Self-developed_Apps/G3/3D-Craft/apps/mcp/dist/server.mjs"],
       "env": {
-        "THREEDB_WORKSPACE": "D:/Self-developed_Apps/G3/3D-Builder/out/agent"
+        "THREEDB_WORKSPACE": "D:/Self-developed_Apps/G3/3D-Craft/out/agent"
       }
     }
   }
 }
 ```
 
-以下是 OpenCode 1.x 的設定範例。將路徑改成安裝位置，合併到既有 `opencode.json` 的 `mcp` 設定。若為 V2，將 `3d-builder` 放入 `mcp.servers`。
+以下是 OpenCode 1.x 的設定範例。將路徑改成安裝位置，合併到既有 `opencode.json` 的 `mcp` 設定。若為 V2，將 `3d-craft` 放入 `mcp.servers`。
 
 ```json
 {
   "mcp": {
-    "3d-builder": {
+    "3d-craft": {
       "type": "local",
-      "command": ["node", "D:/Self-developed_Apps/G3/3D-Builder/apps/mcp/dist/server.mjs"],
+      "command": ["node", "D:/Self-developed_Apps/G3/3D-Craft/apps/mcp/dist/server.mjs"],
       "environment": {
-        "THREEDB_WORKSPACE": "D:/Self-developed_Apps/G3/3D-Builder/out/agent"
+        "THREEDB_WORKSPACE": "D:/Self-developed_Apps/G3/3D-Craft/out/agent"
       }
     }
   }

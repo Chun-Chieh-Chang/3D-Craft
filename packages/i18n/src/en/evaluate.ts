@@ -32,7 +32,7 @@ export const evaluate: Translation = {
   'ai.setup.check': 'Detect local MCP',
   'ai.setup.download': 'Download the Windows desktop installer',
   'ai.setup.install': ' (includes MCP). After installation, open Tools → AI Control in the desktop app.',
-  'ai.setup.configure': 'Paste the desktop app’s MCP configuration into your AI client and merge these environment variables into the same 3d-builder server entry.',
+  'ai.setup.configure': 'Paste the desktop app’s MCP configuration into your AI client and merge these environment variables into the same 3d-craft server entry.',
   'ai.setup.start': 'Restart the AI client, ask it to call live_status, then paste the connection code here to pair.',
   'ai.setup.docs': 'Other platforms and manual setup',
   'measure.noElement': 'The element to measure is not there',

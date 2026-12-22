@@ -506,7 +506,7 @@ describe('G. the manifest', () => {
       [
         '# 在 eDrawings（或別的檢視器）要看什麼',
         '',
-        'STEP 與 DXF 用 eDrawings 開（DXF 我沒確認這個版本能不能開，不行就用你的 CAD）；PDF 用 Chrome。`.3dbx`、`.3dba`、`.3dbd` 是 3D-Builder 自己的格式，eDrawings 讀不了。',
+        'STEP 與 DXF 用 eDrawings 開（DXF 我沒確認這個版本能不能開，不行就用你的 CAD）；PDF 用 Chrome。`.3dbx`、`.3dba`、`.3dbd` 是 3D-Craft 自己的格式，eDrawings 讀不了。',
         '下面的數字是程式的核心算的，不是 SolidWorks 算的：eDrawings 的「測量」量到的尺寸應該與「外框約」相符（曲面件的外框是估計值，可能多 0.01 到 0.1 mm）。',
         '體積與表面積只在 eDrawings 有提供時才能對照；沒有就略過。',
         '請回報：每個檔案「看起來對／不對」，不對的話截圖並說明哪裡不對。',
@@ -519,7 +519,7 @@ describe('G. the manifest', () => {
     put(
       'README.md',
       [
-        '# 3D-Builder 實機驗證用的檔案',
+        '# 3D-Craft 實機驗證用的檔案',
         '',
         '由 `npm run make:kit` 產生（`tests/kit/make-kit.kit.ts`），內容與驗收測試用的金樣相同；**這些是程式自己做的替身，不是真實的 SolidWorks 檔案**，',
         '用來走流程，不能代替清單 J 章與 SolidWorks 的對照。可以隨便弄髒；弄壞了再執行一次 `npm run make:kit` 就會覆蓋回來。',

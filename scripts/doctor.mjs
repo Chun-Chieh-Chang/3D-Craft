@@ -95,7 +95,7 @@ else note('INFO', 'SW_SAMPLE_DIR is not set: the tests that need real SolidWorks
 
 // ---------------------------------------------------------------- report
 const mark = { OK: '  ok  ', INFO: ' info ', WARN: ' WARN ', FAIL: ' FAIL ' };
-console.log(`3D-Builder doctor — ${root}\n`);
+console.log(`3D-Craft doctor — ${root}\n`);
 for (const r of results) {
   console.log(`[${mark[r.level]}] ${r.what}`);
   if (r.fix) console.log(`         → ${r.fix}`);

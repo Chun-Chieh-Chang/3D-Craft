@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// Reads and writes the files of 3D-Builder as text and folders (B9.6), so that git, scripts and people can see inside them.
+// Reads and writes the files of 3D-Craft as text and folders (B9.6), so that git, scripts and people can see inside them.
 //
 //   node scripts/3dbx.mjs cat <file.3dbx>            prints document.json (what `git diff` shows with `npm run setup:git`)
 //   node scripts/3dbx.mjs unpack <file.3dbx> [dir]    writes document.json and blobs/ into dir (default: the file's name without the extension)
@@ -119,7 +119,7 @@ export function pack(dir, file) {
   const names = files(dir).map((p) => relative(dir, p).split(sep).join('/'));
   if (!names.includes(DOCUMENT)) throw new Error(`${dir} has no ${DOCUMENT}`);
   const doc = JSON.parse(readFileSync(join(dir, DOCUMENT), 'utf8'));
-  if (typeof doc.schemaVersion !== 'number') throw new Error(`${DOCUMENT} has no schemaVersion: not a 3D-Builder document`);
+  if (typeof doc.schemaVersion !== 'number') throw new Error(`${DOCUMENT} has no schemaVersion: not a 3D-Craft document`);
   const entries = [DOCUMENT, ...names.filter((n) => n !== DOCUMENT)].map((name) => ({ name, data: new Uint8Array(readFileSync(join(dir, ...name.split('/')))) }));
   writeFileSync(file, writeZip(entries));
   return file;
