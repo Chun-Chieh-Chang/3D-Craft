@@ -4,6 +4,7 @@
 
 mod job_object;
 pub mod pipe_shm;
+mod power;
 mod shared;
 mod supervisor;
 

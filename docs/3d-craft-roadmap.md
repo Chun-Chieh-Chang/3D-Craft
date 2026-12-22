@@ -362,7 +362,7 @@ C++ 例外一旦穿透 `extern "C"` / `cxx` 邊界進入 Rust stack frame 即屬
 
 #### Go / No-Go 量化驗收指標
 - [x] **二進位傳輸效能**：100,000 三角形之 `MeshData`（6 組 TypedArray，共約 4.8 MiB）跨 `WebView2 ↔ Tauri ↔ craft-worker` 單趟往返總延遲 **< 8 ms**，前端還原之 `Float32Array` / `Uint32Array` / `Int32Array` 與 `Map` 內容逐位元一致。
-  — **2026-12-22 真實殼層通過（ADR 1000，共享緩衝區）**：release，經產品的 `transport.ts`，N=200、9 輪，中位數 5.3～5.5 ms、P95 6.1～6.4 ms，每次比對全部內容。以中位數判定（使用者 2026-12-22 裁決），P95 一併記錄。量測時固定為正常排程；Windows 省電排程下為 8.3～8.4 ms。下一則是通過前的紀錄。
+  — **2026-12-22 真實殼層通過（ADR 1000，共享緩衝區）**：release，經產品的 `transport.ts`，N=200、9 輪，中位數 5.3～5.5 ms、P95 6.1～6.4 ms，每次比對全部內容。以中位數判定（使用者 2026-12-22 裁決），P95 一併記錄。殼層與 worker 之後退出 Windows 省電排程；WebView2 強制省電時中位數 5.5～7.1 ms（P95 8.1～9.4 ms）。下一則是通過前的紀錄。
   — **真實殼層未實測（環境阻塞）**。已完成的替代證據：(a) Node 內純編解碼 `< 8 ms`，且 6 組 TypedArray 逐位元一致（`apps/web/test/frame.test.ts` 8 passed）；(b) host↔worker 管道實測（release worker，N=20）：1 MiB `echoBlobs` 往返中位數 **1.74 ms**（P95 4.08 ms），worker spawn+init 中位數 **23.49 ms**（P95 25.41 ms），待命行程 spawn 中位數 24.36 ms；(c) `scripts/measure-desktop-e2e.mjs` 已寫好（CDP 驅動真實殼層頁面、N=200、量 `memoryProbe` 小呼叫與 4.8 MiB `echoBlobs`），但本機建置的 `desktop.exe` 在 Tauri/tao 事件迴圈啟動即掛起（`app.run()` 後沒有任何 `RunEvent`、`setup` 鉤子從未執行、無 renderer 行程），無法量到 WebView2↔Tauri 段。**4.8 MiB 資料量下 1.74 ms 的管道成本顯示 `< 8 ms` 應可達成，但 WebView2 段仍是未量測的未知數，依 §4 鐵律 4 不得以代理指標宣稱達標。**
 - [ ] **真實高水位重啟驗證（非 Mock）**：在整合測試中將 `heap_growth_limit` 設為 `64 MiB`，驅動 `craft-worker` 連續執行真實 B-spline 布林直至 `PrivateUsage - base > 64 MiB`，驗證：
   1. 當次結果完整回傳；

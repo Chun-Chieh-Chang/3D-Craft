@@ -1,5 +1,32 @@
 # 3D-Craft 開發日誌 (DEV_LOG.md)
 
+## 2026-12-22 — 殼層與 worker 退出 Windows 省電排程（ADR 1000）
+
+使用者裁決：退出省電排程。
+
+### 1. 先量哪些行程有影響（release 殼層，每格 N=150，4.8 MB 往返中位數／小呼叫中位數）
+| 強制省電的行程 | 結果（ms） |
+|---|---|
+| 無 | 5.6／1.5 |
+| 只有殼層 | 6.1／1.9 |
+| 只有 worker | 6.6／1.6 |
+| WebView2 全部 6 個 | 6.8／1.4 |
+| 全部 | **8.2／2.9** |
+
+- 只有整個程式一起被降速才超標，所以只處理自己的殼層與 worker，不改 WebView2 的省電行為（它的 renderer 與 GPU 行程有 Chromium 自己設的旗標）。
+- 設定放在 host 啟動 worker 的地方（`craft-host/src/power.rs`）；原生路由預設關閉時不會執行，不多耗電。
+
+### 2. 驗收（`scripts/verify-shared-buffers.mjs`，連跑 3 次全過）
+- 腳本不再固定排程，改為讀回殼層與 worker 的排程設定，並加測「WebView2 強制省電」。
+- 由 Windows 決定排程：中位數 5.2～5.8 ms、P95 6.1～7.5；小呼叫 1.4～1.5 ms。
+- WebView2 強制省電：中位數 5.5～7.1 ms、**P95 8.1～9.4**；小呼叫 1.4～1.7 ms。以中位數判定為達標。
+- 記憶體、並行、崩潰、取消、熱替換、重新載入、console 錯誤全過。
+- **未重現**：Windows 自動降速這次沒有發生（最小化視窗也沒有），所以證據是讀回的設定加上強制降速的對照，不是「自動降速發生後仍達標」。
+
+### 3. 測試
+- 新增 `the_host_and_every_worker_stay_out_of_power_saving`：讀回 host、常駐、待命與一次性 worker 的設定；對照組為直接啟動的 worker，設定為未決定。
+- Rust 格式、clippy（`-D warnings`）、`craft-protocol` 13、`craft-worker` 5、`craft-host` 15＋13、桌面 crate 9 項通過。沒有改 TypeScript 產品程式，未重跑完整 `npm test`。
+
 ## 2026-12-22 — 共享緩衝區接入產品（ADR 1000），M1 `< 8 ms` 通過
 
 ### 1. 內容

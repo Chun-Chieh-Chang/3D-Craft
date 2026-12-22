@@ -626,6 +626,13 @@ impl Shared {
         }
         let killer = channel.killer();
         let pid = channel.pid();
+        // The host waits on every exchange, so it needs this as much as the worker. Set here, it
+        // costs no power until a worker is in use. Without it calls are slower, not wrong.
+        for process in [std::process::id(), pid] {
+            if let Err(e) = crate::power::keep_full_speed(process) {
+                eprintln!("craft-host: process {process} may run in power-saving mode: {e}");
+            }
+        }
         let base = match init_worker(&mut channel) {
             Ok(base) => base,
             Err(e) => {

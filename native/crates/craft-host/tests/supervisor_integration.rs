@@ -804,6 +804,57 @@ fn killing_the_host_leaves_no_worker() {
     let _ = std::fs::remove_file(&pid_file);
 }
 
+/// (policies the process decides itself, policies switched on); bit 0 is EcoQoS.
+#[cfg(windows)]
+fn power_throttling(pid: u32) -> (u32, u32) {
+    #[link(name = "kernel32")]
+    unsafe extern "system" {
+        fn OpenProcess(access: u32, inherit: i32, pid: u32) -> isize;
+        fn GetProcessInformation(process: isize, class: i32, info: *mut u32, size: u32) -> i32;
+        fn CloseHandle(handle: isize) -> i32;
+    }
+    let mut state = [1u32, 0, 0];
+    unsafe {
+        let process = OpenProcess(0x1000, 0, pid); // PROCESS_QUERY_LIMITED_INFORMATION
+        assert_ne!(process, 0, "open process {pid}");
+        let ok = GetProcessInformation(process, 4, state.as_mut_ptr(), 12);
+        CloseHandle(process);
+        assert_ne!(ok, 0, "read the power throttling of process {pid}");
+    }
+    (state[1], state[2])
+}
+
+#[cfg(windows)]
+#[test]
+fn the_host_and_every_worker_stay_out_of_power_saving() {
+    // the control: a process nobody asked for is left to Windows
+    let mut plain = std::process::Command::new(worker_path())
+        .stdin(std::process::Stdio::piped())
+        .stdout(std::process::Stdio::null())
+        .spawn()
+        .expect("spawn a plain worker");
+    let untouched = power_throttling(plain.id());
+    let _ = plain.kill();
+    let _ = plain.wait();
+    assert_eq!(untouched.0 & 1, 0, "Windows decides by default");
+
+    let sup = Supervisor::new(worker_path(), 512 * MIB).expect("supervisor");
+    sup.start().expect("start");
+    let standby = wait_for_standby(&sup, 10_000);
+    let job = sup.spawn_job().expect("spawn job");
+    let pids = [
+        std::process::id(),
+        sup.active_pid().expect("active pid"),
+        standby,
+        sup.job_pid(job).expect("job pid"),
+    ];
+    for pid in pids {
+        let (decided, on) = power_throttling(pid);
+        assert_eq!((decided & 1, on & 1), (1, 0), "process {pid} of {pids:?}");
+    }
+    sup.shutdown();
+}
+
 fn process_exists(pid: u32) -> bool {
     #[cfg(windows)]
     {

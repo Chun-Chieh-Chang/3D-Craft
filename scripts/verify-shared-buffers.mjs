@@ -186,24 +186,29 @@ function processes() {
 }
 
 /**
- * Fix how Windows schedules the shell, its workers and WebView2. Windows may move a program that is not in use to its power-saving mode
- * (EcoQoS), which slows every call by about half; it does so depending on what else is on the screen, so an unpinned timing measures that.
+ * Windows' power-saving mode (EcoQoS) in the program's processes. The shell and its workers opt out of it (craft-host's power.rs); WebView2
+ * does not, and Windows may move it there depending on what else is on the screen. `webview` forces that on ('eco') or gives the decision
+ * back ('auto'). Returns, for every process, the policies it decides itself and the ones switched on; bit 0 is EcoQoS.
  */
-function schedule(mode) {
+function scheduling(webview) {
+  const force = webview ? `if ($p.Name -eq 'msedgewebview2.exe') { $t = New-Object Q+T; $t.V = 1; $t.C = $t.S = ${webview === 'eco' ? 1 : 0}; [void][Q]::SetProcessInformation($h, 4, [ref]$t, 12) }` : '';
   const ps = `
 Add-Type 'using System; using System.Runtime.InteropServices; public class Q { [StructLayout(LayoutKind.Sequential)] public struct T { public uint V, C, S; }
 [DllImport("kernel32.dll")] public static extern IntPtr OpenProcess(uint a, bool i, int p);
 [DllImport("kernel32.dll")] public static extern bool SetProcessInformation(IntPtr h, int c, ref T t, uint n);
+[DllImport("kernel32.dll")] public static extern bool GetProcessInformation(IntPtr h, int c, ref T t, uint n);
 [DllImport("kernel32.dll")] public static extern bool CloseHandle(IntPtr h); }'
-$all = Get-CimInstance Win32_Process | Select-Object ProcessId, ParentProcessId
-$tree = @(${child.pid})
-do { $n = $tree.Count; $tree += @($all | Where-Object { $tree -contains $_.ParentProcessId -and $tree -notcontains $_.ProcessId } | ForEach-Object ProcessId) } while ($tree.Count -ne $n)
-$set = 0
-foreach ($p in $tree) { $h = [Q]::OpenProcess(0x200, $false, $p); $t = New-Object Q+T; $t.V = 1; $t.C = 1; $t.S = ${mode === 'power saving' ? 1 : 0}
-  if ([Q]::SetProcessInformation($h, 4, [ref]$t, 12)) { $set++ }; [void][Q]::CloseHandle($h) }
-"$set/$($tree.Count)"`;
-  const [set, all] = execFileSync('powershell', ['-NoProfile', '-EncodedCommand', Buffer.from(ps, 'utf16le').toString('base64')], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }).trim().split('/').map(Number);
-  if (!(set > 2) || set !== all) throw new Error(`could not set the scheduling mode: ${set} of ${all} processes`);
+$all = Get-CimInstance Win32_Process | Select-Object ProcessId, ParentProcessId, Name
+$tree = @($all | Where-Object ProcessId -eq ${child.pid})
+do { $n = $tree.Count; $ids = $tree.ProcessId; $tree += @($all | Where-Object { $ids -contains $_.ParentProcessId -and $ids -notcontains $_.ProcessId }) } while ($tree.Count -ne $n)
+foreach ($p in $tree) { $h = [Q]::OpenProcess(0x1200, $false, $p.ProcessId); ${force}
+  $t = New-Object Q+T; $t.V = 1; $ok = [Q]::GetProcessInformation($h, 4, [ref]$t, 12); [void][Q]::CloseHandle($h); "$($p.Name) $ok $($t.C) $($t.S)" }`;
+  const out = execFileSync('powershell', ['-NoProfile', '-EncodedCommand', Buffer.from(ps, 'utf16le').toString('base64')], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] });
+  const list = out.trim().split(/\r?\n/).map((l) => l.split(' ')).map(([name, ok, decided, on]) => ({ name, ok: ok === 'True', decided: decided & 1, on: on & 1 }));
+  const pages = list.filter((p) => p.name === 'msedgewebview2.exe');
+  if (!list.every((p) => p.ok) || pages.length < 3) throw new Error(`cannot read the scheduling mode: ${out}`);
+  if (webview && !pages.every((p) => p.on === (webview === 'eco' ? 1 : 0))) throw new Error(`could not set the scheduling mode: ${out}`);
+  return list;
 }
 
 /** Share of the machine's CPU in use over one second: other programs slow every call. */
@@ -249,22 +254,27 @@ try {
   report.cpuLoadPercent = await cpuLoad();
   console.log(`CPU load before the timing: ${report.cpuLoadPercent}%`);
 
-  schedule('normal');
-  const before = processes();
-  const rounds = [];
-  const smallRounds = [];
-  for (let round = 0; round < 3; round++) {
-    rounds.push(stats(await evaluate(`probe.large(${N})`)));
-    smallRounds.push(stats(await evaluate(`probe.small(${N}, 'memoryProbe')`)));
-  }
-  check('speed 4.8 MB, median < 8 ms (normal scheduling)', rounds.every((r) => r.median < 8), { rounds });
-  check('small call, median <= 2.5 ms (normal scheduling)', smallRounds.every((r) => r.median <= 2.5), { rounds: smallRounds });
+  const own = scheduling().filter((p) => ['desktop.exe', 'craft-worker.exe'].includes(p.name));
+  check('the shell and its workers stay out of power saving', own.length >= 2 && own.every((p) => p.decided === 1 && p.on === 0), { own });
 
-  schedule('power saving');
-  report.powerSaving = { large: stats(await evaluate('probe.large(100)')), small: stats(await evaluate("probe.small(100, 'memoryProbe')")) };
-  console.log(`INFO in Windows' power-saving mode ${JSON.stringify(report.powerSaving)}`);
-  schedule('normal');
-  await evaluate(`probe.large(${Math.max(0, 900 - 3 * N)})`);
+  const before = processes();
+  const measure = async (rounds, n) => {
+    const [large, small] = [[], []];
+    for (let round = 0; round < rounds; round++) {
+      large.push(stats(await evaluate(`probe.large(${n})`)));
+      small.push(stats(await evaluate(`probe.small(${n}, 'memoryProbe')`)));
+    }
+    return { large, small };
+  };
+  const speed = (when, { large, small }) => {
+    check(`speed 4.8 MB, median < 8 ms (${when})`, large.every((r) => r.median < 8), { rounds: large });
+    check(`small call, median <= 2.5 ms (${when})`, small.every((r) => r.median <= 2.5), { rounds: small });
+  };
+  speed('as Windows schedules it', await measure(3, N));
+  scheduling('eco');
+  speed('WebView2 in power saving', await measure(3, 100));
+  scheduling('auto');
+  await evaluate(`probe.large(${Math.max(0, 700 - 3 * N)})`);
   const after = processes();
   const grown = (a, b) => +((b.private - a.private) / MIB).toFixed(1);
   const workers = before.workers.map((w) => ({ pid: w.pid, grownMiB: grown(w, after.workers.find((x) => x.pid === w.pid) ?? { private: Infinity }) }));
