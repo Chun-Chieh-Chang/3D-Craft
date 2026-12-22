@@ -91,17 +91,26 @@ afterEach(() => {
 });
 
 describe('EngineTransport (M1b fail-safe router)', () => {
-  it('keeps native routing OFF by default even when the desktop bridge is present', async () => {
-    expect(NATIVE_ROUTING_ENABLED).toBe(false);
+  it('routes natively by default when the desktop bridge is present (dual-write returns the WASM answer)', async () => {
+    expect(NATIVE_ROUTING_ENABLED).toBe(true);
     const seen = installBridge(() => ({ result: true }));
     const wasm = vi.fn(async (method: string) => `wasm:${method}`);
     const transport = new EngineTransport({ wasm });
     expect(hasNativeBridge()).toBe(true);
-    expect(transport.nativeActive).toBe(false);
-    expect(transport.routesNative('init')).toBe(false);
+    expect(transport.nativeActive).toBe(true);
+    expect(transport.routesNative('init')).toBe(true);
+    expect(transport.routesNative('rebuild')).toBe(false);
     expect(await transport.call('init', [])).toBe('wasm:init');
-    expect(seen).toHaveLength(0);
+    expect(seen).toHaveLength(1);
     expect(wasm).toHaveBeenCalledTimes(1);
+  });
+
+  it('never routes natively without the desktop bridge (browser build), whatever the switch says', async () => {
+    const wasm = vi.fn(async (method: string) => `wasm:${method}`);
+    const transport = new EngineTransport({ wasm });
+    expect(hasNativeBridge()).toBe(false);
+    expect(transport.nativeActive).toBe(false);
+    expect(await transport.call('init', [])).toBe('wasm:init');
   });
 
   it('dual-writes init and setLocale to both engines and returns the WASM answer', async () => {

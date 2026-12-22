@@ -380,7 +380,7 @@ C++ 例外一旦穿透 `extern "C"` / `cxx` 邊界進入 Rust stack frame 即屬
 > **執行狀態（2026-12-20，依使用者十題裁決全部選 A）**：第 1、2、3、4、5、7、8 項已完成並有測試證據；第 6 項（真實殼層 E2E）受本機 Tauri/tao 事件迴圈啟動掛起阻塞，腳本就緒、數據未取得，改由使用者在其桌面或另一台實機執行（見第 6 項）；第 5 項的 Windows release workflow 依使用者指示暫緩、未執行；第 7 項 `native-ci.yml` 已於 GitHub 實際執行：run `50586653492` 與手動 `run_bench=true` 的 run `50587978221` 之 `windows-format-lint-test`、三平台 `cross-platform-check` 皆 success，`m0-bench` 於手動 run 亦 1 passed（698.80s，debug profile，詳 `DEV_LOG.md`）。
 
 1. ✅ **失效安全（最高優先）**：`EngineTransport` 改為「原生不可用即全程 WASM」——找不到 `craft-worker.exe`、交握失敗、協定版號不符、原生呼叫回 `KernelCrash` 時，退回純 WASM 並保留診斷，桌面版不得因原生側問題而無法開機。同時把 `init`／`setLocale`／`setBlobs`／`addBlob` 改為 §1.2 的雙寫語意（兩個引擎都收到、回傳值以 WASM 為準）。
-   — 已實作於 [apps/web/src/worker/transport.ts](../apps/web/src/worker/transport.ts)；原生路由預設關閉（裁決 Q1），桌面版回歸 100% WASM；`transport.test.ts` 12 項覆蓋雙寫、回傳 WASM 答案、崩潰後停用一次並回報、id 不符視為協定失敗。
+   — 已實作於 [apps/web/src/worker/transport.ts](../apps/web/src/worker/transport.ts)；原生路由原預設關閉（裁決 Q1），**2026-12-22 起開啟**（使用者裁決，條件是真實殼層 `< 8 ms` 已過；高水位重啟與頁面端崩潰兩項 Go 仍未在真實殼層勾選）：只在有桌面橋接時生效，瀏覽器版不受影響，原生任何失敗即退回 WASM；`transport.test.ts` 13 項覆蓋雙寫、回傳 WASM 答案、崩潰後停用一次並回報、id 不符視為協定失敗。
 2. ✅ **型別還原鐵律**（§1.2 新增小節）全部落地，並以跨語言黃金向量鎖定。
    — [apps/web/src/worker/frame.ts](../apps/web/src/worker/frame.ts) 以 `$map`／`$undefined` 哨兵與數值型別還原；`frame.test.ts` 8 項（含 Rust 撰寫向量逐位元重編碼、值域 `undefined`/`null`/`NaN`/`Infinity`/int vs float、Map 與純物件分離、100k 三角形 6 組 TypedArray 位元一致）；Rust 端 `restore_sentinels` 測試（`frame.rs` 6 項）與 `rpc.rs` 5 項。
 3. ✅ **`craft-host` 修正**（§2.3）：job 執行中可取消（job channel 獨立持有，`job_call` 不佔全域鎖；`craft_job_call` 必須轉送請求 blobs，現行直接丟棄）；常駐 worker 崩潰後自動重生；`setBlobs`／`retainParts` 鏡像；記憶體探針隨回應附帶；替換改為回覆後背景執行，並由平時就存在的待命行程接班；新增常駐 worker 取消命令。

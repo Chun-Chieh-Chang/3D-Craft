@@ -1,5 +1,26 @@
 # 3D-Craft 開發日誌 (DEV_LOG.md)
 
+## 2026-12-22 — 桌面版開啟原生路由（裁決 6）
+
+**裁決**：使用者選「M1 實機 E2E 數據達標後，先開既有原生方法，並保留失敗即退回 WASM」，並在我指出 M1 尚有兩項 Go 未在真實殼層勾選（高水位重啟用 8 MiB 注入門檻、頁面端崩潰只用假 IPC）後，仍決定開啟。
+
+**改動**：`NATIVE_ROUTING_ENABLED` 改為 `true`。走原生的方法不變：`init`、`setLocale`、`setBlobs`、`addBlob` 雙寫並回傳 WASM 的答案，`echoBlobs` 只走原生。瀏覽器版沒有桌面橋接，不受影響。
+
+**驗證**：
+- `transport.test.ts` 13 項通過。改回 `false` 的突變使新測試轉紅。
+- 真實殼層（debug `desktop.exe`，載入本專案自己的 dev server）：
+  - 開機後 `nativeActive` 為真，殼層底下有兩個 `craft-worker`（常駐加待命）。
+  - 包住 `callNative` 計數，`setLocale` 與 `echoBlobs` 都實際送到原生並成功。
+  - 送一個原生端無法編碼的雙寫（`setBlobs(12345)`），原生路由在本次執行關閉，頁面顯示「原生幾何引擎暫時無法使用……已改用內建引擎繼續運作」，之後的呼叫照常走 WASM。
+  - 關閉殼層後沒有殘留的 worker。
+
+**沒有驗證**：
+- 開機時的 `init` 是否送到原生：計數器是開機後才裝上的，只知道開機期間沒有觸發退回。
+- 真實殼層的 release 組。
+- worker 在呼叫途中崩潰時頁面端的退回。
+
+**環境陷阱**：5391 被 3D-Builder 專案的 dev server 佔用。debug 殼層的 `devUrl` 寫死 5391，直接開會載入另一個專案的頁面。這次以 `TAURI_CONFIG='{"build":{"devUrl":"http://127.0.0.1:5491"}}'` 建置，並在 5491 開本專案的 dev server。
+
 ## 2026-12-22 — 讀檔 job 的 AppContainer 降權與 CraftFrame fuzz（ADR 1002，M2 前提）
 
 **裁決（使用者，同日）**：AppContainer；只套用讀檔的一次性 job；記憶體 4 GiB、不設 CPU 上限；fuzz 只做 `CraftFrame`，BinTools 改記為待辦「BinTools 隔離」。

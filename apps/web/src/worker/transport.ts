@@ -16,8 +16,9 @@
  * the rest of the run, reports it once through `onNativeUnavailable`, and every call falls back
  * to WASM. The native path must never be able to keep the page from working.
  *
- * The master switch `NATIVE_ROUTING_ENABLED` stays off until M1b acceptance passes in the real
- * desktop shell (decision Q1); tests pass `native: true` explicitly.
+ * The master switch `NATIVE_ROUTING_ENABLED` is on since 2026-12-22 (decision 6 of the 12-22 list,
+ * after the real-shell `< 8 ms` acceptance, ADR 1000). It only takes effect where the desktop
+ * bridge is present; the browser build never routes natively. Tests pass `native` explicitly.
  */
 
 import * as Comlink from 'comlink';
@@ -25,8 +26,8 @@ import type { KernelApi } from './protocol';
 import { FLAG_ERROR, FLAG_RESPONSE, blobOf, blobRef, decodeFrame, DType, type BlobInput } from './frame';
 import { exchange, type TauriInvoke } from './nativeExchange';
 
-/** Master switch for native routing. Flip to `true` only after M1b acceptance (roadmap §4 M1b). */
-export const NATIVE_ROUTING_ENABLED = false;
+/** Master switch for native routing (roadmap §4 M1b; on since 2026-12-22, see the header). */
+export const NATIVE_ROUTING_ENABLED = true;
 
 function tauriInvoke(): TauriInvoke | null {
   const t = (globalThis as unknown as { __TAURI_INTERNALS__?: { invoke?: TauriInvoke } }).__TAURI_INTERNALS__;
