@@ -146,6 +146,30 @@ async function findPageTarget(timeoutMs) {
   );
 }
 
+/** Resolves once the document is the http page and has finished loading; polls with its own CDP ids (from 1000). */
+async function waitForLoadedPage(ws, timeoutMs) {
+  const deadline = Date.now() + timeoutMs;
+  for (let id = 1000; Date.now() < deadline; id++) {
+    const loaded = await new Promise((res) => {
+      const done = (value) => {
+        clearTimeout(timer);
+        ws.removeEventListener('message', onMessage);
+        res(value);
+      };
+      const onMessage = (event) => {
+        const msg = JSON.parse(event.data);
+        if (msg.id === id) done(msg.result?.result?.value === true); // an error reply (context replaced) counts as not loaded yet
+      };
+      const timer = setTimeout(() => done(false), 2000);
+      ws.addEventListener('message', onMessage);
+      ws.send(JSON.stringify({ id, method: 'Runtime.evaluate', params: { expression: "location.protocol.startsWith('http') && document.readyState === 'complete'", returnByValue: true } }));
+    });
+    if (loaded) return;
+    await sleep(100);
+  }
+  throw new Error(`the page did not finish loading within ${timeoutMs} ms`);
+}
+
 let exitCode = 0;
 try {
   const target = await findPageTarget(30000);
@@ -154,6 +178,9 @@ try {
     ws.addEventListener('open', res, { once: true });
     ws.addEventListener('error', () => rej(new Error('CDP websocket failed')), { once: true });
   });
+  // The target reports the page URL while the webview still holds its initial blank document. A script started there dies with
+  // "Execution context was destroyed" (or invokes with a null Origin), so wait until the page itself has loaded.
+  await waitForLoadedPage(ws, 30000);
   const result = await new Promise((res, rej) => {
     const timer = setTimeout(() => rej(new Error('CDP Runtime.evaluate did not settle within 180 s')), 180_000);
     ws.addEventListener('message', (event) => {

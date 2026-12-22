@@ -1,5 +1,80 @@
 # 3D-Craft 開發日誌 (DEV_LOG.md)
 
+## 2026-12-22 — M1b 第 6 項：真實殼層 E2E 量測完成，4.8 MB 往返未達 `< 8 ms`
+
+### 1. 環境與做法
+- 主機 `ws61`（16 邏輯核心）。OCCT 由原始碼建置；`desktop.exe` 以 `cargo build`（`TAURI_CONFIG` 移除 `externalBin`／`resources`，不含 MCP）；頁面由 Vite dev server（`127.0.0.1:5391`）提供。
+- release 組：`cargo build --release` 建 `craft-worker` 與 `desktop`，worker 與 46 個 DLL 複製到 `apps/desktop/src-tauri/target/release/`，量測腳本加 `--exe` 指向它。
+- 每次 `--n 200 --warmup 10`；單位為每次 `craft_invoke` 往返毫秒。
+
+### 2. 結果
+| 組態 | `memoryProbe` 中位數／P95 | `echoBlobs`（4,800,000 bytes）中位數／P95 |
+|---|---:|---:|
+| debug 1 | 1.8／2.3 | 146.7／185.8 |
+| debug 2 | 1.8／2.2 | 141.7／162 |
+| debug 3 | 2.1／3.6 | 113.4／120 |
+| release 1 | 1.7／2.8 | 121／155.8 |
+| release 2 | 1.7／2.8 | 113.7／137.9 |
+| release 3 | 1.9／2.4 | 129.4／156.6 |
+
+- **M1 `< 8 ms` 門檻未通過**：大框中位數 113～147 ms，約為門檻的 14～18 倍；小呼叫約 2 ms。
+- release 與 debug 區間重疊，編譯最佳化不是主因。分段結果見第 3 節。
+- 原生路由維持預設關閉（裁決 Q1）。
+- 原始輸出在 `out/e2e-desktop*.json`（未納入版本庫；第一次 debug 為 `e2e-desktop.json`）。
+
+### 3. 大框往返分段（release，單位 ms，中位數）
+| 區段 | 量法 | 結果 |
+|---|---|---:|
+| 頁面 → Rust 上傳 4,688 KiB | 送無效魔數的框，Rust 立即拒絕，不經 worker（N=60） | 74.8（P95 98.4） |
+| host ↔ worker 往返 4.8 MB | 獨立程式直接呼叫 `Supervisor`，無 WebView（N=200，3 次） | 7.6～8.1 |
+| Rust → 頁面回傳 | 相減推得：同輪全程 148.1 − 74.8 − 約 8 | 約 65 |
+
+- 上傳隨大小約線性成長：64／256／1024／2048／4688 KiB 為 2.7／5.8／19／34.1／74.8 ms，約 16 ms／MiB；空框 1.9 ms。
+- **約 95% 的時間在 WebView2 ↔ Tauri 這一段**，不在管道或 Rust 編解碼（單次編碼約 1.2 ms、解碼加複製約 1.3 ms，已含在 host ↔ worker 內）。
+- raw IPC 走自訂協定，沒有退回 `postMessage`（頁面未出現退回警告）。
+- **已排除的假設**：`wry` 0.57.0 以 1,024 bytes 緩衝區逐段讀取請求內容，曾懷疑是上傳慢的原因。對照組以同一個執行檔、環境變數切換緩衝區（正反順序各一輪，上傳 N=50、往返 N=60），結果沒有改善：
+  | 讀取緩衝區 | 上傳 4,688 KiB 中位數（兩輪） | 往返 4.8 MB 中位數（兩輪） |
+  |---|---:|---:|
+  | 1,024 bytes（原始） | 66／69.8 | 113／114.5 |
+  | 64 KiB | 83.3／68.6 | 150／114 |
+  | 1 MiB | 70.8／68.6 | 116.1／115 |
+- 因此修補 `wry` 的讀取迴圈沒有用。時間花在 `wry` 讀取之外的 WebView2 自訂協定傳遞，內部位置未再細分；回傳慢的原因同樣未查明。
+- 只把 host ↔ worker 管道換成共享記憶體，最多省約 8 ms，不能達標；反之，WebView 段降為 0 時，現有管道本身也已約 8 ms。要達到 `< 8 ms` 兩段都須處理。
+- 上表的頁面分段為 1 輪（第 2 輪因使用者要求關閉視窗而中止）；其後對照組 6 輪的上傳 66～83 ms、往返 113～150 ms 與之相符。
+
+### 4. WebView2 共享緩衝區探針（專案外，release，3 輪，單位 ms）
+| 路徑（4.8 MB 往返） | 中位數（3 輪） | P95（3 輪） |
+|---|---:|---:|
+| 固定共享緩衝區，只傳遞、不經 worker | 5.4／5.2／4.9 | 7.2／6.9／7.1 |
+| **固定共享緩衝區＋真實 `craft-worker`** | **17.3／16.0／16.6** | 20.5／19.4／20.9 |
+| 每次新建緩衝區推送（僅 Rust → 頁面） | 7.6／6.8／7.1 | 8.3／7.4／7.9 |
+| 現行 `craft_invoke`（同輪對照，N=40） | 121／118.9／119.3 | 133.3／127.3／130.5 |
+
+- 做法：`ICoreWebView2Environment12::CreateSharedBuffer` 建請求、回覆各一塊 8 MiB，以 `ICoreWebView2_17::PostSharedBufferToScript`（可讀寫）交給頁面一次後重複使用；每次呼叫只送一個小 `invoke` 通知長度。N=100、暖機 10；計時含兩端複製。固定緩衝區與現行路徑每次以不同內容比對全部 4.8 MB，推送路徑抽查頭、中、尾，皆無不符。
+- **完整往返由約 120 ms 降到約 17 ms（約 7 倍），仍未達 `< 8 ms`。** 頁面兩端複製約 1.4 ms，其餘在 Rust 端：host ↔ worker 管道約 8 ms，加上編解碼與數次整塊複製。
+- 只傳遞約 5 ms，因此達標需把 host ↔ worker 與編解碼合計壓到約 3 ms；第 5 節以 worker 直接映射驗證可行。
+- 探針未處理並行呼叫、超過容量的框、頁面重新載入後重新交付緩衝區、非 Windows 平台；接入產品前都要設計。
+
+### 5. worker 直接映射共享緩衝區探針（專案外，release，3 輪，單位 ms）
+| 路徑（4.8 MB 完整往返，經真實 `craft-worker`） | 中位數（3 輪） | P95（3 輪） |
+|---|---:|---:|
+| **worker 直接映射，第一批** | **6.9／5.9／5.9** | 9.0／8.0／8.2 |
+| **worker 直接映射，第二批** | **6.0／5.3／5.5** | 6.9／5.9／6.8 |
+| 共享緩衝區＋管道傳資料（第 4 節做法，同輪對照） | 17.5／15.4／16.3 | 20.1／16.7／18.2 |
+| 現行 `craft_invoke`（同輪對照） | 119.5／117.8／124.8 | 128.7／123.6／141.1 |
+
+- 做法：host 以 `ICoreWebView2SharedBuffer::FileMappingHandle` 取得 mapping handle，`DuplicateHandle` 給 worker，worker `MapViewOfFile` 一次；之後管道只傳長度。worker 在共享記憶體上就地解碼，走原本的 `handle()`（`echoBlobs` 仍複製一次 blob），再把回覆直接編碼進共享記憶體。每批 N=100、暖機 10，每次換內容並比對全部 4.8 MB，無不符。
+- **探針的中位數全部低於 8 ms；P95 第一批為 8.0～9.0 ms，第二批低於 7 ms。**
+- **這是可行性證據，不是 M1 驗收**：產品的 `craft_invoke` 未改，仍約 120 ms。須接入產品後以 `scripts/measure-desktop-e2e.mjs` 重量，才能宣稱達標。
+- 接入時必須處理：熱替換或崩潰後的新 worker 重新映射；頁面重新載入後重新交付；並行呼叫（單一對緩衝區一次只能服務一個呼叫）；超過容量的框退回管道；頁面在 worker 讀取時改寫內容（就地解碼須防範檢查後被改）；非 Windows 平台退回現行路徑。
+
+### 6. 附記
+- 2026-12-20 記錄的殼層啟動卡死，本次在使用者終端與代理殼層都未出現。
+- 使用者第一次執行得到 `CDP error: Execution context was destroyed`，之後 6 次皆成功。原因：腳本在視窗仍是空白初始文件時就開始執行（重現時另見 `Origin header is not a valid URL`）。`scripts/measure-desktop-e2e.mjs` 已改為等頁面載入完成才量測；修正後由其衍生的分段腳本成功跑完 7 次，原腳本本身尚未重跑。
+- 從 Git Bash 執行 `scripts/setup-native-deps.mjs` 會取到 Git 的 `tar`，無法解開 `C:` 路徑；請從 PowerShell 執行並讓 `System32` 在 `PATH` 前面。
+
+---
+
 ## 2026-12-22 — seed 88 判定與完整 `npm test` 結果
 
 ### 1. seed 88（`tests/phase8/recognize-shared-blend-rebuild.test.ts`）：本輪未能重現
