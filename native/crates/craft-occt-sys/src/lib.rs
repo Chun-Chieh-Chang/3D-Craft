@@ -111,6 +111,27 @@ pub mod ffi {
     }
 
     #[derive(Clone, Debug)]
+    pub struct FfiMessage {
+        /// `Message_Gravity`: 1 info, 2 warning, 3 alarm, 4 fail
+        pub gravity: u8,
+        pub text: String,
+    }
+
+    #[derive(Clone, Debug)]
+    pub struct FfiMessages {
+        pub messages: Vec<FfiMessage>,
+        pub dropped: u64,
+    }
+
+    #[derive(Clone, Debug)]
+    pub struct FfiIgesReadOut {
+        pub status: FfiStatus,
+        pub entities: u32,
+        pub shapes: u32,
+        pub faces: u32,
+    }
+
+    #[derive(Clone, Debug)]
     pub struct FfiTriangulationOut {
         pub status: FfiStatus,
         pub faces: u32,
@@ -175,6 +196,11 @@ pub mod ffi {
             step_bytes: &[u8],
             sew_tolerance: f64,
         ) -> FfiStepImportOut;
+        fn capture_messages();
+        fn take_messages() -> FfiMessages;
+        fn send_test_messages(count: usize);
+        fn read_iges_file(path: &str) -> FfiIgesReadOut;
+        fn write_to_stdout(count: usize);
         fn bintools_write_bytes(reg: &OcctRegistry, handle: u64) -> FfiBytesOut;
         fn bintools_read_bytes(reg: &OcctRegistry, bytes: &[u8]) -> FfiShapeOut;
         fn triangulation_counts(reg: &OcctRegistry, handle: u64) -> FfiTriangulationOut;

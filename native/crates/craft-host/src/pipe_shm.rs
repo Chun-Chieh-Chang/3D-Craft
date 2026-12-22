@@ -1,6 +1,7 @@
 //! Framed transport to a `craft-worker` child process.
 //!
 //! M1 uses the child's stdin/stdout as the byte channel: a `[u32 LE length][CraftFrame]` record.
+//! The worker takes the stdout pipe for itself before anything can print to it (ADR 1001).
 //! This is the same framing on both sides (`craft-worker/src/main.rs`). The roadmap's >1 MiB
 //! shared-memory fast path is an M2+ optimisation; correctness and the `< 8 ms` benchmark are met
 //! with the pipe today, and the channel is a single struct so it can be swapped later.

@@ -512,3 +512,15 @@ fn shared_and_pipe_requests_are_byte_identical() {
     let written = unsafe { std::slice::from_raw_parts(page.request.view, len) };
     assert!(written == expected);
 }
+
+#[test]
+fn output_and_messages_do_not_disturb_shared_calls() {
+    let (sup, page) = setup(512, MIB);
+    let pid = sup.active_pid().expect("pid");
+    let printed = page.call(1, method::STDOUT_PROBE, vec![Value::from(MIB as u64)], &[]);
+    assert!(!printed.is_error, "{:?}", printed.response.error);
+    let reply = page.call(2, method::MESSAGE_PROBE, vec![Value::from(3u64)], &[]);
+    assert_eq!(reply.response.messages.len(), 3, "the page gets them");
+    assert!(page.echo(3, 100_000).response.messages.is_empty());
+    assert_eq!(sup.active_pid().expect("pid"), pid, "same worker");
+}

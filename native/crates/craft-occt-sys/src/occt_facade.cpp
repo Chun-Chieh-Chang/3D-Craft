@@ -5,7 +5,9 @@
 #include <array>
 #include <atomic>
 #include <cmath>
+#include <cstdio>
 #include <exception>
+#include <iostream>
 #include <limits>
 #include <mutex>
 #include <new>
@@ -13,6 +15,7 @@
 #include <stdexcept>
 #include <string>
 #include <thread>
+#include <utility>
 #include <vector>
 
 // Open CASCADE V8_0_1 headers (strictly isolated to this single translation unit)
@@ -54,6 +57,11 @@
 #include <Geom_CylindricalSurface.hxx>
 #include <Geom_Surface.hxx>
 #include <IFSelect_ReturnStatus.hxx>
+#include <IGESControl_Reader.hxx>
+#include <Interface_InterfaceModel.hxx>
+#include <Message.hxx>
+#include <Message_Messenger.hxx>
+#include <Message_Printer.hxx>
 #include <Message_ProgressRange.hxx>
 #include <NCollection_HArray1.hxx>
 #include <NCollection_IndexedMap.hxx>
@@ -112,6 +120,31 @@ using ShapeIndexedMap = NCollection_IndexedMap<TopoDS_Shape, TopTools_ShapeMapHa
 
 std::once_flag g_signal_init_flag;
 std::mutex g_exchange_mutex;
+
+constexpr std::size_t kMaxMessages = 200;
+constexpr std::size_t kMaxMessageBytes = 1000;
+std::mutex g_messages_mutex;
+std::vector<std::pair<std::uint8_t, std::string>> g_messages;
+std::uint64_t g_messages_dropped = 0;
+
+// Keeps OCCT's messages for the reply they belong to. Like OCCT's own printer it takes Message_Info and above, not traces.
+class MessageCollector : public Message_Printer {
+protected:
+  void send(const TCollection_AsciiString& text, const Message_Gravity gravity) const override {
+    std::string kept(text.ToCString(), static_cast<std::size_t>(text.Length()));
+    const std::size_t end = kept.find_last_not_of(" \t\r\n");
+    if (end == std::string::npos) {
+      return; // blank lines only space out the printed text
+    }
+    kept.resize(std::min(end + 1, kMaxMessageBytes));
+    std::lock_guard<std::mutex> lock(g_messages_mutex);
+    if (g_messages.size() < kMaxMessages) {
+      g_messages.emplace_back(static_cast<std::uint8_t>(gravity), std::move(kept));
+    } else {
+      ++g_messages_dropped;
+    }
+  }
+};
 
 void ensure_occt_signals_disabled() noexcept {
   std::call_once(g_signal_init_flag, []() {
@@ -884,6 +917,61 @@ FfiShapeOut located_shape(
     out.handle = reg.impl()->insert(moved);
   OCCT_GUARD_END(out)
   return out;
+}
+
+void capture_messages() {
+  const occ::handle<Message_Messenger>& messenger = Message::DefaultMessenger();
+  messenger->ChangePrinters().Clear();
+  messenger->AddPrinter(new MessageCollector());
+}
+
+FfiMessages take_messages() {
+  FfiMessages out;
+  std::lock_guard<std::mutex> lock(g_messages_mutex);
+  for (const auto& [gravity, text] : g_messages) {
+    // lossy: names in old files are often not UTF-8
+    out.messages.push_back(FfiMessage{gravity, rust::String::lossy(text)});
+  }
+  out.dropped = g_messages_dropped;
+  g_messages.clear();
+  g_messages_dropped = 0;
+  return out;
+}
+
+void send_test_messages(std::size_t count) {
+  for (std::size_t i = 0; i < count; ++i) {
+    const std::string text = "message " + std::to_string(i);
+    Message::DefaultMessenger()->Send(text.c_str(), static_cast<Message_Gravity>(Message_Info + i % 4));
+  }
+}
+
+FfiIgesReadOut read_iges_file(rust::Str path) {
+  FfiIgesReadOut out{status_ok(), 0, 0, 0};
+  OCCT_GUARD_BEGIN
+    ensure_occt_signals_disabled();
+    std::lock_guard<std::mutex> lock(g_exchange_mutex);
+    IGESControl_Reader reader;
+    if (reader.ReadFile(std::string(path).c_str()) != IFSelect_RetDone) {
+      throw InputError("IGESControl_Reader::ReadFile failed");
+    }
+    out.entities = static_cast<std::uint32_t>(reader.Model()->NbEntities());
+    reader.TransferRoots(Message_ProgressRange());
+    out.shapes = static_cast<std::uint32_t>(reader.NbShapes());
+    if (out.shapes > 0) {
+      out.faces = static_cast<std::uint32_t>(count_subshapes(reader.OneShape(), TopAbs_FACE));
+    }
+  OCCT_GUARD_END(out)
+  return out;
+}
+
+void write_to_stdout(std::size_t count) {
+  const std::string line(63, 'x');
+  for (std::size_t n = 0; n < count; n += 64) {
+    std::cout << line << '\n';
+    std::printf("%s\n", line.c_str());
+  }
+  std::cout.flush();
+  std::fflush(stdout);
 }
 
 FfiStepImportOut import_step_bytes(

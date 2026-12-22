@@ -272,6 +272,14 @@ pub struct StepImportResult {
     pub valid_after: bool,
 }
 
+/// A message OCCT sent while it worked, in English as OCCT words it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct KernelMessage {
+    /// `info`, `warning`, `alarm` or `fail`.
+    pub gravity: &'static str,
+    pub text: String,
+}
+
 fn flatten_points_2d(pts: &[[f64; 2]]) -> Vec<f64> {
     let mut flat = Vec::with_capacity(pts.len() * 2);
     for &[x, y] in pts {
@@ -444,6 +452,43 @@ impl KernelContext {
             sewn: out.sewn,
             valid_after: out.valid_after,
         })
+    }
+
+    /// From now on collect OCCT's messages for [`Self::take_messages`] instead of printing them.
+    pub fn capture_messages() {
+        ffi::capture_messages();
+    }
+
+    /// The messages OCCT sent since the last call, and how many more were dropped over the limit.
+    pub fn take_messages() -> (Vec<KernelMessage>, u64) {
+        let out = ffi::take_messages();
+        let named = |m: ffi::FfiMessage| KernelMessage {
+            gravity: match m.gravity {
+                1 => "info",
+                2 => "warning",
+                3 => "alarm",
+                _ => "fail",
+            },
+            text: m.text,
+        };
+        (out.messages.into_iter().map(named).collect(), out.dropped)
+    }
+
+    /// Sends `count` messages through OCCT's messenger, info, warning, alarm and fail in turn (test).
+    pub fn send_test_messages(count: usize) {
+        ffi::send_test_messages(count);
+    }
+
+    /// Reads an IGES file without healing it, returning (entities, shapes, faces).
+    pub fn read_iges_file(path: &str) -> Result<(u32, u32, u32), KernelError> {
+        let out = ffi::read_iges_file(path);
+        check_status(out.status)?;
+        Ok((out.entities, out.shapes, out.faces))
+    }
+
+    /// Writes `count` bytes to standard output from C++, with `std::cout` and again with `printf`.
+    pub fn write_to_stdout(count: usize) {
+        ffi::write_to_stdout(count);
     }
 
     /// Reads a shape from OCCT binary B-rep bytes (`BinTools::Read`, same format as `Kernel.shapeBytes`).

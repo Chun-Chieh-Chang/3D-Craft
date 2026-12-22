@@ -25,6 +25,8 @@ struct FfiMeshOut;
 struct FfiStepImportOut;
 struct FfiBytesOut;
 struct FfiTriangulationOut;
+struct FfiIgesReadOut;
+struct FfiMessages;
 struct FfiFrame;
 struct FfiThreadSpec;
 
@@ -95,6 +97,16 @@ FfiStepImportOut import_step_bytes(
   rust::Slice<const std::uint8_t> step_bytes,
   double sew_tolerance
 );
+// Collect OCCT's messages instead of printing them (its default printer writes to std::cout).
+void capture_messages();
+// The messages since the last call, in order; past a limit they are only counted.
+FfiMessages take_messages();
+// Sends `count` messages through OCCT's messenger, info, warning, alarm and fail in turn (test).
+void send_test_messages(std::size_t count);
+// Reads an IGES file and transfers its roots, without healing (test of the reader's messages).
+FfiIgesReadOut read_iges_file(rust::Str path);
+// Writes `count` bytes with std::cout and as many with printf (test of the reply channel).
+void write_to_stdout(std::size_t count);
 FfiBytesOut bintools_write_bytes(const OcctRegistry& reg, std::uint64_t handle);
 FfiShapeOut bintools_read_bytes(const OcctRegistry& reg, rust::Slice<const std::uint8_t> bytes);
 FfiTriangulationOut triangulation_counts(const OcctRegistry& reg, std::uint64_t handle);

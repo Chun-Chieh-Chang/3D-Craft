@@ -1,5 +1,27 @@
 # 3D-Craft 開發日誌 (DEV_LOG.md)
 
+## 2026-12-22 — worker 的回覆通道與 stdout 分離（ADR 1001，M2 第一項）
+
+**重現**：新增 `stdoutProbe` 後、修正前，`reply_channel` 測試失敗：`KernelCrash: worker exited: bad frame length 2021161080`。另以 15 個正常與損壞的 IGES 檔實測 OCCT 讀檔器，每一個都印 `Total number of loaded entities N.`，所以不只有「帶警告的檔案」會破壞資料流，任何 IGES 檔都會。
+
+**做法**：見 [ADR 1001](docs/adr/1001-worker-reply-channel.md)。
+
+**驗證**：
+- 四種寫法（`std::cout`、`printf`、`println!`、標準輸出 handle）各 1 MiB，連續 3 輪，之後的回覆逐位元組正確，worker PID 不變；經共享緩衝區也通過。
+- 損壞的 IGES 樣本（方塊的三筆幾何被截短，6 面剩 5 面）經真實 worker 連讀 100 次，結果與訊息每次相同，PID 不變；下一次無關呼叫沒有訊息。
+- **樣本沒有產生 warning**：15 個檔案連同損壞的都只送出一則 info。warning、alarm、fail 與 200 則上限改由 `messageProbe` 經 OCCT 真正的 messenger 驗證，不是由讀檔器產生。
+- worker 的 stdout 為管道、`NUL` 或繼承時，關閉 stdin 後都以 0 結束。
+- craft-protocol 14、craft-worker 5、craft-host 15＋14＋3、桌面 9 項通過；fmt 與 clippy（`-D warnings`）無警告。
+- 真實殼層驗收跑了 6 輪：第 1、2 輪各 14/15，第 3～6 輪 15/15。4.8 MB 中位數 5.3～7.2 ms（WebView2 被強制省電時 5.6～7.7 ms），小呼叫 1.3～1.6 ms。
+  - 第 1 輪失敗在「重新載入會釋放緩衝區」：洩漏量是 0，失敗的是對照值下限（host 量到 62.1 MiB，要求 ≥ 64；期間有執行緒結束會少約 2 MiB）。對照下限改為 > 48，同時把洩漏上限由 < 64 收緊為 < 24 MiB，這樣只漏一塊 32 MiB 也抓得到。
+  - 第 2 輪失敗在 WebView2 被強制省電時的小呼叫，三回合之一中位數 2.8 ms（門檻 2.5）。**門檻未改。** 與修改前的 worker 交錯各跑 4 次對照，此情境下新舊都會出現 2.3～3.2 ms；兩者在 host 層逐次交錯 5000 次的中位數為 143～155 µs（新）與 147～155 µs（舊），看不出差異。所以判定是 WebView2 降速下原本就有的波動，**仍可能再出現**。對照中新 worker 有一次整輪偏慢（4.8 MB 最高 10.1 ms，連正常排程的小呼叫也到 2.9 ms），原因未查明。
+
+**紅隊四問**：
+1. 輸入：`stdoutProbe` 上限 4 MiB、`messageProbe` 上限 10 萬，超過即拒絕；非 UTF-8 訊息以替代字元轉換，不會讓回覆失敗。
+2. 幾何：不適用，未改幾何運算。
+3. 依賴鏈：`RpcResponse` 新欄位經 worker → host → 殼層，管道與共享緩衝區兩條路徑都有測試；TypeScript 端尚未使用。
+4. 真值：全部經真實 `craft-worker.exe`，IGES 樣本由 WASM 核心匯出後截短。
+
 ## 2026-12-22 — 殼層與 worker 退出 Windows 省電排程（ADR 1000）
 
 使用者裁決：退出省電排程。

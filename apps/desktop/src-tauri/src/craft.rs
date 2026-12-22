@@ -104,7 +104,7 @@ fn route(
             }
             let response = reply.response;
             // Preserve the request id end-to-end even if a routed error carried another id.
-            let response = RpcResponse { id, result: response.result, error: response.error, private_bytes: response.private_bytes };
+            let response = RpcResponse { id, ..response };
             encode_reply(&response, &reply.blobs, reply.is_error || response.error.is_some())
                 .unwrap_or_else(|e| {
                     let mut fallback = encode_reply(&RpcResponse::err(id, RpcError::crash(e)), &[], true).unwrap_or_default();

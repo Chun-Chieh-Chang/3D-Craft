@@ -294,6 +294,9 @@ try {
     await evaluate('probe.large(3)');
     return what;
   };
+  await evaluate(`probe.call('stdoutProbe', ${MIB})`);
+  await activeAfter('output');
+  check('output of the worker does not reach its replies', true, {});
   check('crash', (await evaluate("probe.fails('crashProbe')")) === 'KernelCrash:', {});
   await activeAfter('crash');
   check('cancel', (await evaluate('probe.cancelDuringSpin()')) === 'KernelCrash:cancelled', {});
@@ -319,10 +322,10 @@ try {
     if (commands.craft_invoke) throw new Error(`reload ${i + 1} fell back to craft_invoke`);
   }
   const reloaded = processes();
-  // A leaked pair would keep 64 MiB of address space mapped.
+  // A leaked buffer would keep 32 MiB of address space mapped, a pair 64; a thread that ends meanwhile gives back about 2.
   const mapped = (a, b) => +((b.virtual - a.virtual) / MIB).toFixed(1);
   const kept = [mapped(loaded.host, reloaded.host), ...loaded.workers.map((w) => mapped(w, reloaded.workers.find((x) => x.pid === w.pid) ?? { virtual: Infinity }))];
-  check('10 reloads recover and release the old buffers', pairMiB.host >= 64 && pairMiB.worker >= 64 && kept.every((m) => m < 64), { onePairMiB: pairMiB, addressSpaceGrownMiB: kept, handles: [loaded.host.handles, reloaded.host.handles] });
+  check('10 reloads recover and release the old buffers', pairMiB.host > 48 && pairMiB.worker > 48 && kept.every((m) => m < 24), { onePairMiB: pairMiB, addressSpaceGrownMiB: kept, handles: [loaded.host.handles, reloaded.host.handles] });
   const warnings = consoleErrors.filter((t) => /craft|shared|native/i.test(t));
   check('no console errors from the exchange', warnings.length === 0, { warnings, otherConsoleMessages: consoleErrors.length - warnings.length });
 } catch (e) {

@@ -73,6 +73,23 @@ pub struct RpcResponse {
     pub error: Option<RpcError>,
     #[serde(default)]
     pub private_bytes: Option<u64>,
+    /// What OCCT reported while it worked on this request; for diagnosis, not localised.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub messages: Vec<RpcMessage>,
+    /// Messages beyond the worker's limit, not in `messages`.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub messages_dropped: u64,
+}
+
+fn is_zero(n: &u64) -> bool {
+    *n == 0
+}
+
+/// One OCCT message. `gravity` is `info`, `warning`, `alarm` or `fail`.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct RpcMessage {
+    pub gravity: String,
+    pub text: String,
 }
 
 impl RpcResponse {
@@ -82,6 +99,8 @@ impl RpcResponse {
             result: Some(result),
             error: None,
             private_bytes: None,
+            messages: vec![],
+            messages_dropped: 0,
         }
     }
     pub fn err(id: u64, error: RpcError) -> Self {
@@ -90,6 +109,8 @@ impl RpcResponse {
             result: None,
             error: Some(error),
             private_bytes: None,
+            messages: vec![],
+            messages_dropped: 0,
         }
     }
     pub fn with_private_bytes(mut self, bytes: u64) -> Self {
@@ -142,6 +163,12 @@ pub mod method {
     pub const PROGRESS_PROBE: &str = "progressProbe";
     /// Reports the worker's session mirror (`locale`, blob keys, retained parts): swap tests.
     pub const SESSION_PROBE: &str = "sessionProbe";
+    /// Writes `count` bytes to standard output in four ways, then answers (reply channel test).
+    pub const STDOUT_PROBE: &str = "stdoutProbe";
+    /// Sends `count` messages through OCCT's messenger, info, warning, alarm and fail in turn (test).
+    pub const MESSAGE_PROBE: &str = "messageProbe";
+    /// Reads the IGES file in blob 0 with OCCT's reader and counts what it found (message test).
+    pub const IGES_READ_PROBE: &str = "igesReadProbe";
     /// Host → worker only: map the page's shared buffers, `[request, reply, capacity, epoch]` with
     /// section handles already duplicated into the worker (ADR 1000).
     pub const MAP_SHARED: &str = "mapShared";
@@ -202,6 +229,21 @@ mod tests {
     }
 
     #[test]
+    fn messages_travel_with_a_response_and_cost_nothing_when_there_are_none() {
+        let mut response = RpcResponse::ok(1, rmpv::Value::Boolean(true));
+        let plain = to_value(&response).unwrap();
+        assert!(!plain.to_string().contains("messages"), "{plain}");
+        assert_eq!(from_value::<RpcResponse>(&plain).unwrap(), response);
+        response.messages.push(RpcMessage {
+            gravity: "warning".into(),
+            text: "loose face".into(),
+        });
+        response.messages_dropped = 3;
+        let back: RpcResponse = from_value(&to_value(&response).unwrap()).unwrap();
+        assert_eq!(back, response);
+    }
+
+    #[test]
     fn response_well_formedness_and_crash_names() {
         let ok = RpcResponse::ok(1, rmpv::Value::Boolean(true)).with_private_bytes(1234);
         assert!(ok.is_well_formed());
@@ -211,6 +253,8 @@ mod tests {
             result: None,
             error: None,
             private_bytes: None,
+            messages: vec![],
+            messages_dropped: 0,
         };
         assert!(!bad.is_well_formed());
         assert_eq!(RpcError::crash("trap").name, "KernelCrash");

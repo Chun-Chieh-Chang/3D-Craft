@@ -1,5 +1,6 @@
 //! The isolated headless compute process (roadmap §2.3). It reads length-prefixed `CraftFrame`s
-//! from stdin, executes one coarse-grained RPC each, and writes length-prefixed response frames.
+//! from stdin, executes one coarse-grained RPC each, and writes length-prefixed response frames to
+//! the pipe it was given as standard output, which nothing else can print to (`channel.rs`).
 //!
 //! It owns the real OS memory baseline (`PrivateUsage`, `AGENTS.md` §3.1) and can be killed at any
 //! time by `craft-host`: an OCCT crash or an infinite loop therefore cannot take the UI down.
@@ -10,9 +11,10 @@
 //! (`FLAG_PROGRESS`, never `FLAG_RESPONSE`) may precede the final response on the same pipe; each
 //! carries the request `id` it belongs to.
 
+mod channel;
 mod shared;
 
-use std::io::{self, BufReader, Read, Write};
+use std::io::{self, BufReader, BufWriter, Read, Write};
 
 use craft_kernel::mem::{process_memory, ProcessMemory};
 use craft_kernel::{BoolOp, Frame, Hand, KernelContext, ThreadSpec};
@@ -20,7 +22,9 @@ use craft_protocol::frame::{
     self, as_blob_ref, decode, decode_shared, encode, encode_into, Blob, FrameError, OwnedBlob,
     FLAG_ERROR, FLAG_PROGRESS, FLAG_RESPONSE,
 };
-use craft_protocol::rpc::{method, parse_locale, RpcError, RpcProgress, RpcRequest, RpcResponse};
+use craft_protocol::rpc::{
+    method, parse_locale, RpcError, RpcMessage, RpcProgress, RpcRequest, RpcResponse,
+};
 use rmpv::Value;
 use shared::SharedPair;
 
@@ -278,6 +282,26 @@ impl Worker {
                     vec![],
                 ))
             }
+            method::STDOUT_PROBE => {
+                let count = uint_arg(&req.args, 0)? as usize;
+                if count > 4 * 1024 * 1024 {
+                    return Err(RpcError::invalid_input("stdoutProbe is capped at 4 MiB").into());
+                }
+                write_to_stdout_in_every_way(count);
+                Ok((Value::Boolean(true), vec![]))
+            }
+            method::MESSAGE_PROBE => {
+                let count = uint_arg(&req.args, 0)?;
+                if count > 100_000 {
+                    return Err(RpcError::invalid_input("messageProbe is capped at 100000").into());
+                }
+                KernelContext::send_test_messages(count as usize);
+                Ok((Value::Boolean(true), vec![]))
+            }
+            method::IGES_READ_PROBE => {
+                let blob = arg_index(req.args.first(), incoming, 0)?;
+                Ok((iges_read_probe(incoming[blob].data)?, vec![]))
+            }
             method::SESSION_PROBE => {
                 let mut keys: Vec<&String> = self.blobs.keys().collect();
                 keys.sort();
@@ -436,6 +460,51 @@ fn arg_index<'a>(
     Ok(idx)
 }
 
+/// `std::cout` and `printf` (C++), `println!`, and the raw standard output handle.
+fn write_to_stdout_in_every_way(count: usize) {
+    KernelContext::write_to_stdout(count);
+    let line = "x".repeat(63);
+    for _ in 0..count.div_ceil(64) {
+        println!("{line}");
+    }
+    #[cfg(windows)]
+    {
+        #[link(name = "kernel32")]
+        unsafe extern "system" {
+            fn GetStdHandle(which: u32) -> isize;
+            fn WriteFile(h: isize, p: *const u8, n: u32, done: *mut u32, o: *mut u8) -> i32;
+        }
+        let bytes = vec![b'x'; count];
+        let mut done = 0u32;
+        // SAFETY: plain Win32 calls on a buffer that outlives them; a failed write is what is tested.
+        unsafe {
+            let out = GetStdHandle(-11i32 as u32); // STD_OUTPUT_HANDLE
+            WriteFile(
+                out,
+                bytes.as_ptr(),
+                count as u32,
+                &mut done,
+                std::ptr::null_mut(),
+            );
+        }
+    }
+}
+
+/// OCCT's IGES reader takes only a file name, so the bytes go through a temporary file.
+fn iges_read_probe(bytes: &[u8]) -> Result<Value, RpcError> {
+    let path = std::env::temp_dir().join(format!("craft-iges-{}.igs", std::process::id()));
+    std::fs::write(&path, bytes).map_err(|e| RpcError::crash(e.to_string()))?;
+    let read = KernelContext::read_iges_file(&path.to_string_lossy());
+    let _ = std::fs::remove_file(&path);
+    let (entities, shapes, faces) =
+        read.map_err(|e| RpcError::new("KernelError", e.to_string()))?;
+    Ok(Value::Map(vec![
+        (Value::from("entities"), Value::from(entities)),
+        (Value::from("shapes"), Value::from(shapes)),
+        (Value::from("faces"), Value::from(faces)),
+    ]))
+}
+
 fn write_frame<W: Write>(out: &mut W, bytes: &[u8]) -> io::Result<()> {
     out.write_all(&(bytes.len() as u32).to_le_bytes())?;
     out.write_all(bytes)?;
@@ -463,6 +532,18 @@ fn envelope(id: u64, handled: Handled) -> io::Result<(Value, u16, Vec<OwnedBlob>
     let response = match process_memory() {
         Ok(mem) => response.with_private_bytes(mem.private_bytes),
         Err(_) => response,
+    };
+    let (messages, dropped) = KernelContext::take_messages();
+    let response = RpcResponse {
+        messages: messages
+            .into_iter()
+            .map(|m| RpcMessage {
+                gravity: m.gravity.into(),
+                text: m.text,
+            })
+            .collect(),
+        messages_dropped: dropped,
+        ..response
     };
     Ok(match frame::to_value(&response) {
         Ok(meta) => (meta, FLAG_RESPONSE | status, blobs),
@@ -559,10 +640,10 @@ fn call_shared(
 }
 
 fn run() -> io::Result<()> {
+    let mut writer = BufWriter::new(channel::take_stdout()?);
+    KernelContext::capture_messages();
     let stdin = io::stdin();
     let mut reader = BufReader::new(stdin.lock());
-    let stdout = io::stdout();
-    let mut writer = stdout.lock();
     let mut worker = Worker::new();
     let mut shared: Option<SharedPair> = None;
 
