@@ -88,8 +88,14 @@ fn main() {
         if std::env::var_os("STEP_PROBE_PEAK").is_some() {
             let pid = sup.job_pid(job).expect("job pid");
             let query = format!("$p = Get-Process -Id {pid}; '{{0}} {{1}}' -f $p.PeakWorkingSet64, $p.PeakPagedMemorySize64");
-            let out = std::process::Command::new("powershell").args(["-NoProfile", "-Command", &query]).output().expect("powershell");
-            eprintln!("{name}: peak working set and peak private bytes {}", String::from_utf8_lossy(&out.stdout).trim());
+            let out = std::process::Command::new("powershell")
+                .args(["-NoProfile", "-Command", &query])
+                .output()
+                .expect("powershell");
+            eprintln!(
+                "{name}: peak working set and peak private bytes {}",
+                String::from_utf8_lossy(&out.stdout).trim()
+            );
         }
         let _ = sup.cancel_job(job);
         let (key, value) = match (reply.response.result, reply.response.error) {

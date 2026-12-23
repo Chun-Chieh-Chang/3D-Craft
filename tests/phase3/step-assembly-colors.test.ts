@@ -90,6 +90,64 @@ describe('colors through an assembly STEP (3b-3d)', () => {
   });
 });
 
+/**
+ * A whole torus and a box, the torus blue and the top of the box red, as another program writes them: the torus not cut along its seams. The part
+ * file of the import is written with the torus cut in two both ways (`seamless`), so it has more faces than the product read; each color must still
+ * be on the faces it was on (it was put by face number, read before the cut: a blue piece of torus and the red top went to other faces).
+ */
+function wholeTorus(): Uint8Array {
+  const oc = kernel.oc;
+  const doc = new oc.TDocStd_Document(new oc.TCollection_ExtendedString('XmlXCAF', false));
+  const tool = oc.XCAFDoc_DocumentTool.ShapeTool(doc.Main());
+  const colors = oc.XCAFDoc_DocumentTool.ColorTool(doc.Main());
+  const torus = new oc.BRepPrimAPI_MakeTorus(20, 5).Shape();
+  const box = new oc.BRepPrimAPI_MakeBox(new oc.gp_Pnt(40, 0, 0), 10, 10, 10).Shape();
+  const compound = new oc.TopoDS_Compound();
+  const builder = new oc.BRep_Builder();
+  builder.MakeCompound(compound);
+  builder.Add(compound, torus);
+  builder.Add(compound, box);
+  const label = tool.AddShape(compound, false, true);
+  oc.TDataStd_Name.Set(label, new oc.TCollection_ExtendedString('環與塊', true));
+  const paint = (face: unknown, r: number, g: number, b: number) =>
+    colors.SetColor(tool.AddSubShape(label, face as never), new oc.Quantity_Color(r, g, b, oc.Quantity_TypeOfColor.Quantity_TOC_sRGB), oc.XCAFDoc_ColorType.XCAFDoc_ColorSurf);
+  paint(new oc.TopExp_Explorer(torus, oc.TopAbs_ShapeEnum.TopAbs_FACE, oc.TopAbs_ShapeEnum.TopAbs_SHAPE).Current(), 0.2, 0.4, 0.8);
+  for (const ex = new oc.TopExp_Explorer(box, oc.TopAbs_ShapeEnum.TopAbs_FACE, oc.TopAbs_ShapeEnum.TopAbs_SHAPE); ex.More(); ex.Next()) {
+    const s = new oc.BRepAdaptor_Surface(oc.TopoDS.Face(ex.Current()), true);
+    if (String(s.GetType()) === 'GeomAbs_Plane' && Math.abs(s.Plane().Location().Z() - 10) < 1e-9 && Math.abs(Math.abs(s.Plane().Axis().Direction().Z()) - 1) < 1e-9) paint(ex.Current(), 1, 0, 0);
+  }
+  const w = new oc.STEPCAFControl_Writer();
+  w.SetNameMode(true);
+  w.SetColorMode(true);
+  if (!w.Perform(doc, '/whole-torus-colors.step', new oc.Message_ProgressRange())) throw new Error('not written');
+  return oc.FS.readFile('/whole-torus-colors.step') as Uint8Array;
+}
+
+describe('colors of a torus written whole (3b-3d)', () => {
+  it('stay on the faces they were on, though the part file has the torus cut in pieces', async () => {
+    const plan = stepAssemblyPlan(kernel, wholeTorus());
+    const out = await stepAssemblyFiles(plan, '環與塊');
+    const file = await readPartFile(out.files.find((f) => f.path === '環與塊.3dbx')!.bytes);
+    const regen = new Regenerator(kernel, solver, file.blobs);
+    kept.push(regen);
+    const r = regen.rebuild(file.doc);
+    const painted = faceColors(file.doc, r);
+    const oc = kernel.oc;
+    const faces = new oc.NCollection_IndexedMap_TopoDS_Shape_TopTools_ShapeMapHasher();
+    oc.TopExp.MapShapes((kernel as unknown as { get(id: ShapeId): never }).get(r.body!.shape), oc.TopAbs_ShapeEnum.TopAbs_FACE, faces);
+    expect(faces.Extent()).toBe(painted.length);
+    const want: (string | null)[] = [];
+    for (let i = 1; i <= faces.Extent(); i++) {
+      const s = new oc.BRepAdaptor_Surface(oc.TopoDS.Face(faces.FindKey(i)), true);
+      const type = String(s.GetType());
+      const top = type === 'GeomAbs_Plane' && Math.abs(s.Plane().Location().Z() - 10) < 1e-9 && Math.abs(Math.abs(s.Plane().Axis().Direction().Z()) - 1) < 1e-9;
+      want.push(type === 'GeomAbs_Torus' ? '#3366cc' : top ? '#ff0000' : null);
+    }
+    expect(want.filter((c) => c === '#3366cc').length, 'the torus was cut in pieces').toBeGreaterThan(1);
+    expect(painted.map((c, i) => [i, c && (near(c, want[i] ?? '#000000') ? want[i] : c)])).toEqual(want.map((c, i) => [i, c]));
+  });
+});
+
 describe('what an import costs (3b-3d)', () => {
   it('the golden jig of 15 components: read, written as files, opened again', async () => {
     const station = (x: number) => [

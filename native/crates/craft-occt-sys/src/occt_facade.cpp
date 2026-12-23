@@ -1171,9 +1171,9 @@ struct AssemblyReader {
 
 // The shape as it is written to STEP: every closed torus or sphere face cut in two (`seamless` in packages/kernel/src/kernel.ts,
 // which says why). The shape as it is when the cut fails or makes an invalid shape.
-TopoDS_Shape seamless(const TopoDS_Shape& shape, bool& kept) {
+TopoDS_Shape seamless(const TopoDS_Shape& shape, bool& kept, occ::handle<ShapeBuild_ReShape>& context) {
   kept = false;
-  occ::handle<ShapeBuild_ReShape> context = new ShapeBuild_ReShape();
+  context = new ShapeBuild_ReShape();
   TopoDS_Shape cut;
   try {
     bool any = false;
@@ -1188,14 +1188,19 @@ TopoDS_Shape seamless(const TopoDS_Shape& shape, bool& kept) {
       context->Replace(face, divide.Result());
       any = true;
     }
-    if (!any) return shape;
+    if (!any) {
+      context.Nullify();
+      return shape;
+    }
     cut = context->Apply(shape, TopAbs_SHAPE);
   } catch (const Standard_Failure&) {
     kept = true;
+    context.Nullify();
     return shape;
   }
   if (cut.IsNull() || !BRepCheck_Analyzer(cut, true, false, false).IsValid()) {
     kept = true;
+    context.Nullify();
     return shape;
   }
   return cut;
@@ -1249,11 +1254,15 @@ FfiStepAsmOut read_step_assembly(const OcctRegistry& reg, rust::Str path) {
   return out;
 }
 
-FfiStepPartOut write_step_part(const OcctRegistry& reg, std::uint64_t handle, rust::Str product_name) {
-  FfiStepPartOut out{status_ok(), rust::Vec<std::uint8_t>(), 0, false};
+FfiStepPartOut write_step_part(
+  const OcctRegistry& reg,
+  std::uint64_t handle,
+  rust::Str product_name,
+  rust::Slice<const rust::String> face_colors
+) {
+  FfiStepPartOut out{status_ok(), rust::Vec<std::uint8_t>(), 0, false, rust::Vec<rust::String>()};
   OCCT_GUARD_BEGIN
     const TopoDS_Shape shape = reg.impl()->get(handle);
-    out.faces = count_subshapes(shape, TopAbs_FACE);
     std::lock_guard<std::mutex> lock(g_exchange_mutex);
     occ::handle<TDocStd_Document> doc = new TDocStd_Document("XmlXCAF");
     // The writer makes the library's STEP settings exist (before the first one is made, setting them does nothing), so it comes first.
@@ -1262,8 +1271,28 @@ FfiStepPartOut write_step_part(const OcctRegistry& reg, std::uint64_t handle, ru
     Interface_Static::SetCVal("write.step.schema", "AP214IS");
     const occ::handle<XCAFDoc_ShapeTool> tool = XCAFDoc_DocumentTool::ShapeTool(doc->Main());
     bool kept = false;
-    const TopoDS_Shape written = seamless(shape, kept);
+    occ::handle<ShapeBuild_ReShape> context;
+    const TopoDS_Shape written = seamless(shape, kept, context);
     out.seam_kept = kept;
+    // `seamColors` of `exportStep`: the colors of the faces as written, each piece of a cut face taking the face's color
+    ShapeIndexedMap after;
+    TopExp::MapShapes(written, TopAbs_FACE, after);
+    out.faces = static_cast<std::uint32_t>(after.Extent());
+    if (!face_colors.empty()) {
+      ShapeIndexedMap before;
+      TopExp::MapShapes(shape, TopAbs_FACE, before);
+      std::vector<std::string> colors(static_cast<std::size_t>(after.Extent()));
+      for (int i = 1; i <= before.Extent() && static_cast<std::size_t>(i) <= face_colors.size(); ++i) {
+        const std::string color(face_colors[static_cast<std::size_t>(i - 1)]);
+        if (color.empty()) continue;
+        const TopoDS_Shape value = context.IsNull() ? before.FindKey(i) : context->Value(before.FindKey(i));
+        for (TopExp_Explorer ex(value, TopAbs_FACE); ex.More(); ex.Next()) {
+          const int at = after.FindIndex(ex.Current());
+          if (at > 0) colors[static_cast<std::size_t>(at - 1)] = color;
+        }
+      }
+      for (const auto& c : colors) out.written_colors.push_back(rust::String(c));
+    }
     const TDF_Label label = tool->AddShape(written, false, true);
     const std::string name(product_name);
     TDataStd_Name::Set(label, TCollection_ExtendedString(name.c_str(), true));

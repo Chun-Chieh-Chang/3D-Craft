@@ -117,7 +117,13 @@ FfiIgesImportOut import_iges_file(const OcctRegistry& reg, rust::Str path, doubl
 FfiStepAsmOut read_step_assembly(const OcctRegistry& reg, rust::Str path);
 // A part's shape as a STEP file of its own, as `exportStep` writes it (AP214, millimetres, closed tori and spheres cut in two), with
 // the names as raw UTF-8: the caller escapes them.
-FfiStepPartOut write_step_part(const OcctRegistry& reg, std::uint64_t handle, rust::Str product_name);
+// `face_colors` ("#rrggbb" or empty for each face of the shape, or none) come back in `written_colors` for the faces as written.
+FfiStepPartOut write_step_part(
+  const OcctRegistry& reg,
+  std::uint64_t handle,
+  rust::Str product_name,
+  rust::Slice<const rust::String> face_colors
+);
 // Writes `count` bytes with std::cout and as many with printf (test of the reply channel).
 void write_to_stdout(std::size_t count);
 FfiBytesOut bintools_write_bytes(const OcctRegistry& reg, std::uint64_t handle);

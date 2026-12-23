@@ -331,10 +331,12 @@ pub struct StepAssembly {
 pub struct StepPart {
     /// The file, with names as raw UTF-8 (OCCT writes them so); ISO 10303-21 wants them escaped.
     pub bytes: Vec<u8>,
-    /// Faces of the shape given, before closed tori and spheres are cut in two.
+    /// Faces of the shape as written: closed tori and spheres cut in pieces.
     pub faces: u32,
     /// The closed faces could not be cut, and the shape was written as it is.
     pub seam_kept: bool,
+    /// The colors given, for the faces as written (each piece of a cut face takes its face's color); `None` when none were given.
+    pub face_colors: Option<Vec<Option<String>>>,
 }
 
 fn non_empty(s: String) -> Option<String> {
@@ -583,18 +585,26 @@ impl KernelContext {
         })
     }
 
-    /// A part's shape as a STEP file of its own, as `exportStep` in packages/kernel/src/kernel.ts writes it.
+    /// A part's shape as a STEP file of its own, as `exportStep` in packages/kernel/src/kernel.ts writes it. `face_colors` (for
+    /// each face of the shape, in `TopExp::MapShapes` order) are not written: they come back for the faces as written, as
+    /// `seamColors` of `exportStep` gives them.
     pub fn write_step_part(
         &self,
         shape: &ShapeHandle,
         product_name: &str,
+        face_colors: Option<&[Option<String>]>,
     ) -> Result<StepPart, KernelError> {
-        let out = ffi::write_step_part(self.inner.occt(), shape.raw_id(), product_name);
+        let given: Vec<String> = face_colors
+            .map(|c| c.iter().map(|c| c.clone().unwrap_or_default()).collect())
+            .unwrap_or_default();
+        let out = ffi::write_step_part(self.inner.occt(), shape.raw_id(), product_name, &given);
         check_status(out.status)?;
         Ok(StepPart {
             bytes: out.bytes,
             faces: out.faces,
             seam_kept: out.seam_kept,
+            face_colors: face_colors
+                .map(|_| out.written_colors.into_iter().map(non_empty).collect()),
         })
     }
 

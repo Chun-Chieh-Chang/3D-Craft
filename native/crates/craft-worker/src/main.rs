@@ -633,7 +633,9 @@ fn read_step_assembly(bytes: &[u8], legacy: &str, unnamed: &str) -> Handled {
                     .name
                     .clone()
                     .unwrap_or_else(|| unnamed.replace("{n}", &(i + 1).to_string()));
-                let written = kernel.write_step_part(&shape, &name).map_err(failed)?;
+                let written = kernel
+                    .write_step_part(&shape, &name, face_colors.as_deref())
+                    .map_err(failed)?;
                 drop(shape);
                 let step = step_text::escape(&String::from_utf8_lossy(&written.bytes)).into_bytes();
                 let mut part = vec![
@@ -644,7 +646,7 @@ fn read_step_assembly(bytes: &[u8], legacy: &str, unnamed: &str) -> Handled {
                     dtype: frame::DType::U8,
                     data: step,
                 });
-                if let Some(colors) = face_colors {
+                if let Some(colors) = written.face_colors {
                     part.push((
                         key("faceColors"),
                         Value::Array(colors.iter().map(name_value).collect()),

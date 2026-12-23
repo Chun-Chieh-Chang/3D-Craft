@@ -8112,6 +8112,21 @@ export class Kernel {
       const label = shapeTool.AddShape(written.shape, false, true);
       oc.TDataStd_Name.Set(label, arena.own(new oc.TCollection_ExtendedString(productName, true)));
       this.colorFaces(doc, label, id, options.faceColors ?? [], arena, written.piecesOf);
+      if (options.seamColors) {
+        const { given, written: out } = options.seamColors;
+        const before = ShapeIndex.of(oc, this.get(id), T.FACE, arena);
+        const after = ShapeIndex.of(oc, written.shape, T.FACE, arena);
+        out.length = 0;
+        out.push(...after.keys.map(() => null));
+        before.keys.forEach((face, i) => {
+          const color = given[i];
+          if (!color) return;
+          for (const piece of written.piecesOf(face)) {
+            const at = after.indexOf(piece);
+            if (at >= 0) out[at] = color;
+          }
+        });
+      }
       w.SetNameMode(true);
       w.SetColorMode(true);
       let ok: boolean;

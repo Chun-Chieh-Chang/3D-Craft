@@ -418,6 +418,12 @@ export interface StepExportOptions {
   faceColors?: readonly (string | null)[];
   /** What the writer could not do as it should and wrote anyway (for the caller to tell the user). */
   warnings?: string[];
+  /**
+   * Colors to follow through the cut of closed faces (`seamless`) without writing them: `given` is "#rrggbb" or null for each face of the shape, in
+   * the order of `Kernel.topology`; `written` is filled with one for each face of the shape as written, in its own order (each piece of a cut face
+   * takes the face's color). A file read back has its faces in that order.
+   */
+  seamColors?: { given: readonly (string | null)[]; written: (string | null)[] };
 }
 
 /** What an IGES file of a part carries beyond its shape (F1.4): how the solid is written, and a color for faces. */

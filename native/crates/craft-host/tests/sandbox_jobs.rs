@@ -139,37 +139,77 @@ fn a_file_job_reads_an_assembly_step() {
     let root = &products[plan["root"].as_u64().expect("root") as usize];
     assert_eq!(root["name"].as_str(), Some("夾具"), "{plan}");
     let children = root["children"].as_array().expect("components");
-    let names: Vec<_> = children.iter().map(|c| c["name"].as_str().unwrap_or("")).collect();
+    let names: Vec<_> = children
+        .iter()
+        .map(|c| c["name"].as_str().unwrap_or(""))
+        .collect();
     assert_eq!(names, ["夾具A<1>", "夾具B<1>", "夾具B<2>"], "{plan}");
     // one product for the two components of 夾具B; the second turned a quarter about z, 30 mm along x
     assert_eq!(children[1]["prototype"], children[2]["prototype"], "{plan}");
-    let turned: Vec<f64> = children[1]["rotation"].as_array().unwrap().iter().map(|v| v.as_f64().unwrap()).collect();
+    let turned: Vec<f64> = children[1]["rotation"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|v| v.as_f64().unwrap())
+        .collect();
     let quarter = [0.0, -1.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0];
-    assert!(turned.iter().zip(quarter).all(|(a, b)| (a - b).abs() < 1e-12), "{turned:?}");
-    assert!((children[1]["translation"][0].as_f64().unwrap() - 30.0).abs() < 1e-12, "{plan}");
+    assert!(
+        turned
+            .iter()
+            .zip(quarter)
+            .all(|(a, b)| (a - b).abs() < 1e-12),
+        "{turned:?}"
+    );
+    assert!(
+        (children[1]["translation"][0].as_f64().unwrap() - 30.0).abs() < 1e-12,
+        "{plan}"
+    );
 
     let box_part = &products[children[0]["prototype"].as_u64().unwrap() as usize];
     assert_eq!(box_part["name"].as_str(), Some("夾具A"), "{plan}");
     let part = &box_part["part"];
     assert_eq!(part["faceCount"].as_u64(), Some(6), "{plan}");
     let colors = part["faceColors"].as_array().expect("face colors");
-    assert_eq!(colors.iter().filter(|c| c.as_str() == Some("#ff0000")).count(), 1, "{plan}");
+    assert_eq!(
+        colors
+            .iter()
+            .filter(|c| c.as_str() == Some("#ff0000"))
+            .count(),
+        1,
+        "{plan}"
+    );
     assert_eq!(reply.blobs.len(), 2, "one file a part product");
     for blob in &reply.blobs {
         assert!(blob.data.starts_with(b"ISO-10303-21;"), "a STEP file");
-        assert!(blob.data.iter().all(|&b| b < 0x80), "names escaped, as ISO 10303-21 wants");
+        assert!(
+            blob.data.iter().all(|&b| b < 0x80),
+            "names escaped, as ISO 10303-21 wants"
+        );
     }
     let text = String::from_utf8(reply.blobs[0].data.clone()).unwrap();
-    assert!(text.contains("\\X2\\593E5177\\X0\\A"), "the part is named 夾具A");
+    assert!(
+        text.contains("\\X2\\593E5177\\X0\\A"),
+        "the part is named 夾具A"
+    );
 
     // the same bytes in English are read as Windows-1252, and say so
     let plan = read(file, "windows-1252").response.result.expect("reads");
-    assert_eq!(plan["nameEncoding"].as_str(), Some("windows-1252"), "{plan}");
+    assert_eq!(
+        plan["nameEncoding"].as_str(),
+        Some("windows-1252"),
+        "{plan}"
+    );
 
-    let refused = read(b"ISO-10303-21;\nnot STEP\n", "big5").response.error.expect("refused");
+    let refused = read(b"ISO-10303-21;\nnot STEP\n", "big5")
+        .response
+        .error
+        .expect("refused");
     assert_eq!(refused.name, "KernelError", "{refused:?}");
     let half = &file[..file.len() / 2];
-    assert!(read(half, "big5").response.error.is_some(), "a cut file is refused");
+    assert!(
+        read(half, "big5").response.error.is_some(),
+        "a cut file is refused"
+    );
 
     sup.shutdown();
     assert_eq!(sup.live_workers(), 0);

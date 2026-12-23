@@ -4,7 +4,7 @@
  * WASM plan: the same products, names, components and motions, the same colors, and part files WASM reads as the same shapes.
  *
  * The files: assemblies made here (nested, turned, colored, the golden jig of 15 components, a part without a name), a file that is one part, a
- * whole torus written without its seam cut (as other programs write it), names as raw Big5, Windows-1252 and UTF-8 bytes, and broken files.
+ * whole torus written without its seam cut (as other programs write it, a face of the torus and one of a box next to it colored), names as raw Big5, Windows-1252 and UTF-8 bytes, and broken files.
  *
  * Needs `cargo build --release --manifest-path native/Cargo.toml -p craft-worker -p craft-host --example step_asm_probe`; run with
  * `npx vitest run --config tests/native-parity/vitest.probe.config.ts tests/native-parity/step-assembly.probe.ts`.
@@ -87,6 +87,11 @@ async function files(k: Kernel): Promise<Record<string, Uint8Array>> {
     const face = new oc.TopExp_Explorer(torus, oc.TopAbs_ShapeEnum.TopAbs_FACE, oc.TopAbs_ShapeEnum.TopAbs_SHAPE).Current();
     const sub = tool.AddSubShape(label, face);
     colors.SetColor(sub, new oc.Quantity_Color(0.2, 0.4, 0.8, oc.Quantity_TypeOfColor.Quantity_TOC_sRGB), oc.XCAFDoc_ColorType.XCAFDoc_ColorSurf);
+    // and one face of the box, which comes after the torus: its number changes when the torus is cut
+    const last = new oc.TopExp_Explorer(box, oc.TopAbs_ShapeEnum.TopAbs_FACE, oc.TopAbs_ShapeEnum.TopAbs_SHAPE);
+    last.Next();
+    last.Next();
+    colors.SetColor(tool.AddSubShape(label, last.Current()), new oc.Quantity_Color(1, 0, 0, oc.Quantity_TypeOfColor.Quantity_TOC_sRGB), oc.XCAFDoc_ColorType.XCAFDoc_ColorSurf);
     const w = new oc.STEPCAFControl_Writer();
     w.SetNameMode(true);
     w.SetColorMode(true);

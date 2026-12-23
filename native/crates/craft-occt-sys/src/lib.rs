@@ -182,10 +182,12 @@ pub mod ffi {
     pub struct FfiStepPartOut {
         pub status: FfiStatus,
         pub bytes: Vec<u8>,
-        /// Faces of the shape given (before closed faces are cut in two).
+        /// Faces of the shape as written (closed tori and spheres cut in pieces).
         pub faces: u32,
         /// The closed faces could not be cut, and the shape was written as it is.
         pub seam_kept: bool,
+        /// The colors given, for the faces as written ("#rrggbb" or empty); none when none were given.
+        pub written_colors: Vec<String>,
     }
 
     #[derive(Clone, Debug)]
@@ -260,7 +262,12 @@ pub mod ffi {
         fn import_iges_file(reg: &OcctRegistry, path: &str, sew_tolerance: f64)
             -> FfiIgesImportOut;
         fn read_step_assembly(reg: &OcctRegistry, path: &str) -> FfiStepAsmOut;
-        fn write_step_part(reg: &OcctRegistry, handle: u64, product_name: &str) -> FfiStepPartOut;
+        fn write_step_part(
+            reg: &OcctRegistry,
+            handle: u64,
+            product_name: &str,
+            face_colors: &[String],
+        ) -> FfiStepPartOut;
         fn write_to_stdout(count: usize);
         fn bintools_write_bytes(reg: &OcctRegistry, handle: u64) -> FfiBytesOut;
         fn bintools_read_bytes(reg: &OcctRegistry, bytes: &[u8]) -> FfiShapeOut;

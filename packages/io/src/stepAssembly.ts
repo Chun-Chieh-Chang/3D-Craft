@@ -1,4 +1,4 @@
-import type { Kernel } from '@3db/kernel';
+import type { Kernel, StepAssemblyPrototype } from '@3db/kernel';
 import { t } from '@3db/i18n';
 import {
   applyAssemblyCommand,
@@ -29,7 +29,7 @@ export interface StepAssemblyPlan {
     name: string | null;
     /** Assemblies: the components. */
     children?: { name: string | null; prototype: number; rotation: number[]; translation: [number, number, number] }[];
-    /** Parts: the shape as a STEP file, and its colors (see `StepAssemblyPrototype`). */
+    /** Parts: the shape as a STEP file, the number of its faces as that file has them, and their colors in that order (see `partOf`). */
     part?: { step: Uint8Array; faceCount: number; faceColors?: (string | null)[]; color?: string | null };
   }[];
   root: number;
@@ -51,21 +51,27 @@ export function stepAssemblyPlan(kernel: Kernel, data: Uint8Array | string): Ste
       prototypes: contents.prototypes.map((p, i) => ({
         name: p.name,
         ...(p.children ? { children: p.children.map((c) => ({ name: c.name, prototype: c.prototype, rotation: c.rotation, translation: c.translation })) } : {}),
-        ...(p.shape
-          ? {
-              part: {
-                step: encoder.encode(kernel.exportStep(p.shape, p.name ?? t('stepasm.unnamed', { n: i + 1 }))),
-                faceCount: kernel.topology(p.shape).faces.length,
-                ...(p.faceColors ? { faceColors: p.faceColors } : {}),
-                ...(p.color ? { color: p.color } : {}),
-              },
-            }
-          : {}),
+        ...(p.shape ? { part: partOf(kernel, encoder, p, p.name ?? t('stepasm.unnamed', { n: i + 1 })) } : {}),
       })),
     };
   } finally {
     for (const p of contents.prototypes) if (p.shape) kernel.release(p.shape);
   }
+}
+
+/**
+ * A part product as written: its STEP file, and the colors of its faces as that file has them. The file has closed tori and spheres cut in pieces
+ * (`seamless`), so it can have more faces than the product read; the import names faces in the file's order, and each piece takes its face's color.
+ */
+function partOf(kernel: Kernel, encoder: TextEncoder, p: StepAssemblyPrototype, name: string): NonNullable<StepAssemblyPlan['prototypes'][number]['part']> {
+  const seamColors = { given: p.faceColors ?? [], written: [] as (string | null)[] };
+  const step = encoder.encode(kernel.exportStep(p.shape!, name, 'MM', { seamColors }));
+  return {
+    step,
+    faceCount: seamColors.written.length,
+    ...(p.faceColors ? { faceColors: seamColors.written } : {}),
+    ...(p.color ? { color: p.color } : {}),
+  };
 }
 
 export interface StepAssemblyFiles {
