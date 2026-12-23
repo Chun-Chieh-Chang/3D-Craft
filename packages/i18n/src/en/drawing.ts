@@ -731,6 +731,7 @@ export const drawing: Translation = {
   'picker.image': 'PNG or JPEG image',
   'picker.dxf': 'DXF drawing',
   'drawing.fontChosen': 'Using the font {name}',
+  'drawing.fontUnavailable': 'Could not load the font "{name}"; the PDF keeps the font it had. Check the network and choose it again, or choose a custom font file',
   'drawing.exportFailed': 'Could not export: {why}',
   'drawingUi.exportDxf': 'Export DXF',
   'drawingUi.exportDxfCompat': 'Export DXF (Compat)',

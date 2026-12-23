@@ -59,7 +59,7 @@ import {
   page,
   type ViewCorner } from '@3db/model';
 import { drawingFileName, writeDrawingFile } from '@3db/io';
-import { alignCollinear, arrangeDimensions, attachedAnnotations, FontError, SHADE_SHEET_PX, type PreviewMesh, readTrueType, resolveLines, revisionTableOverlaps, sectionMissed, toDxf, toPdf, turnLines, visibleElements, type DxfMode, type TrueTypeFont, type VisibleElements } from '@3db/drawing';
+import { alignCollinear, arrangeDimensions, attachedAnnotations, FontError, SHADE_SHEET_PX, type PreviewMesh, readTrueType, resolveLines, revisionTableOverlaps, sectionMissed, toDxf, toPdf, turnLines, visibleElements, type DxfMode, type PresetFontId, type TrueTypeFont, type VisibleElements } from '@3db/drawing';
 import { autoDimensions, buildScene, type DimensionDraft, type DimensionMode, type Pickable, FIRST_OFFSET, OFFSET_STEP, ratio, scaleOf, STANDARD_SCALES, centreViews, fitViews, toSvg, type AutoDimensionOptions, type DimensionOutcome, type ElementsResult, type HoleRow, type PlacedView, type ViewBom, type Scene, type ViewLines } from '@3db/drawing';
 import type { Remote } from 'comlink';
 import { download, fileIn, pathIn, pickDrawingSaveTarget, pickDwgExportTarget, pickFontFile, writeFile } from '../files';
@@ -270,6 +270,8 @@ export class DrawingStore {
   private elementCache = new Map<string, ElementFacts | { error: string }>();
   /** The font the PDF embeds (read from the file the user chose; not part of the drawing). */
   private font: TrueTypeFont | null = null;
+  /** Counts the choices of a PDF font, so that a slow download does not undo a later choice. */
+  private fontChoice = 0;
   private featuring = false;
   private featureAgain = false;
 
@@ -1784,14 +1786,20 @@ export class DrawingStore {
     }
   }
 
-  /** Selects a preset or registered PDF font and saves it into the active sheet. */
-  async selectPdfFont(fontId: string | null): Promise<void> {
-    this.font = fontId ? (await fontManager.resolveFont(fontId)) : null;
+  /** Selects a preset PDF font and saves it into the active sheet; one that cannot be loaded is refused. */
+  async selectPdfFont(fontId: PresetFontId): Promise<void> {
+    const choice = ++this.fontChoice;
+    const font = await fontManager.resolveFont(fontId);
+    if (choice !== this.fontChoice || this.closed) return;
+    if (!font) {
+      // the sheet keeps the font it had: saying that this one is used would write ? for every Chinese character without a word until the export
+      this.host.notify(t('drawing.fontUnavailable', { name: t(`drawingUi.fontPreset.${fontId}`) }), 'error');
+      return;
+    }
+    this.font = font;
     this.setSheet({ pdfFont: fontId });
     this.set({ pdfFont: fontId });
-    if (fontId) {
-      this.host.notify(t('drawing.fontChosen', { name: fontId }));
-    }
+    this.host.notify(t('drawing.fontChosen', { name: t(`drawingUi.fontPreset.${fontId}`) }));
   }
 
   /** 「PDF 字型」: the user chooses a TrueType font file; it is read now so that a file that cannot be used is said at once. */
@@ -1801,6 +1809,7 @@ export class DrawingStore {
       if (!file) return;
       const font = readTrueType(file.bytes);
       if (!font.embeddable) throw new FontError(t('font.restricted'));
+      this.fontChoice++;
       this.font = font;
       fontManager.set(file.name, font);
       this.setSheet({ pdfFont: file.name });
@@ -1812,6 +1821,7 @@ export class DrawingStore {
   }
 
   clearFont(): void {
+    this.fontChoice++;
     this.font = null;
     this.setSheet({ pdfFont: null });
     this.set({ pdfFont: null });

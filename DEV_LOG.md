@@ -1,5 +1,15 @@
 # 3D-Craft 開發日誌 (DEV_LOG.md)
 
+## 2026-12-23 — 楷體字型下載 403
+
+- **根因**：jsdelivr 不提供超過 20 MB 的檔案（回應內文 `File size exceeded the configured limit of 20 MB.`），原版 `LXGWWenKai-Regular.ttf` 超過，換版本或標籤都一樣是 403。
+- **修正**（`apps/web/src/fonts/fontManager.ts`）：改用同作者的繁體版 `lxgw/LxgwWenKaiTC@1.530`（15.3 MB，OFL）。固定版本而不用 `@main`，以免日後檔案變大又超過。主機仍是 `cdn.jsdelivr.net`，CSP 不必改；自備字型的檔名同步改為 `/fonts/LXGWWenKaiTC-Regular.ttf`（目前沒有附這個檔）。
+- **為什麼不用 google/fonts 的同名字型**：以 `readTrueType` 逐字比對，Big5 13,060 字它缺 2,902 字，作者版不缺；GB2312 6,763 字兩者都不缺。
+- **驗證**：略過本機字型，經真正的 `FontManager` 從網路下載，再以 `toPdf` 產生含楷體的 PDF，算成圖核對字形。CI 不連網，沒有測試守著這個網址。
+- **影響範圍**：只在瀏覽器與系統都找不到楷體（Windows 通常有標楷體，但瀏覽器要使用者允許讀取本機字型）時才會下載。
+- **一併修正的提示**（`apps/web/src/state/drawing.ts` `selectPdfFont`）：以前拿不到字型仍顯示「已選用」並寫進圖紙，所以這個 403 一直沒有被看見；仿宋沒有網路來源，也有同樣的情形。現在改報錯，圖紙與 PDF 維持原來的字型。另外，慢的下載不會蓋掉之後的選擇。`tests/phase5/drawing-pdf-font.test.ts` 兩項，拿掉任一處修正都會轉紅。
+- **未處理**：開啟舊圖時若圖紙記的字型載不到，要到匯出 PDF 才會有警告；下載期間（約 10 秒）沒有進度提示。
+
 ## 2026-12-23 — CI 不再跑 macOS
 
 **裁決**（使用者）：不需要 Mac 的開發者介入，以後都不跑 macOS。

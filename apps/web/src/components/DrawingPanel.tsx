@@ -11,6 +11,7 @@ import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { store, useStore } from '../state/store';
 import { DrawingMenu, type DrawingMenuAt } from './DrawingViewMenu';
 import { annotationLabel } from './AnnotationPanel';
+import type { PresetFontId } from '@3db/drawing';
 import { PALETTE_DIRECTIONS, type DrawingPick} from '../state/drawing';
 import { AnnotationPanel } from './AnnotationPanel';
 import { DimensionPanel } from './DimensionPanel';
@@ -978,7 +979,7 @@ function ModelDrawingPanel() {
               onChange={(e) => {
                 const val = e.target.value;
                 if (val === 'custom') void d.chooseFont();
-                else void d.selectPdfFont(val);
+                else void d.selectPdfFont(val as PresetFontId);
               }}
               style={{ flex: 1, minWidth: 0 }}
             >

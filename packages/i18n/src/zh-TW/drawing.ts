@@ -729,6 +729,7 @@ export const drawing = {
   'picker.image': 'PNG 或 JPEG 圖片',
   'picker.dxf': 'DXF 圖檔',
   'drawing.fontChosen': '已選用字型 {name}',
+  'drawing.fontUnavailable': '無法載入字型「{name}」，PDF 仍用原來的字型。請確認網路後再選一次，或改選自訂字型檔案',
   'drawing.exportFailed': '輸出失敗：{why}',
   'drawingUi.exportDxf': '輸出 DXF',
   'drawingUi.exportDxfCompat': '輸出 DXF（相容）',

@@ -103,7 +103,8 @@ export class FontManager {
     if (typeof fetch === 'function') {
       const fontUrls: Record<PresetFontId, string[]> = {
         sans: ['/fonts/NotoSansTC-Regular.ttf', 'https://cdn.jsdelivr.net/gh/google/fonts@main/ofl/notosanstc/NotoSansTC%5Bwght%5D.ttf'],
-        kai: ['/fonts/LXGWWenKai-Regular.ttf', 'https://cdn.jsdelivr.net/gh/lxgw/LxgwWenKai@main/fonts/TTF/LXGWWenKai-Regular.ttf'],
+        // the TC edition at a fixed release: jsdelivr answers 403 for a file over 20 MB, which the original LXGWWenKai-Regular.ttf is
+        kai: ['/fonts/LXGWWenKaiTC-Regular.ttf', 'https://cdn.jsdelivr.net/gh/lxgw/LxgwWenKaiTC@1.530/fonts/TTF/LXGWWenKaiTC-Regular.ttf'],
         serif: ['/fonts/NotoSerifTC-Regular.ttf', 'https://cdn.jsdelivr.net/gh/google/fonts@main/ofl/notoseriftc/NotoSerifTC%5Bwght%5D.ttf'],
         fangsong: ['/fonts/FangSong.ttf'],
       };

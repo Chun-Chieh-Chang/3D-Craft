@@ -69,7 +69,7 @@ Roadmap §4 M2「不可信檔案的隔離」第 (3) 項：Tauri 自訂命令以 
 
 1. ~~worker 沒有套用 CSP~~ 同日補上，見第 5 節；三個 OCCT worker 仍可 `eval`。
 2. **主要流程只驗了啟動與合成探針。** 沒有在正式模式殼層實際操作建模、工程圖中文字、STEP 匯入、PDF 底圖等流程；它們用到的來源（WASM、同源 worker、IPC、jsdelivr、`data:`／`blob:` 圖片）都已逐一確認。
-3. **既有缺陷，與本變更無關**：`fontManager.ts` 的楷體（`LXGWWenKai-Regular.ttf`）由 jsdelivr 回 HTTP 403，從 Node 直接下載也是 403。`fontManager.ts` 前面的本機來源若也沒有這份字型，選楷體就拿不到（本機來源未查）。
+3. **既有缺陷，與本變更無關（同日已修，改用霞鶩文楷 TC 1.530，見 DEV_LOG）**：`fontManager.ts` 的楷體（`LXGWWenKai-Regular.ttf`）由 jsdelivr 回 HTTP 403，從 Node 直接下載也是 403。`fontManager.ts` 前面的本機來源若也沒有這份字型，選楷體就拿不到（本機來源未查）。
 4. **守門**：`tests/phase5/desktop-capability.test.ts` 比對 `build.rs` 的清單、`main.rs` 的 `generate_handler!` 與 capability 三者一致，並鎖住 CSP 的關鍵限制（沒有 `'unsafe-eval'`、沒有萬用主機、正式 CSP 沒有 `127.0.0.1`）。新增命令卻漏列時，ACL 會在殼層執行期才拒絕，這個測試讓它在 CI 就紅。
 
 ## 5. worker 的政策（2026-12-23 補上）
