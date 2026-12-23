@@ -19,7 +19,7 @@
 | A05 多選／右鍵與操作 | 通過 | 原生左右雙向框選、Ctrl 多選／反選、右鍵鎖定候選保留、右鍵多選點選端點保留多選、鏈選 `selectChain`、刪除與一次 Undo 全部通過（`sketcher.test.ts` 與 `manual-sketch-selection-candidates.js`）。 |
 | A06 吸附穩定性與來源提示 | 通過 | 吸附提示明確包含來源圖元 ID（如端點附帶所屬曲線、中點、交點雙來源、相切目標）；原生密集端點、中點、交點、垂直、相切軌跡重播測試與 Ctrl 暫停吸附斷言通過（`sketcher.test.ts`）。 |
 | E02 效能與診斷加速 | 通過 | 1000 圖元無拘束自由度診斷快速路徑建立；Node 原生基準：1000 圖元求解+診斷 23.3 ms、select p95 0.45 ms、line snap p95 1.27 ms；Windows Headless Chrome 瀏覽器實測：1000 圖元 Worker 往返含輪廓與診斷 333.9 ms、select p95 0.3 ms、line snap p95 2.3 ms，均遠低於 8 ms 門檻。150 組隨機配置固定點／半徑拘束核對真值一致。 |
-| E03 跨縮放／DPR／平台 | 部分通過（Linux + Windows 通過，macOS 待 CI） | 控制器原生支援各比例；瀏覽器 3 種縮放（25%、100%、400%）× 2 種 DPR（1、2）在 Windows Headless Chrome 實測全數通過；Linux 容器前測通過；CI 已新增跨平台入口（Ubuntu、Windows、macOS），macOS 桌面瀏覽器仍待實機／CI 結果回報。 |
+| E03 跨縮放／DPR／平台 | 部分通過（Linux + Windows 通過，macOS 未驗，2026-12-23 起不再檢查） | 控制器原生支援各比例；瀏覽器 3 種縮放（25%、100%、400%）× 2 種 DPR（1、2）在 Windows Headless Chrome 實測全數通過；Linux 容器前測通過；CI 已新增跨平台入口（Ubuntu、Windows、macOS），macOS 桌面瀏覽器仍待實機／CI 結果回報。 |
 
 P0 核心功能與驗收項目已全數跑通（Windows 瀏覽器 `manual-sketch-plane`、`manual-sketch-selection-candidates`、`manual-sketch-session-rollback` 3/3 PASS；原生單元 21 檔 309 項全數通過）。
 
@@ -37,7 +37,7 @@ P0 核心功能與驗收項目已全數跑通（Windows 瀏覽器 `manual-sketch
 | B06 多邊形半徑／邊長與方向角 (G16) | 通過 | 原生：支援外接圓半徑模式（`radius`）與邊長模式（`edge`）數值輸入與切換按鈕；輸入半徑 30、角度 30° 自動建立中心到頂點構造射線與 `angle` (30) 角度尺寸、`radius` (30) 尺寸；輸入邊長 15 自動標註 `distance` (15) 邊長尺寸；六邊形邊長真值一致；角度 0° 自動水平定向。1 步 Undo 清空多邊形、構造方位線與所有尺寸，1 步 Redo 恢復。瀏覽器 `manual-sketch-entry.js` 同步驗證 R/L 按鈕切換、半徑 15、角度 30° 建立與 Undo/Redo。 |
 | Esc 分層 | 通過 | 原生與瀏覽器：先清輸入值（連續線不中斷）→ 結束本段 → 回選取；已建立圖元不變；狹槽多階段分層回退與純滑鼠中途取消均通過。 |
 | 隨機幾何 Fuzzing 壓力測試 | 通過 | 原生：180 組全隨機線段、矩形、圓形、狹槽與多邊形跨 4 象限輸入數值，100% 求解成功且幾何真值誤差 ≤ 1e-6 mm。 |
-| E03 跨縮放／DPR／平台 | 部分通過（Linux + Windows 通過，macOS 待 CI） | 控制器原生支援各比例；瀏覽器 3 種縮放（25%、100%、400%）× 2 種 DPR（1、2）在 Windows Headless Chrome 實測全數通過；Linux 容器前測通過；CI 已新增跨平台入口（Ubuntu、Windows、macOS），macOS 桌面瀏覽器仍待實機／CI 結果回報。 |
+| E03 跨縮放／DPR／平台 | 部分通過（Linux + Windows 通過，macOS 未驗，2026-12-23 起不再檢查） | 控制器原生支援各比例；瀏覽器 3 種縮放（25%、100%、400%）× 2 種 DPR（1、2）在 Windows Headless Chrome 實測全數通過；Linux 容器前測通過；CI 已新增跨平台入口（Ubuntu、Windows、macOS），macOS 桌面瀏覽器仍待實機／CI 結果回報。 |
 
 回歸：完整 `verify:ui` 246/248；兩項失敗經乾淨 HEAD 對照判定為既有失敗（assembly-section-captions）與整批不穩定（drawing-linked，單獨重跑 2/2 通過）。
 

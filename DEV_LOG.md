@@ -1,5 +1,17 @@
 # 3D-Craft 開發日誌 (DEV_LOG.md)
 
+## 2026-12-23 — CI 不再跑 macOS
+
+**裁決**（使用者）：不需要 Mac 的開發者介入，以後都不跑 macOS。
+
+**起因**：`1b431efe` 與 `883d70b4` 的 macOS job 共四次排隊滿 15 分鐘都沒分到 GitHub runner，一步都沒執行；部署要等三個平台，網頁版因此停在 `fc74f102`。2026-12-22 的 `4e7b3167`、`e4998e9c` 也曾如此。
+
+**這項檢查以往的收穫**：這個 repo 的 Repository integrity 失敗過的四次推送全是分不到 macOS runner，沒有一次是測試失敗。前身 3D-Builder 時期 macOS 紅過幾次：工作區連結路徑（Windows 同時紅）、`sketch-pointer-baseline` 的計時（Windows 同時紅）、`live-assembly` 的固定等待（run #379，只有 macOS）。
+
+**做法**：`repository-integrity.yml`、`native-ci.yml` 的矩陣拿掉 `macos-latest`；README、開發文件、產品現況、roadmap M5 不再宣稱 macOS。歷史紀錄與 ADR 不改。程式裡既有的 macOS 相容處理（字型路徑、Chrome 路徑、ZIP 的 `__MACOSX`）留著：後者處理的是使用者在 Mac 上壓的檔案。
+
+**代價**：只在 macOS 出現的問題不會被發現；日後要支援 macOS，得先把檢查加回來並重新驗證。
+
 ## 2026-12-23 — 桌面版 worker 的 CSP（ADR 1007 §5）
 
 **做法**：`src/worker_csp.rs` 經 `on_web_resource_request` 在腳本回應加上政策；視窗改由 `setup` 建立（`"create": false`），因為只有 builder 有這個掛鉤。

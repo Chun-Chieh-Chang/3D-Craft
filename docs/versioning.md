@@ -48,5 +48,5 @@ node scripts/version.mjs bump minor
 ## 4. 檢查
 
 - `node scripts/version.mjs check`：四個地方的版本相同，而且每個檔案只出現一次。
-- `npm run lint:repo` 也做這項檢查，所以推送前（`npm run prepush`）與三平台 CI 都會擋下不一致。
+- `npm run lint:repo` 也做這項檢查，所以推送前（`npm run prepush`）與 CI 都會擋下不一致。
 - 測試：`tests/phase5/versioning.test.ts`（標示的每一種情況；升版寫入四處且其餘內容不變；漏改或重複的地方會被點名；不合法的版本與升版種類會被拒絕）。

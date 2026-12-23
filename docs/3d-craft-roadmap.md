@@ -556,7 +556,7 @@ C++ 例外一旦穿透 `extern "C"` / `cxx` 邊界進入 Rust stack frame 即屬
 #### 具體檔案改動點
 - **新增**：
   - `native/crates/craft-cli/`（原生高速無頭 CAD CLI）
-  - `.github/workflows/native-ci.yml`（M1b 已建立基本守門；M5 擴充為 Linux / macOS 原生建置與快取矩陣）
+  - `.github/workflows/native-ci.yml`（M1b 已建立基本守門；M5 擴充為 Linux 原生建置與快取矩陣；macOS 依使用者 2026-12-23 裁決不做）
 - **修改**：
   - [apps/mcp/package.json](../apps/mcp/package.json) 與 `packages/cli`：改為直接驅動原生 `craft-host` / `craft-worker`（或提供純 Rust `3d-craft-mcp.exe` 執行檔），卸除無頭模式下載入 43 MB `libcascade` WASM 的啟動瓶頸。
   - [apps/desktop/src-tauri/tauri.conf.json](../apps/desktop/src-tauri/tauri.conf.json) 與 [apps/desktop/src-tauri/src/main.rs](../apps/desktop/src-tauri/src/main.rs)：桌面版建置預設排除前端 `.wasm` 資產（Web Worker 保留於獨立 `web-legacy` build target 作為永久交叉驗證 Oracle），收斂工作區與啟動器命名至 `3D-Craft`（向下相容讀取既有 `.3dbx` / `.3dba` / `.3dbd` / `.3dbp` 副檔名與舊資料夾）。

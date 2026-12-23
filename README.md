@@ -14,7 +14,7 @@ npm run doctor
 npm run dev
 ```
 
-預設Web位址`http://127.0.0.1:5391`。Windows、Linux與macOS的Web開發共用npm指令；工作區磁碟需支援連結，不搬移`node_modules`。完整步驟、跨平台差異、針對性測試與Windows桌面打包見[開發操作](docs/development.md)與[桌面README](apps/desktop/README.md)。
+預設Web位址`http://127.0.0.1:5391`。Windows與Linux的Web開發共用npm指令（macOS自2026-12-23起不檢查、不宣稱支援）；工作區磁碟需支援連結，不搬移`node_modules`。完整步驟、跨平台差異、針對性測試與Windows桌面打包見[開發操作](docs/development.md)與[桌面README](apps/desktop/README.md)。
 
 ## 開發文件
 

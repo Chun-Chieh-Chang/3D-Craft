@@ -18,7 +18,8 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, windows-latest, macos-latest]
+        # no macOS (decided 2026-12-23): nobody develops on it, and its queue kept the web version from being published
+        os: [ubuntu-latest, windows-latest]
     runs-on: ${{ matrix.os }}
     # 2 to 7 min on each platform while the headless CAD step takes about 3 min (runs of 2026-12-05 to 12-10); a hung job is stopped here, not at GitHub's 6 h
     timeout-minutes: 15
