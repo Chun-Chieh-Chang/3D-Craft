@@ -208,6 +208,8 @@ struct Shared {
     file_job_memory: AtomicUsize,
     /// Where file-reading jobs get their private folders; the default unless a test changes it.
     file_job_folders: Mutex<PathBuf>,
+    /// Whether to keep a file-reading job ready once the first has been used.
+    keep_file_spare: AtomicBool,
     _job: JobGuard,
 }
 
@@ -220,6 +222,9 @@ struct Inner {
     next_job: u64,
     swap_in_progress: bool,
     standby_warming: bool,
+    /// A file-reading job started ahead of its use (ADR 1002), and whether one is being started.
+    file_spare: Option<Arc<WorkerSlot>>,
+    file_spare_warming: bool,
     swaps: u32,
     swap_budget: u32,
     swap_suspended: bool,
@@ -278,6 +283,8 @@ impl Supervisor {
                     next_job: 0,
                     swap_in_progress: false,
                     standby_warming: false,
+                    file_spare: None,
+                    file_spare_warming: false,
                     swaps: 0,
                     swap_budget,
                     swap_suspended: false,
@@ -287,6 +294,7 @@ impl Supervisor {
                 exchange: Mutex::new(()),
                 file_job_memory: AtomicUsize::new(FILE_JOB_MEMORY_LIMIT),
                 file_job_folders: Mutex::new(file_job_folders),
+                keep_file_spare: AtomicBool::new(true),
                 _job: job,
             }),
         })
@@ -373,6 +381,7 @@ impl Supervisor {
     /// hit it for real; the product keeps [`FILE_JOB_MEMORY_LIMIT`]).
     pub fn set_file_job_memory_limit(&self, bytes: usize) {
         self.shared.file_job_memory.store(bytes, Ordering::SeqCst);
+        self.shared.end_file_spare(); // it has the old cap
     }
 
     /// Change where file-reading jobs spawned from now on get their private folders (tests, so that
@@ -385,7 +394,29 @@ impl Supervisor {
             .file_job_folders
             .lock()
             .map_err(|_| io::Error::other("folder lock poisoned"))? = root;
+        self.shared.end_file_spare(); // its folder is in the old place
         Ok(())
+    }
+
+    /// Whether to keep a file-reading job ready (on by default; tests that count processes or
+    /// folders, or measure a start, turn it off).
+    pub fn set_file_spare(&self, keep: bool) {
+        self.shared.keep_file_spare.store(keep, Ordering::SeqCst);
+        if !keep {
+            self.shared.end_file_spare();
+        }
+    }
+
+    /// Start a file-reading job in the background before the first file is chosen (for example when
+    /// the file dialog opens); later ones are started ahead without being asked for.
+    pub fn prepare_file_job(&self) {
+        self.shared.warm_file_spare();
+    }
+
+    /// The PID of the file-reading job that is ready for use, if there is one.
+    pub fn file_spare_pid(&self) -> Option<u32> {
+        let state = self.shared.lock_state().ok()?;
+        state.file_spare.as_ref().map(|slot| slot.pid)
     }
 
     /// Spawn an ephemeral worker for a one-shot job. Returns a job handle for spawn/cancel.
@@ -473,6 +504,7 @@ impl Supervisor {
                         .standby
                         .as_ref()
                         .map_or(0, |s| if s.is_dead() { 0 } else { 1 })
+                    + usize::from(inner.file_spare.is_some())
                     + inner.ephemeral.len()
             }
             Err(_) => 0,
@@ -1141,12 +1173,92 @@ impl Shared {
     }
 
     fn spawn_job(self: &Arc<Self>, kind: JobKind) -> io::Result<u64> {
-        let slot = self.spawn_slot_as(kind)?;
-        let mut state = self.lock_state()?;
-        state.next_job += 1;
-        let id = state.next_job;
-        state.ephemeral.insert(id, slot);
+        let ready = match kind {
+            JobKind::ReadsFiles => self.take_file_spare()?,
+            JobKind::Compute => None,
+        };
+        let slot = match ready {
+            Some(slot) => slot,
+            None => self.spawn_slot_as(kind)?,
+        };
+        let id = {
+            let mut state = self.lock_state()?;
+            state.next_job += 1;
+            let id = state.next_job;
+            state.ephemeral.insert(id, slot);
+            id
+        };
+        if kind == JobKind::ReadsFiles {
+            self.warm_file_spare();
+        }
         Ok(id)
+    }
+
+    /// The job that was started ahead, unless it has ended since.
+    fn take_file_spare(&self) -> io::Result<Option<Arc<WorkerSlot>>> {
+        let Some(slot) = self.lock_state()?.file_spare.take() else {
+            return Ok(None);
+        };
+        let ended = slot
+            .channel
+            .lock()
+            .map_or(true, |mut channel| channel.exited());
+        if ended {
+            slot.kill_now();
+            return Ok(None);
+        }
+        Ok(Some(slot))
+    }
+
+    /// Start the next file-reading job in the background: security software can make a start take
+    /// over 100 ms, longer than reading a small file. It is a process that has read nothing yet, so
+    /// jobs stay as separate as before.
+    fn warm_file_spare(self: &Arc<Self>) {
+        {
+            let Ok(mut state) = self.lock_state() else {
+                return;
+            };
+            if state.file_spare.is_some()
+                || state.file_spare_warming
+                || state.shutting_down
+                || !self.keep_file_spare.load(Ordering::SeqCst)
+            {
+                return;
+            }
+            state.file_spare_warming = true;
+        }
+        let shared = Arc::clone(self);
+        thread::spawn(move || {
+            let result = shared.spawn_slot_as(JobKind::ReadsFiles);
+            let Ok(mut state) = shared.lock_state() else {
+                return;
+            };
+            match result {
+                Ok(slot) if !state.shutting_down => state.file_spare = Some(slot),
+                Ok(slot) => slot.kill_now(),
+                // The next job is started when it is needed and reports the reason itself.
+                Err(e) => eprintln!("craft-host: starting a file job ahead failed: {e}"),
+            }
+            state.file_spare_warming = false;
+        });
+    }
+
+    /// End the job that was started ahead, also one that is only being started.
+    fn end_file_spare(&self) {
+        let deadline = Instant::now() + Duration::from_millis(3000);
+        loop {
+            let (slot, warming) = match self.state.lock() {
+                Ok(mut state) => (state.file_spare.take(), state.file_spare_warming),
+                Err(_) => return,
+            };
+            if let Some(slot) = slot {
+                slot.kill_now();
+            }
+            if !warming || Instant::now() >= deadline {
+                return;
+            }
+            thread::sleep(Duration::from_millis(10));
+        }
     }
 
     fn cancel_job(&self, id: u64) -> io::Result<()> {
@@ -1247,6 +1359,7 @@ impl Shared {
         if let Some(slot) = standby {
             slot.retire(200);
         }
+        self.end_file_spare();
         // Wait for an in-flight standby pre-warm to notice `shutting_down` and retire its worker,
         // so no process outlives `shutdown()`.
         let deadline = Instant::now() + Duration::from_millis(3000);

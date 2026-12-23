@@ -172,6 +172,7 @@ fn no_job_leaves_its_folder() {
     let sup = Arc::new(supervisor());
     sup.set_file_job_folders(root.clone()).unwrap();
     sup.set_file_job_memory_limit(256 << 20);
+    sup.set_file_spare(false); // it has a folder as well
     let spawn = || {
         let job = sup.spawn_job(JobKind::ReadsFiles).expect("spawn");
         assert_eq!(folders(&root), 1);
@@ -220,6 +221,127 @@ fn no_job_leaves_its_folder() {
     fs::remove_dir(&root).unwrap();
 }
 
+fn wait_for_spare(sup: &Supervisor) -> u32 {
+    let deadline = Instant::now() + Duration::from_secs(10);
+    loop {
+        if let Some(pid) = sup.file_spare_pid() {
+            return pid;
+        }
+        assert!(Instant::now() < deadline, "no spare file job");
+        std::thread::sleep(Duration::from_millis(5));
+    }
+}
+
+/// Once files are read, the next job is ready before it is asked for, and is as locked down.
+#[test]
+fn the_next_file_job_is_started_ahead() {
+    let root = std::env::temp_dir().join(format!("craft-job-spare-{}", std::process::id()));
+    let sup = supervisor();
+    sup.set_file_job_folders(root.clone()).unwrap();
+    assert_eq!(sup.file_spare_pid(), None, "nothing before it is asked for");
+    // Moving the folders ends the one that has its folder in the old place.
+    let old = root.with_extension("old");
+    sup.set_file_job_folders(old.clone()).unwrap();
+    sup.prepare_file_job();
+    wait_for_spare(&sup);
+    sup.set_file_job_folders(root.clone()).unwrap();
+    assert_eq!(
+        sup.file_spare_pid(),
+        None,
+        "it has a folder in the old place"
+    );
+    assert_eq!(folders(&old), 0);
+    fs::remove_dir(&old).unwrap();
+    sup.prepare_file_job();
+    sup.prepare_file_job(); // asking twice starts one
+    let prepared = wait_for_spare(&sup);
+    assert_eq!(folders(&root), 1);
+    let first = sup.spawn_job(JobKind::ReadsFiles).expect("first");
+    assert_eq!(sup.job_pid(first).unwrap(), prepared);
+    let spare = wait_for_spare(&sup);
+    assert_eq!(folders(&root), 2, "a folder each");
+    assert!(process_in_app_container(spare).expect("its token"));
+
+    let second = sup.spawn_job(JobKind::ReadsFiles).expect("second");
+    assert_eq!(sup.job_pid(second).unwrap(), spare, "the ready one is used");
+    let file = OwnedBlob {
+        dtype: DType::U8,
+        data: include_bytes!("fixtures/damaged-box.igs").to_vec(),
+    };
+    let reply = sup
+        .job_call_with_progress(
+            second,
+            method::IGES_READ_PROBE,
+            vec![blob_ref(0)],
+            &[file],
+            &mut |_| {},
+        )
+        .unwrap();
+    assert_eq!(
+        reply.response.result.expect("result")["faces"].as_u64(),
+        Some(5)
+    );
+    let third = wait_for_spare(&sup);
+    assert_ne!(third, spare, "each job is a process of its own");
+
+    // One that ended while it waited is not handed out.
+    kill(third);
+    let fourth = sup.spawn_job(JobKind::ReadsFiles).expect("fourth");
+    assert_ne!(sup.job_pid(fourth).unwrap(), third);
+    assert!(
+        !sup.job_call(fourth, method::MEMORY_PROBE, vec![])
+            .unwrap()
+            .is_error
+    );
+
+    // A new cap reaches the next job, although one with the old cap was ready.
+    wait_for_spare(&sup);
+    sup.set_file_job_memory_limit(256 << 20);
+    let capped = sup.spawn_job(JobKind::ReadsFiles).expect("capped");
+    let reply = sup
+        .job_call(capped, method::RETAIN_PROBE, vec![Value::from(512 * MIB)])
+        .unwrap();
+    let error = reply.response.error.expect("over the new cap");
+    assert_eq!(error.params.unwrap().as_str(), Some("memoryLimit"));
+
+    for job in [first, second, fourth] {
+        sup.cancel_job(job).unwrap();
+    }
+    let last = wait_for_spare(&sup);
+    sup.shutdown();
+    assert!(!is_running(last), "it ends with the host");
+    assert_eq!(sup.live_workers(), 0);
+    assert_eq!(folders(&root), 0);
+    fs::remove_dir(&root).unwrap();
+}
+
+/// A job that is only being started when the host stops does not outlive it either.
+#[test]
+fn stopping_while_the_next_job_starts_leaves_nothing() {
+    let root = std::env::temp_dir().join(format!("craft-job-stop-{}", std::process::id()));
+    for wait in [0, 5, 20, 60, 120] {
+        let sup = supervisor();
+        sup.set_file_job_folders(root.clone()).unwrap();
+        sup.spawn_job(JobKind::ReadsFiles).expect("job");
+        std::thread::sleep(Duration::from_millis(wait));
+        sup.shutdown();
+        assert_eq!(sup.live_workers(), 0, "{wait} ms");
+        assert_eq!(folders(&root), 0, "{wait} ms");
+    }
+    fs::remove_dir(&root).unwrap();
+}
+
+fn kill(pid: u32) {
+    let status = std::process::Command::new("taskkill")
+        .args(["/F", "/PID", &pid.to_string()])
+        .output()
+        .expect("taskkill");
+    assert!(status.status.success());
+    while is_running(pid) {
+        std::thread::sleep(Duration::from_millis(5));
+    }
+}
+
 /// Without a private folder there is no job, rather than one with a shared folder.
 #[test]
 fn a_job_without_its_folder_does_not_start() {
@@ -238,6 +360,7 @@ fn a_job_without_its_folder_does_not_start() {
 #[ignore]
 fn spawn_cost_by_kind() {
     let sup = supervisor();
+    sup.set_file_spare(false);
     for kind in [
         JobKind::Compute,
         JobKind::ReadsFiles,
@@ -259,5 +382,54 @@ fn spawn_cost_by_kind() {
             ms[20], ms[37], ms[0]
         );
     }
+    // The page's view of one file: get a job, read a small file, end the job.
+    let read = |sup: &Supervisor| {
+        let started = Instant::now();
+        let job = sup.spawn_job(JobKind::ReadsFiles).expect("spawn");
+        let file = OwnedBlob {
+            dtype: DType::U8,
+            data: include_bytes!("fixtures/damaged-box.igs").to_vec(),
+        };
+        let reply = sup
+            .job_call_with_progress(
+                job,
+                method::IGES_READ_PROBE,
+                vec![blob_ref(0)],
+                &[file],
+                &mut |_| {},
+            )
+            .expect("read");
+        let took = started.elapsed().as_secs_f64() * 1e3;
+        assert!(!reply.is_error);
+        sup.cancel_job(job).expect("cancel");
+        took
+    };
+    for (name, spare, pause) in [
+        ("no spare", false, 0),
+        ("spare, files one after another", true, 0),
+        ("spare, 300 ms between files", true, 300),
+    ] {
+        sup.set_file_spare(spare);
+        read(&sup);
+        let mut ms: Vec<f64> = (0..40)
+            .map(|_| {
+                std::thread::sleep(Duration::from_millis(pause));
+                read(&sup)
+            })
+            .collect();
+        ms.sort_by(|a, b| a.partial_cmp(b).unwrap());
+        println!(
+            "read a small IGES file, {name}: median {:.2} ms, p95 {:.2} ms, max {:.2} ms (n=40)",
+            ms[20], ms[37], ms[39]
+        );
+    }
+    let mut channel_memory = Vec::new();
+    for kind in [JobKind::Compute, JobKind::ReadsFiles] {
+        let job = sup.spawn_job(kind).expect("spawn");
+        let reply = sup.job_call(job, method::MEMORY_PROBE, vec![]).unwrap();
+        channel_memory.push(format!("{kind:?} {}", reply.response.result.unwrap()));
+        sup.cancel_job(job).unwrap();
+    }
+    println!("memory of an idle job: {channel_memory:?}");
     sup.shutdown();
 }
