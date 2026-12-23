@@ -26,7 +26,32 @@
 4. 準備探針：`node scratch/route-speed/setup.mjs`（安裝標頭、產生綁定、建置兩份、打包 `pool.ts`）。`scratch/q12/addon/build.cmd` 寫死 VS 18 Build Tools 的路徑，版本不同要改。並行量測：`node scratch/route-speed/pool.mjs <native|wasm> <輸出.json> [零件,零件]`；改了 `pool.ts` 或 `native-oc.ts` 要重跑準備步驟。
 5. 倍數只能在同一台電腦上比較；換了電腦，WASM 與原生都要重量。
 
-**待使用者決定**：並行量測後「≥ 3x」兩項怎麼處理。
+**全部待辦（2026-12-24 彙整；原本的電腦已停手，由接手的電腦繼續）**
+
+主線，依序：
+1. 補綁定缺的 `TopoDS_Shape` 無參數建構子，把上面的並行量測做完，結果寫進 ADR 1006。
+2. **使用者決定**：M3「多視圖 ≥ 3x」怎麼處理，以及 M4 是否值得做完。
+3. 直接量 `npm run bench:agent`（M5「≥ 3x」），原生與 WASM 對照；目前沒有數字。
+4. 重寫 roadmap 的 M3／M4 工作項、工期與驗收項（現在仍是舊路線的內容）。
+5. 核對 M2 未勾的兩項 Go，補勾或補測。
+
+原生引擎接進產品前要解決（ADR 1006 §7、§8）：
+6. 比對 `packages/kernel` 原始碼用到的全部 OCCT 成員與綁定清單，補齊缺口。
+7. 4 個測試檔會讓原生行程崩潰，其中 `BRepOffsetAPI_MakeOffset.Perform` 只有原生會；引擎要放在可重開的行程，並量重開後恢復文件的時間。
+8. 定義原生的記憶體指標與高水位條件（174 項 WASM 堆積斷言的對應），以及原生版的崩潰測試。
+9. 查原生與 WASM 的差異：`loft` 一項、`sds-plus-bit` 的網格數與隱藏線段數。
+
+其他：
+10. 辨識測試 `recognize-multi-window-fuzz-1` 種子 18、`-fuzz-2` 種子 78、`recognize-shared-blend-rebuild` 種子 88 在原本電腦的純 WASM 上失敗（ADR 1006 §7.3），但 2026-12-22 的 CI `full-suite` 通過，環境差異的根因未明（見第 0 節）；換到新電腦先各跑一次，看是否重現；依 AGENTS.md §3.6 不得略過。
+11. 正式模式的桌面殼層還沒從介面操作過建模、工程圖中文字、STEP 匯入；楷體也還沒在瀏覽器或桌面版實際選用並匯出 PDF。
+12. 工程圖字型：開啟舊圖時若字型載不到，要到匯出 PDF 才會警告；下載字型時沒有進度提示。
+13. 第 3 節的安全待辦（BinTools 隔離、三個 worker 仍可 `eval`）與 512 MiB 高水位門檻的長時間量測。
+14. 每週一次上游同步，從 3D-Builder `87e7dfae` 之後開始。
+15. `lint:repo` 的重複檔案檢查會受本機換行符號影響：2026-12-23 本機通過、CI 失敗（`e85e4806`，已由 `fc5bd52b` 修正檔案，檢查腳本未改）。
+
+暫緩：Windows release package（使用者裁決，專案完成後再做）。
+
+**同一時間只在一台電腦上改這個專案。**
 
 ---
 
