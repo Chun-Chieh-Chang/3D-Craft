@@ -464,12 +464,16 @@ C++ 例外一旦穿透 `extern "C"` / `cxx` 邊界進入 Rust stack frame 即屬
 > 3. **終止條件**：`tests/phase3/thread.test.ts` 在 B 的原生後端下逐項結果（通過，或說明卡在哪裡）、A 的每方法工時、嵌入啟動成本都量到並寫進 ADR 與 `DEV_LOG.md`；上限 1 週（至 2026-12-30）。到期未完成也照實寫出停在哪裡，再由使用者裁決 M3／M4 路線。
 > 4. **§1.2 二擇一選 (b)**：匯出（`exportStep`／`exportIges`／`exportStl`／`exportMesh`）與 `autoDrawing`／`mainViewChoices` 留在 WASM，等 M4。
 >
-> **探針結果（2026-12-23，[ADR 1006](adr/1006-q12-in-process-ts-engine-probe.md)；路線待使用者裁決）**：
+> **探針結果（2026-12-23，[ADR 1006](adr/1006-q12-in-process-ts-engine-probe.md)）**：
+> - **使用者裁決（2026-12-23）：採用 B，沿用現有 TS 引擎，只換底層 OCCT**，放在可重開的 `craft-worker` 行程。M3、M4 的工作項與工期要依此重寫（未做）；在那之前，下方與 M4 的逐方法 Rust 改寫內容只作參考。
+> - **速度（ADR 1006 §8）**：真實零件上原生大多只快 1.2～1.5 倍，多執行緒幫助有限。M3「多視圖 ≥ 3x」只換底層達不到；M5「`bench:agent` ≥ 3x」還沒直接量（它含啟動時間，啟動快約 9 倍）；門檻未改，待並行探針或使用者裁決。
 > - **B 成立於 `thread.test.ts`**：Node-API 綁定由 OCCT 8.0.1 標頭產生，比照 libcascade 的多載分派。`kernel.ts` 不改，24/24 通過；96 個類別、165 個成員，手寫例外 5 項。
 > - **啟動**：91 ms 對 WASM 854 ms，RSS 59 對 311 MiB。小呼叫成本與 WASM 相同。
 > - **A**：這個測試的 kernel 閉包是 43 個方法、約 1,570 行；手寫 `massProps` 與 TS 逐位元相同。
-> - **未知**：全套件的規模，以及產生器規則與 libcascade 的偏差。建議下一步先取全量使用清單再全量產生（未執行）。
 > - **擴大到全套件（同日，ADR 1006 §7）**：全量 256 類別、704 成員，手寫 2 項；除依設計不適用的 WASM 堆積（174 項）與 WASM 陷阱（6 項）、3 項純 WASM 也失敗、1 項 `loft` 行為差異外，原生跑通整個測試網。**前提要改**：OCCT 在 WASM 陷阱的地方（至少 3 處，另 1 處只有原生）原生是整個行程崩潰，所以同行程方案只能放在可重開的沙箱 worker，ADR 0242 的「換模組」要改為「換行程」。
+> - **並行量測做到一半**：把多個視圖分給多個行程，原生與 WASM 都要量。WASM 只試跑兩個小零件（1.3～1.4x，不能當結論）；原生因綁定缺成員還沒有數字。接手步驟見 [handoff.md](../handoff.md) 最前面。
+> - **綁定還不完整**：它依測試記錄到的呼叫產生，產品用到而測試沒走到的成員（`BinTools`、`TopoDS_Shape` 無參數建構子）不在內。接進產品前要比對 kernel 原始碼用到的全部成員。
+> - **探針程式**在 `scratch/q12/` 與 `scratch/route-speed/`，2026-12-23 起納入版本庫。
 
 **階段目標**：將工程圖多視圖 HLR 隱藏線投影、直線／階梯／對正剖面、模具拔模／底切／壁厚光線投射分析、組件干涉檢查與 STEP/IGES/STL/OBJ/GLB 匯出全面轉為原生多核執行。
 
@@ -501,6 +505,8 @@ C++ 例外一旦穿透 `extern "C"` / `cxx` 邊界進入 Rust stack frame 即屬
 
 ### Milestone 4（M4）：核心參數化建模引擎全量下沉 — `naming`、`model`、`sketch`、`regen`（原估 6～10 週，**時程待實測重估**）
 
+> **路線裁決（使用者，2026-12-23，[ADR 1006](adr/1006-q12-in-process-ts-engine-probe.md) §8）**：M4 不再把 `naming`／`model`／`sketch`／`regen` 改寫成 Rust；TS 引擎沿用，只換底層 OCCT。本節的子階段、時程與部分驗收項仍是舊路線的內容，**待重寫**；門檻未改。
+>
 > **時程裁決（Q7，2026-12-20）**：M2、M3 依計畫推進；M4 的「6～10 週」標記為**待實測重估**，於 M4b 結束的決策點依 M2／M3 實際速度與 `rebuild`／`buildPart` 原生化可行性重新決定範圍與時程。
 
 **階段目標**：按耦合度由低至高分四個子階段（M4a～M4d）將整個參數化建模核心移入 Rust，讓 `KernelApi` 全部 45 個方法在原生端獨立閉環執行，移除 M3 過渡橋接。
@@ -571,7 +577,7 @@ C++ 例外一旦穿透 `extern "C"` / `cxx` 邊界進入 Rust stack frame 即屬
 
 #### Go / No-Go 量化驗收指標
 - [ ] **桌面端 0 WASM 與極速冷啟動**：Tauri 桌面版前端 Bundle 不含 `.wasm`，幾何引擎冷啟動 `init()`（`occtMs + gcsMs`）**< 50 ms**，WebView2 渲染行程常駐記憶體較 WASM 版降低 **> 150 MiB**。
-- [ ] **無頭 AI Agent / MCP 加速**：`npm run bench:agent` 端到端建模基準總耗時縮短 **≥ 3x**，並通過 [docs/mcp-clean-acceptance.md](../docs/mcp-clean-acceptance.md) 乾淨安裝驗收。
+- [ ] **無頭 AI Agent / MCP 加速**：`npm run bench:agent` 端到端建模基準總耗時縮短 **≥ 3x**，並通過 [docs/mcp-clean-acceptance.md](../docs/mcp-clean-acceptance.md) 乾淨安裝驗收。 — 2026-12-23：只換底層時單項操作約 1.2～1.5x；`bench:agent` 含啟動時間，還沒直接量，能否達標未知（ADR 1006 §8.3）。
 - [ ] **全量 E2E UI 驗收**：執行完整 `npm run verify:ui`（全部可執行瀏覽器／桌面互動腳本，執行期間嚴禁改碼），**100% 通過**。
 - [ ] **發佈前全綠門檻**：`npm run prepush`、`cargo test --manifest-path native/Cargo.toml --workspace`、`cargo clippy --manifest-path native/Cargo.toml --workspace -- -D warnings` 與 NSIS 安裝包乾淨環境實機啟動驗證全數通過。
 
@@ -662,7 +668,7 @@ C++ 例外一旦穿透 `extern "C"` / `cxx` 邊界進入 Rust stack frame 即屬
 
 **使用者裁決（2026-12-21）**：
 - **Q11（M2 範圍）— 已裁決，照建議**：M2 只原生化 `probeIges`、`readStepAssembly`，以及 `motionSweep` 的距離計算那一半；`recognizeFeatures` 移到 M4b 之後；PlaneGCS／`craft-sketch` 移到 M4a。M2 各小節已依此改寫。
-- **Q12（M4 架構）— 已裁決，照建議**：M4a 開工前做以 1 週為上限的「同行程 TS 引擎 + N-API 核心」探針，與 M2 實測的 Rust 移植速度比較後，由使用者決定 M4 路線。在探針結果出來前，M4 仍以原文（全量 Rust）為暫定路線。
+- **Q12（M4 架構）— 已裁決，照建議**：M4a 開工前做以 1 週為上限的「同行程 TS 引擎 + N-API 核心」探針，與 M2 實測的 Rust 移植速度比較後，由使用者決定 M4 路線。在探針結果出來前，M4 仍以原文（全量 Rust）為暫定路線。 **2026-12-23 結案：探針完成，使用者裁決沿用 TS 引擎、只換底層（ADR 1006 §8）。**
 - **Q13（上游同步）— 已裁決**：3D-Builder 照常開發，3D-Craft 每週同步；M4a 起上游只收缺陷修正；Schema 版號跟上游；3D-Craft 自有 ADR 從 `1000` 起。細則見 M4 規模節第 7 項。（第一輪建議只列出待決事項、沒有具體方案，因此本項是以具體選項另行詢問使用者後決定。）
 
 **本輪未能驗證**：stdout 污染是依原始碼推論，尚未以真實 IGES 樣本經 `craft-worker.exe` 實際重現（2026-12-22 已重現並修正，見 ADR 1001）；`sweepAssemblyMotion` 的姿態序列是否依賴逐格碰撞結果尚未確認；同行程 TS 引擎方案的啟動成本與 Embind 型別滲漏程度未量。
