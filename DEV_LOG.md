@@ -1,5 +1,34 @@
 # 3D-Craft 開發日誌 (DEV_LOG.md)
 
+## 2026-12-23 — M1 剩下兩項 Go：真實殼層通過（高水位以兩半證據合併判定）
+
+**裁決**（使用者）：高水位重啟以兩半證據合併判定通過；三項數字門檻不變。
+
+**做法**：新腳本 `scripts/verify-m1-resilience.mjs`。release `desktop.exe`（HEAD `3f4fee38`；`TAURI_CONFIG` 把 devUrl 改成 5591、移除 `externalBin`／`resources`，`CARGO_TARGET_DIR=out/m1-go/target`，不動另一個工作階段使用中的殼層），旁邊放本次建置的 release `craft-worker.exe` 與 46 個 OCCT DLL；本專案 dev server 開在 5591（5391 是 3D-Builder 的）。頁面以產品的 `EngineTransport.callNative` 呼叫，行程數字從外面讀（`Get-CimInstance`；計時行程結束用 `process.kill(pid, 0)` 每 5 ms 查一次）。跑 3 輪。
+
+**結果**（3 輪；第 3 輪的布林只跑 5 次，用來多取一次 `retainProbe` 數據）：
+
+| 檢查 | 第 1 輪 | 第 2 輪 | 第 3 輪 |
+|---|---|---|---|
+| 真實布林 `booleanProbe`（每次約 1.2 s），每次回覆完整（有效、單一實體、體積逐位相同、`liveShapesAfterDrop=0`） | ✓ 200 次 | ✓ 200 次 | ✓ 5 次 |
+| 同上，記憶體是否到 512 MiB、觸發替換 | ✗ base 之上 27～239 MiB 來回 | ✗ 25～239 MiB 來回 | ✗（只跑 5 次） |
+| `retainProbe` 推過門檻：回覆完整並替換 | —（未跑） | ✓ 550 MiB，66 ms | ✓ 442 MiB，52 ms |
+| 繼任者 `< base + 16 MiB` | — | ✓ −0.1 MiB | ✓ 0.0 MiB |
+| 舊 PID 於回覆後 1 s 內結束 | — | ✓ 39.6 ms | ✓ 25.5 ms |
+| `crashProbe` → `KernelCrash`，下一次呼叫由新行程回答 | ✓ 2.9 ms | ✓ 3.1 ms | ✓ 3.1 ms |
+| 計算 job 取消 → `JobStopped`／`cancelled`（取消到收到／期間常駐回應）；無殘留 | ✓ 7.4／2.7 ms | ✓ 7.3／2.2 ms | ✓ 6.3／2.8 ms |
+| 強殺殼層（常駐、待命、job 共 3 個 worker）→ 殘留 0 | ✓ 8.7 ms | ✓ 10.2 ms | ✓ 9.3 ms |
+
+`retainProbe` 段是第 1 輪看到布林沒觸發後才加進腳本的，所以第 1 輪沒有這三列。腳本的布林段在三輪都判為 FAIL（沒有替換），這是預期中的量測結果，依裁決不計入判定。
+
+**判定**：原條文要求「以真實 B-spline 布林驅動直至超過門檻」，在產品門檻 512 MiB 下的真實殼層做不到：原生的記憶體會還給作業系統，400 次布林沒有一次接近門檻（WASM 的 heap 只增不減，AGENTS §3.5 的每次約 10 MiB 是 WASM 的量測）。改以兩半證據判定：真實布林能驅動替換由 host 整合測試 `real_thread_boolean_drives_hot_swap`（門檻 8 MiB）證明；替換本身在真實殼層由 `retainProbe` 證明。替換只依 PrivateUsage 判斷（`should_restart`），與記憶體由誰配置無關。
+
+**沒有斷言的事**：每 5 次布林才讀一次記憶體，峰值可能高於 239 MiB；200 次不足以說原生布林不會慢慢成長（AGENTS §3.5 的量測陷阱）。長時間真實負載是否會到 512 MiB 另列待辦，用來評估門檻，不屬 M1 Go。
+
+**與條文不同名的一處**：條文的 `JobStopped('time')` 是 WASM job 的語意；原生路徑的逾時由頁面計時、丟出 `TimeoutError`（`transport.ts` 的 `within`），不會變成 `JobStopped`。逾時後無殘留行程由 `verify-shared-buffers.mjs` 驗證。
+
+**過程中**：第一次建置的第二段（worker）失敗：cmd 的 `set CARGO_TARGET_DIR= ` 把目錄設成一個空白字元（`failed to create directory 'D:\…\ \release'`）。清除環境變數要寫 `set "CARGO_TARGET_DIR="`，或分兩次呼叫。
+
 ## 2026-12-23 — M2「> 100 MB」：真實桌面版通過（ADR 1004 §3.1）
 
 **裁決**（使用者）：量完剩下的再結案；「突破 WASM 上限」從條文拿掉；PrivateUsage 以「第一個 job 算暖機，之後逐次 < 2 MiB 且不再上升」判。

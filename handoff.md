@@ -38,10 +38,10 @@
 > 第 0 節是逐日的交接紀錄；本節只寫各里程碑**目前**的狀態。兩者衝突時以 `git log origin/main` 與 [docs/3d-craft-roadmap.md](docs/3d-craft-roadmap.md) 為準。
 
 - **M0：完成。** 6 項 Go／No-Go 全數通過（見下方「M0 交付」）。
-- **M1：實作完成，Go 還有兩項未勾選。**
+- **M1：Go／No-Go 四項全部勾選**（2026-12-23）。Windows release package 依裁決暫緩（第 3 節）。
   - `< 8 ms` **已在真實殼層通過**（2026-12-22，[ADR 1000](docs/adr/1000-shared-buffers-page-to-worker.md) 共享緩衝區）：release、經產品的 `transport.ts`，4.8 MB 往返中位數 5.3～5.5 ms（接入前 113～147 ms）。驗收指令 `node scripts/verify-shared-buffers.mjs`。早先「本機 Tauri/tao 事件迴圈阻塞、改由使用者在實機量」的敘述已不成立。
   - **原生路由 2026-12-22 起開啟**（使用者裁決）：只在桌面版生效。`init`／`setLocale`／`setBlobs`／`addBlob` 雙寫（回傳 WASM 的答案），`echoBlobs` 走原生；任何原生失敗即在本次執行退回 WASM 並提示一次。
-  - **未勾選**（roadmap §4 M1 Go／No-Go）：(1) 高水位重啟——host 端整合測試以較小門檻注入驗過；(2) 崩潰與強殺韌性——host 端 13 項整合測試全綠，頁面端只以假 IPC 驗過。兩項都還沒在真實殼層驗。
+  - **高水位重啟與崩潰強殺**：2026-12-23 在真實殼層通過（`node scripts/verify-m1-resilience.mjs`，release，3 輪；建置方式寫在腳本開頭，殼層要載入本專案自己的 dev server 埠）。崩潰 → `KernelCrash` 後下一次呼叫由新行程回答；取消 job → `JobStopped`／`cancelled`；強殺殼層後 worker 殘留 0。高水位以兩半證據合併判定（使用者裁決）：真實布林 400 次在 512 MiB 門檻下沒有觸發替換（記憶體在 base 之上 25～239 MiB 來回），所以「布林能驅動替換」用 host 整合測試（門檻 8 MiB）證明，替換本身在真實殼層用 `retainProbe` 推過門檻量測。腳本的布林段會判為 FAIL，這是預期的量測結果。詳見 roadmap §4 M1 與 `DEV_LOG.md` 同日。
   - Native CI 各次執行結果（含曾經的失敗與修正）見第 0 節與 `DEV_LOG.md`。
 - **M2：依計畫的原生化已全部完成或移出。** Go／No-Go「> 100 MB」一項 2026-12-23 已在真實桌面版通過（ADR 1004 §3.1）。
   - day-1 `BinTools` 跨引擎互通探針通過（2026-12-20，提交 `978fa5a5`）：6/6 樣本體積／表面積差 `0`，質心最大差 `4.72e-18` mm。
@@ -107,16 +107,13 @@
 
 M2 依計畫的原生化已收尾（第 1 節）。接下來依序：
 
-1. **M1 剩下兩項 Go，在真實殼層驗證**（roadmap §4 M1「Go / No-Go 量化驗收指標」）：
-   - **高水位重啟**：host 端整合測試已以較小門檻注入驗過；要在真實殼層確認頁面端看得到替換，替換後的呼叫照常成功。
-   - **崩潰與強殺韌性**：host 端已驗；頁面端目前只用假 IPC 驗過。要在真實殼層確認頁面精確收到 `KernelCrash`／`JobStopped`，且強殺主宿主行程後沒有殘留的 worker。
+1. ~~**M1 剩下兩項 Go，在真實殼層驗證**~~ 2026-12-23 已通過（第 1 節）。留下一項評估門檻用的待辦（不屬 M1 Go）：長時間真實負載（例如布林 2000 次、逐次讀記憶體）是否會到 512 MiB 的高水位門檻。
 2. ~~**待使用者裁決：M2 的「> 100 MB 大型組件 STEP」一項**~~ 2026-12-23 已裁決並在真實桌面版通過（ADR 1004 §3.1）。重量：`node scripts/measure-desktop-step-assembly.mjs --file <大檔>`，前置條件寫在腳本開頭。
 3. **安全待辦（roadmap §4 M2「不可信檔案的隔離」）**：
    - Tauri 自訂命令以 capability 限制允許的視窗來源，並重新評估 `tauri.conf.json` 的 `csp: null`。
    - 「BinTools 隔離」：常駐 worker 目前只存放 BinTools、不解析。第一個會解析它的常駐方法動工前，先量「把解碼移進沙箱」對 M1 延遲的影響。
 4. **下一個里程碑**：開工前先讀 [docs/3d-craft-roadmap.md](docs/3d-craft-roadmap.md) §7（第二輪審查）。
-   - **M3**：匯出方法自己會 `regen.rebuild(doc)`、`autoDrawing` 需要約 1.6 萬行出圖程式碼，切到原生前要先在 roadmap §1.2 的二擇一中做決定。
-   - **M4a 之前**：裁決 Q12 的 1 週「同行程 TS 引擎＋N-API 核心」探針，結果出來再由使用者定 M4 路線。`motionSweep`（ADR 1005，目標 ≥ 1.5x）的路線也取決於它。
+   - **M3（2026-12-23 開工，使用者裁決）**：先做 Q12 的 1 週「同行程 TS 引擎＋原生核心」探針（至 2026-12-30），兩種做法都量：B＝N-API 提供與 WASM 相同的 OCCT 類別介面、`kernel.ts` 不改；A＝逐方法重寫。探針成立就不寫 `BuiltPartSnapshot` 快取橋。匯出與 `autoDrawing` 留在 WASM 等 M4（§1.2 二擇一選 (b)）。終止條件見 roadmap M3 開頭。`motionSweep`（ADR 1005，目標 ≥ 1.5x）的路線也取決於它。
    - **上游同步**（裁決 Q13）：每週一次，下一次從上游 `87e7dfae` 之後開始；動到 kernel／regen／protocol 時要跑原生對照（第 0 節）。
 5. **Windows release package（暫緩）**：依使用者 2026-12-20 指示，待專案完成後再按需求處理；2026-12-22 品牌更名依使用者裁決**只改了產物名稱**（安裝檔 `3D-Craft_<版本>_x64-setup.exe`、啟動器 `3d-craft-mcp.exe`）；安裝目錄 `%LOCALAPPDATA%\3D-Builder` 與前版升級測試（舊安裝檔名 `3D-Builder_…`、「沿用既有安裝路徑」）**未改**，因此 `.github/workflows/windows-release-package.yml` 第 141 行目前是 `3D-Builder/3d-craft-mcp.exe` 這種新舊混合路徑，且新安裝檔預設裝到 `%LOCALAPPDATA%\3D-Craft`，識別碼也已是 `app.3dcraft.desktop`，升級前提可能已不成立。屆時須一併重新設計安裝目錄與升級路徑、完成發行驗收，並手動觸發一次此 workflow；本階段不執行，也未觸發驗證。
 
