@@ -1,5 +1,13 @@
 # 3D-Craft 開發日誌 (DEV_LOG.md)
 
+## 2026-12-23 — 開發殼層跑到舊的原生 worker（`stage-native.mjs --dev`）
+
+**問題**：`dev:before` 把剛建好的 debug worker 放進 `src-tauri/target/debug`，但 Tauri 建置隨後把 `resources/native/`（bundle 資源）複製過去。那裡若留著先前 `tauri build` 的 release worker，開發殼層就會跑舊的 worker，而且不報錯：原生路由照開，新方法不存在時退回 WASM，看起來一切正常。本日另一個工作階段的 probeIges 驗證就曾因此跑到 12-20 的 worker。
+
+**改動**：`--dev` 也清空並重填 `resources/native/`，放入同一份 debug worker 與 DLL。release 打包不受影響：`prepare-bundle` 的 `stage-native.mjs`（無 `--dev`）會清空該資料夾、重放 release worker。
+
+**驗證**：在 `resources/native/` 放一份不同的 worker 後執行 Tauri `cargo build`，`target/debug` 的 worker 被換成那一份（陷阱重現）；重跑 `stage-native.mjs --dev` 再建置，`target/debug` 與 `native/target/debug` 的 worker 位元組相同。
+
 ## 2026-12-23 — IGES 由原生引擎試讀，重建失敗自動撤回（ADR 1003）
 
 **改動**：桌面版匯入 IGES 前，先由沙箱內的原生讀檔 job 試讀；只有逾時會直接拒絕，其他情況由 WASM 決定。原生讀得到的檔案先「試用」，第一次重建失敗、逾時或核心中斷就撤回，文件回到匯入前。做法見 [ADR 1003](docs/adr/1003-native-iges-probe-on-trial.md)。
