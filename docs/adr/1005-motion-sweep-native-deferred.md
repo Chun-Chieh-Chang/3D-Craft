@@ -1,6 +1,6 @@
 # ADR 1005：運動研究的距離計算不在 M2 原生化，延到 M4
 
-日期：2026-12-23。狀態：**已決定**（使用者裁決 2026-12-23）。程式不變。
+日期：2026-12-23。狀態：**已決定**（使用者裁決 2026-12-23）。產品程式不變。§3.2 的重型量測與原生重算由同一資料夾的另一個工作階段完成，已在本工作階段重跑核對。
 
 ## 1. 背景
 
@@ -17,7 +17,9 @@ roadmap M2 依裁決 Q11 只原生化 `motionSweep` 的距離那一半：姿態�
 
 所以下一格的位姿要等這一格的距離算完才知道，不能預先算出一段位姿整批送出；roadmap 寫的「分段批次」也做不到，因為每段只有一格。唯一可行的拆法是每次 `measure` 呼叫原生一次。
 
-## 3. 量測（`tests/native-parity/motion-profile.probe.ts`，WASM，各跑兩次取第二次）
+## 3. 量測
+
+### 3.1 輕的零件（`tests/native-parity/motion-profile.probe.ts`，WASM，各跑兩次取第二次）
 
 現有碰撞測試的兩組掃描，加上固定零件帶樣條面的版本：
 
@@ -33,20 +35,52 @@ roadmap M2 依裁決 Q11 只原生化 `motionSweep` 的距離那一半：姿態�
 
 - 距離佔 76–88%，但**每格只有一對、一次呼叫**，所以在同一格裡用 rayon 平行沒有東西可分。
 - 每格一次 IPC：實機殼層最小的呼叫往返中位數約 1.7–2.1 ms（`DEV_LOG.md` 2026-12-22，`memoryProbe`），還沒算 job worker 經頁面轉送那一段（Web Worker 拿不到 Tauri 的 IPC）。這已經跟上表每次 WASM 距離（1.9–3.7 ms）差不多，**這類零件改走原生不會變快，可能更慢**。
-- 重的樣條零件才有收益：ADR 0301 記錄樣條面 43.6 ms／對／格。原生單執行緒的距離比 WASM 快多少沒有量過（M0 基準 3 的 3.88 倍是 16 核跨影格平行的結果）；就算原生 2–3 倍，扣掉每格約 2 ms 的往返，也到不了 Go/No-Go 的 ≥ 4x。
+- 重的樣條零件距離才夠長，往返相對變小：§3.2 實測重型組件每次距離 62–70 ms，原生重算同一批距離只快 1.58–1.77 倍（單次呼叫，OCCT 內部多執行緒開著），也到不了 Go/No-Go 的 ≥ 4x。M0 基準 3 的 3.88 倍是多核跨影格平行的結果。
 - 依 Amdahl，就算距離與往返都是 0，上表的掃描最多快 4–8 倍；只換距離這一半、又每格付一次往返，不可能達標。
+
+### 3.2 重的零件與原生重算（`tests/native-parity/motion-heavy.probe.ts`＋`craft-kernel` 範例 `motion_replay`）
+
+組件：板上 4 個 24 點閉合樣條凸台、插銷帶 48 點樣條法蘭與 3 個樣條凸耳、2 根固定樣條柱；插銷 15→0 下降，在約 2.01 處接觸。每次 `measure` 最多 3 對。
+
+| 步數 | 格數 | measure | 距離呼叫 | WASM 距離 ms | 佔比 | 每次 ms |
+|---:|---:|---:|---:|---:|---:|---:|
+| 60 | 62 | 65 | 132 | 9187.8 | 99.2% | 69.6 |
+| 200 | 182 | 185 | 372 | 23112.3 | 99.4% | 62.1 |
+
+探針把每次距離的兩個零件（`shapeBytes`）、位置矩陣、WASM 耗時與結果寫進 `out/motion-heavy/`；`motion_replay` 在原生照 `measure` 的做法（`located` → 距離 → 釋放）重算同一批距離，release 建置，各 2 輪：
+
+| 步數 | 原生距離 ms | 對 WASM | 每次 measure 中位數／P95 ms | 距離最大差 |
+|---:|---:|---:|---:|---:|
+| 60 | 5191.6～5442.7 | 1.69～1.77x | 78.2～80.2／146.9～164.7 | 3.3e-16 mm |
+| 200 | 14153.3～14597.3 | 1.58～1.63x | 75.6～78.3／146.0～146.2 | 5.6e-16 mm |
+
+- 另一工作階段的同一組量測（各 3 輪）為 1.63～1.72x 與 1.35～1.60x，與上表相符。
+- 原生的距離開著 OCCT 內部多執行緒（`dist.SetMultiThread(true)`），WASM 是單執行緒；上表的倍數已包含這一點。
+- **單次距離，原生只快約 1.6 倍。** M0 基準 3 的 3.9 倍，來自 `sweep_located_distances` 把整批影格分給多核並行（每個執行緒一份 `BRepBuilderAPI_Copy`）。那是吞吐量；掃描是一格接一格，用不到影格並行。roadmap 的「≥ 4x」是從那個吞吐基準推出來的，拿來當逐格掃描的目標是代理指標（AGENTS §3.1 的精神）。
+- 推估（往返沒有實測）：200 步原生距離約 14.2–14.6 s，加上其餘約 0.14 s 與 185 次往返（每次約 2 ms 加 job worker 經頁面轉送），約 15 s，比 WASM 快約 1.5 倍。
+- 還有一個代價：`MotionClearance.measure` 是同步介面。逐格呼叫原生，就要把上游共用的 `sweepMotion` 改成 async（增加每週同步的衝突，裁決 Q13），或開跨來源隔離以 `Atomics.wait` 等待（目前整個程式沒有 COOP/COEP）。
+
+執行方式：
+
+```
+npx vitest run --config tests/native-parity/vitest.probe.config.ts tests/native-parity/motion-heavy.probe.ts
+cargo build --manifest-path native/Cargo.toml --release -p craft-kernel --example motion_replay
+```
+
+再把 `native/target/release` 加進 `PATH`（OCCT 的 DLL），執行 `native/target/release/examples/motion_replay out/motion-heavy s60 3`（或 `s200`）。
 
 ## 4. 決定
 
 1. **M2 不做 `motionSweep`**。M2 的原生化到 `probeIges`（ADR 1003）與 `readStepAssembly`（ADR 1004）為止。
-2. **移到 M4**：掃描迴圈與姿態求解跟距離在同一個行程裡時，每格的距離就沒有 IPC。M4 的兩條路線都做得到：
+2. **移到 M4**：掃描迴圈與姿態求解跟距離在同一個行程裡時，每格的距離就沒有 IPC。但依 §3.2，這只去掉往返；距離本身原生只快約 1.6 倍，掃描仍是一格接一格。M4 的兩條路線都做得到同一行程：
    - 組件求解器移植成 Rust（M4d），整段掃描在原生裡跑；或
    - 裁決 Q12 的「同行程 TS 引擎＋原生核心」：TS 的 `sweepMotion` 不動，`kernel.distance` 直接呼叫原生。
    哪一條由 Q12 的探針結果決定，不在本 ADR。
-3. **Go/No-Go 隨之移動**：「60 影格含樣條零件之 `motionSweep` 總耗時縮短 ≥ 4x」與「每格每對距離與接觸影格一致（≤ 1e-6 mm）」改列為 M4 的驗收項，門檻不變。
-4. **探針保留**：`tests/native-parity/motion-profile.probe.ts`（手動執行，不在 `npm test` 內），M4 用它重量同一組掃描。
+3. **Go/No-Go 隨之移動**：「每格每對距離與接觸影格一致（≤ 1e-6 mm）」改列為 M4 的驗收項，門檻不變。「60 影格含樣條零件總耗時縮短 ≥ 4x」**依 §3.2 不成立**：照現在的逐格算法，搬到原生預期約 1.5～1.7 倍。M4 開工前由使用者重訂這一項；要超過這個倍數，得改步進算法本身（例如預測後幾格並行計算、遇到接觸再退回），那是新的設計，不在本 ADR。
+4. **探針保留**：`tests/native-parity/motion-profile.probe.ts`、`tests/native-parity/motion-heavy.probe.ts` 與 `native/crates/craft-kernel/examples/motion_replay.rs`（都是手動執行，不在 `npm test` 內），M4 用它們重量同一組掃描。
 
 ## 5. 沒做的事
 
-- 沒有量原生單執行緒的 `BRepExtrema_DistShapeShape` 與 WASM 的比值，也沒有量 job worker → 頁面 → 原生的實際往返；兩者都只會改變「慢多少」，不會讓逐格往返達到 ≥ 4x，所以沒有為此再寫探針（AGENTS §4 2026-11-07 第 6 條）。
-- 沒有樣條很重（數十 ms／格）的實際組件樣本；上表的樣條面都輕。
+- 沒有量 job worker → 頁面 → 原生的實際往返；它只會改變 §3.2 的 1.5 倍推估差多少，不會讓逐格掃描達到 4 倍。
+- 原生距離沒有關掉 OCCT 內部多執行緒再量一次，所以「純單執行緒」的比值不知道；§3.2 的 1.6 倍已是開著多執行緒的結果，關掉只會更低。
+- §3.2 的組件是合成的，不是使用者的真實零件。
