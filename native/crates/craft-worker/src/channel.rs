@@ -66,6 +66,43 @@ pub fn take_stdout() -> io::Result<File> {
     }
 }
 
+/// Whether this process runs in an AppContainer (ADR 1002). A worker reads files only then. There is
+/// no sandbox on other systems, so workers there refuse.
+pub fn is_sandboxed() -> bool {
+    #[cfg(windows)]
+    {
+        /// Stands for the token of the calling process; needs no opening or closing.
+        const CURRENT_PROCESS_TOKEN: isize = -4;
+        const TOKEN_IS_APP_CONTAINER: i32 = 29;
+        let (mut inside, mut size) = (0u32, 0u32);
+        // SAFETY: a plain Win32 call with live out-pointers of the size given.
+        let ok = unsafe {
+            GetTokenInformation(
+                CURRENT_PROCESS_TOKEN,
+                TOKEN_IS_APP_CONTAINER,
+                &mut inside,
+                size_of::<u32>() as u32,
+                &mut size,
+            )
+        };
+        ok != 0 && inside != 0
+    }
+    #[cfg(not(windows))]
+    false
+}
+
+#[cfg(windows)]
+#[link(name = "advapi32")]
+unsafe extern "system" {
+    fn GetTokenInformation(
+        token: isize,
+        class: i32,
+        out: *mut u32,
+        len: u32,
+        needed: *mut u32,
+    ) -> i32;
+}
+
 #[cfg(windows)]
 unsafe extern "C" {
     fn _open_osfhandle(handle: isize, flags: i32) -> i32;

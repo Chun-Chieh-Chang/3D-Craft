@@ -67,18 +67,22 @@ fn output_of_any_kind_does_not_reach_the_reply_channel() {
 
 /// OCCT prints a line for every IGES file it reads. A box written by the WASM kernel, with three
 /// geometry entries cut short, so that the reader loses one of the six faces.
+#[cfg(windows)] // files are read only in the sandbox (ADR 1002)
 #[test]
 fn reading_iges_100_times_keeps_the_channel_and_returns_the_messages() {
     let file = include_bytes!("fixtures/damaged-box.igs");
     let sup = supervisor();
     let pid = sup.active_pid().expect("pid");
+    let job = sup.spawn_job(craft_host::JobKind::ReadsFiles).expect("job");
     let mut first = None;
     for round in 0..100 {
         let reply = sup
-            .invoke_with_blobs(
+            .job_call_with_progress(
+                job,
                 method::IGES_READ_PROBE,
                 vec![blob_ref(0)],
                 &[bytes(file.to_vec())],
+                &mut |_| {},
             )
             .expect("igesReadProbe");
         assert!(!reply.is_error, "round {round}: {:?}", reply.response.error);
@@ -94,8 +98,9 @@ fn reading_iges_100_times_keeps_the_channel_and_returns_the_messages() {
         assert_eq!(*first.get_or_insert(result.clone()), result);
     }
     assert_eq!(sup.active_pid().expect("pid"), pid, "same worker");
+    let next = sup.job_call(job, method::MEMORY_PROBE, vec![]).unwrap();
     assert!(
-        echo(&sup, 7).response.messages.is_empty(),
+        next.response.messages.is_empty(),
         "messages belong to the call that caused them"
     );
     sup.shutdown();

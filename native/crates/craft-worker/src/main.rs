@@ -101,6 +101,14 @@ impl Worker {
         progress: &mut dyn FnMut(RpcProgress) -> io::Result<()>,
     ) -> Result<(Value, Vec<OwnedBlob>), Failure> {
         let id = req.id;
+        if method::reads_files(&req.method) && !channel::is_sandboxed() {
+            return Err(RpcError::new(
+                "SandboxError",
+                format!("{} runs only in a sandboxed file job", req.method),
+            )
+            .with_code("sandboxRequired")
+            .into());
+        }
         match req.method.as_str() {
             method::INIT => {
                 let started = std::time::Instant::now();
@@ -298,6 +306,18 @@ impl Worker {
                 KernelContext::send_test_messages(count as usize);
                 Ok((Value::Boolean(true), vec![]))
             }
+            method::SHAPE_READ_PROBE => {
+                let blob = arg_index(req.args.first(), incoming, 0)?;
+                let kernel = KernelContext::new();
+                let failed =
+                    |e: craft_kernel::KernelError| RpcError::new("KernelError", e.to_string());
+                let shape = kernel
+                    .shape_from_bytes(incoming[blob].data)
+                    .map_err(failed)?;
+                // Written back, so that any difference in what was read shows.
+                let read = kernel.shape_to_bytes(&shape).map_err(failed)?;
+                Ok((Value::Binary(read), vec![]))
+            }
             method::IGES_READ_PROBE => {
                 let blob = arg_index(req.args.first(), incoming, 0)?;
                 Ok((iges_read_probe(incoming[blob].data)?, vec![]))
@@ -492,7 +512,10 @@ fn write_to_stdout_in_every_way(count: usize) {
 
 /// OCCT's IGES reader takes only a file name, so the bytes go through a temporary file.
 fn iges_read_probe(bytes: &[u8]) -> Result<Value, RpcError> {
-    let path = std::env::temp_dir().join(format!("craft-iges-{}.igs", std::process::id()));
+    // No other folder will do: the usual temporary one is shared by all file jobs (ADR 1002).
+    let folder = std::env::var_os(craft_protocol::rpc::JOB_FOLDER)
+        .ok_or_else(|| RpcError::new("SandboxError", "this worker has no folder of its own"))?;
+    let path = std::path::Path::new(&folder).join("input.igs");
     std::fs::write(&path, bytes).map_err(|e| RpcError::crash(e.to_string()))?;
     let read = KernelContext::read_iges_file(&path.to_string_lossy());
     let _ = std::fs::remove_file(&path);

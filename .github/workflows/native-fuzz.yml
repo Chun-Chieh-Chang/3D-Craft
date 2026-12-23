@@ -3,9 +3,10 @@
 # Linux only: CraftFrame decoding is pure Rust, and libFuzzer needs the AddressSanitizer runtime,
 # which the Windows runners' MSVC toolchain does not ship by default. The same property runs on
 # every `cargo test` in crates/craft-protocol/tests/frame_mutation.rs, on all platforms.
-# BinTools (OCCT) is not fuzzed here: the prebuilt OCCT is not instrumented, so libFuzzer would
-# see no coverage and AddressSanitizer no memory errors inside it (decision 2026-12-22; the risk is
-# tracked as the roadmap §M2 todo "BinTools 隔離" instead).
+# The OCCT readers are not given to libFuzzer: the prebuilt OCCT is not instrumented, so it would
+# see no coverage and AddressSanitizer no memory errors inside it. `file-jobs` reads randomly damaged
+# IGES and BinTools files in real sandboxed jobs instead. It proves that the host and the resident
+# worker survive, not that OCCT is safe (the roadmap §M2 todo "BinTools 隔離" stays open).
 name: Native fuzz
 
 on:
@@ -56,4 +57,42 @@ jobs:
         with:
           name: craft-frame-decode-artifacts
           path: native/fuzz/artifacts
+          if-no-files-found: ignore
+
+  file-jobs:
+    if: github.event_name != 'push'
+    runs-on: windows-latest
+    # As in Native CI: without a cached SDK, OCCT is built from source first.
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '26'
+      - name: Prepare Rust
+        run: |
+          rustup toolchain install stable --profile minimal
+          rustup default stable
+      - name: Restore cached pinned OCCT SDK
+        uses: actions/cache/restore@v4
+        with:
+          path: native/.deps
+          key: occt-deps-${{ runner.os }}-${{ hashFiles('native/deps/deps-lock.json', 'native/deps/build-occt.cmake', 'scripts/setup-native-deps.mjs') }}
+      - name: Provision pinned native deps (OCCT 8.0.1 + oneTBB)
+        env:
+          OCCT_PREBUILT_URL: ${{ vars.OCCT_PREBUILT_URL }}
+        run: node scripts/setup-native-deps.mjs
+      - name: Build the worker
+        run: cargo build --manifest-path native/Cargo.toml -p craft-worker
+      - name: Read 2000 damaged files per format, other ones every day
+        env:
+          CRAFT_FUZZ_COUNT: 2000
+          CRAFT_FUZZ_SEED: ${{ github.run_number }}
+        run: cargo test --manifest-path native/Cargo.toml -p craft-host --test file_fuzz -- --nocapture
+      - name: Keep the files that ended a worker
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: file-jobs-artifacts
+          path: native/target/file-fuzz
           if-no-files-found: ignore

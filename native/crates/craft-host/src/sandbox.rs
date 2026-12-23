@@ -26,6 +26,8 @@ use std::path::{Path, PathBuf};
 use std::process::ExitStatus;
 use std::sync::{Mutex, OnceLock};
 
+use crate::job_folder::JobFolder;
+
 /// Name of the AppContainer profile. One profile for every file-reading job: the profile carries
 /// no state, and a fixed name keeps the ACEs added by [`grant_worker_files`] valid across runs.
 pub const CONTAINER_NAME: &str = "3DCraft.FileReader";
@@ -194,6 +196,8 @@ pub struct RawProcess {
     process: Handle,
     pid: u32,
     reaped: Option<ExitStatus>,
+    /// Removed as soon as the process has ended.
+    folder: Option<JobFolder>,
 }
 
 // The handle is an owned kernel handle; every use goes through `&mut self` behind the caller's
@@ -248,6 +252,7 @@ impl RawProcess {
                 }
                 let status = ExitStatus::from_raw(code);
                 self.reaped = Some(status);
+                self.folder = None;
                 Ok(Some(status))
             }
             WAIT_TIMEOUT => Ok(None),
@@ -258,6 +263,9 @@ impl RawProcess {
 
 impl Drop for RawProcess {
     fn drop(&mut self) {
+        // The folder can only be removed once the process no longer uses it.
+        let _ = self.kill();
+        let _ = self.wait_ms(5000);
         unsafe { CloseHandle(self.process) };
     }
 }
@@ -302,13 +310,13 @@ impl Drop for Suspended {
 }
 
 /// Create `exe` suspended inside the AppContainer, with only its stdin and stdout pipes inherited.
-pub fn spawn_suspended(exe: &Path) -> io::Result<Suspended> {
-    spawn_suspended_with_args(exe, "")
+pub fn spawn_suspended(exe: &Path, folder: JobFolder) -> io::Result<Suspended> {
+    spawn_suspended_with_args(exe, "", folder)
 }
 
 /// As [`spawn_suspended`], appending `args` (already quoted) to the command line. Only the tests
 /// need arguments: they run their own executable in the container.
-fn spawn_suspended_with_args(exe: &Path, args: &str) -> io::Result<Suspended> {
+fn spawn_suspended_with_args(exe: &Path, args: &str, folder: JobFolder) -> io::Result<Suspended> {
     let sid = container_sid()?;
     grant_worker_files(exe)?;
 
@@ -363,10 +371,16 @@ fn spawn_suspended_with_args(exe: &Path, args: &str) -> io::Result<Suspended> {
         close_all();
         return Err(e);
     }
+    // No capability that Windows knows; this one only opens the job's own folder.
+    const SE_GROUP_ENABLED: u32 = 4;
+    let mut capability = SidAndAttributes {
+        sid: folder.capability(),
+        attributes: SE_GROUP_ENABLED,
+    };
     let mut capabilities = SecurityCapabilities {
         app_container_sid: sid,
-        capabilities: std::ptr::null_mut(),
-        capability_count: 0,
+        capabilities: &mut capability,
+        capability_count: 1,
         reserved: 0,
     };
     let inherit_all = [child_in, child_out, errors.map_or(0, |(_, w)| w)];
@@ -401,6 +415,7 @@ fn spawn_suspended_with_args(exe: &Path, args: &str) -> io::Result<Suspended> {
     const STARTF_USESTDHANDLES: u32 = 0x100;
     const CREATE_SUSPENDED: u32 = 0x4;
     const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+    const CREATE_UNICODE_ENVIRONMENT: u32 = 0x0400;
     const EXTENDED_STARTUPINFO_PRESENT: u32 = 0x0008_0000;
     let mut startup: StartupInfoEx = unsafe { std::mem::zeroed() };
     startup.startup.cb = std::mem::size_of::<StartupInfoEx>() as u32;
@@ -413,6 +428,7 @@ fn spawn_suspended_with_args(exe: &Path, args: &str) -> io::Result<Suspended> {
     let application = wide(exe.as_os_str());
     // CreateProcessW may write into the command line, so it gets its own buffer.
     let mut command_line = wide(OsStr::new(&format!("\"{}\" {args}", exe.display())));
+    let mut environment = environment(folder.path());
     let mut info: ProcessInformation = unsafe { std::mem::zeroed() };
     let created = unsafe {
         CreateProcessW(
@@ -421,8 +437,11 @@ fn spawn_suspended_with_args(exe: &Path, args: &str) -> io::Result<Suspended> {
             std::ptr::null_mut(),
             std::ptr::null_mut(),
             1,
-            CREATE_SUSPENDED | CREATE_NO_WINDOW | EXTENDED_STARTUPINFO_PRESENT,
-            std::ptr::null_mut(),
+            CREATE_SUSPENDED
+                | CREATE_NO_WINDOW
+                | CREATE_UNICODE_ENVIRONMENT
+                | EXTENDED_STARTUPINFO_PRESENT,
+            environment.as_mut_ptr().cast(),
             std::ptr::null(),
             &mut startup.startup,
             &mut info,
@@ -464,11 +483,31 @@ fn spawn_suspended_with_args(exe: &Path, args: &str) -> io::Result<Suspended> {
             process: info.process,
             pid: info.process_id,
             reaped: None,
+            folder: Some(folder),
         },
         thread: info.thread,
         stdin: unsafe { File::from_raw_handle(host_in as *mut c_void) },
         stdout: unsafe { File::from_raw_handle(host_out as *mut c_void) },
     })
+}
+
+/// The job's environment: only what Windows and the DLL search need, because the user's variables may
+/// hold secrets, and the job's folder. That has a name of its own: Windows sets TEMP to the folder that
+/// all processes of the container share, whatever is given here, and needs LOCALAPPDATA for it.
+fn environment(folder: &Path) -> Vec<u16> {
+    let mut block: Vec<u16> = Vec::new();
+    let mut add = |name: &str, value: &OsStr| {
+        block.extend(name.encode_utf16().chain([u16::from(b'=')]));
+        block.extend(value.encode_wide().chain([0]));
+    };
+    for name in ["LOCALAPPDATA", "PATH", "SystemDrive", "SystemRoot"] {
+        if let Some(value) = std::env::var_os(name) {
+            add(name, &value);
+        }
+    }
+    add(craft_protocol::rpc::JOB_FOLDER, folder.as_os_str());
+    block.push(0);
+    block
 }
 
 /// An anonymous pipe as `(read, write)`. `child_reads` says which end the child inherits; only
@@ -539,9 +578,15 @@ fn win32(code: u32, what: String) -> io::Error {
 #[repr(C)]
 struct SecurityCapabilities {
     app_container_sid: Psid,
-    capabilities: *mut c_void,
+    capabilities: *mut SidAndAttributes,
     capability_count: u32,
     reserved: u32,
+}
+
+#[repr(C)]
+struct SidAndAttributes {
+    sid: Psid,
+    attributes: u32,
 }
 
 #[repr(C)]
@@ -698,21 +743,29 @@ mod tests {
     use std::net::TcpListener;
     use std::time::Duration;
 
-    /// Run inside the container by [`the_container_reads_no_user_file_and_reaches_no_network`];
-    /// does nothing when run normally (no request on stdin).
+    /// Run inside the container by [`the_container_reaches_only_its_own_folder`];
+    /// does nothing when run normally.
     #[test]
     fn child_probe() {
-        if std::env::var_os("CRAFT_SANDBOX_CHILD").is_none() {
+        if !process_in_app_container(std::process::id()).expect("own token") {
             return;
         }
         let mut line = String::new();
         std::io::stdin().read_line(&mut line).expect("request line");
-        let mut parts = line.trim_end().splitn(2, '|');
+        let mut parts = line.trim_end().splitn(3, '|');
         let port: u16 = parts.next().unwrap().parse().unwrap();
         let secret = PathBuf::from(parts.next().unwrap());
-        let read = match std::fs::read(&secret) {
+        let other_job = PathBuf::from(parts.next().unwrap());
+        let read = |path: &Path| match std::fs::read(path) {
             Ok(_) => "ok".to_owned(),
             Err(e) => format!("denied {:?}", e.kind()),
+        };
+        let own = std::env::var_os(craft_protocol::rpc::JOB_FOLDER).expect("a folder");
+        let own = Path::new(&own).join("own.txt");
+        let own = std::fs::write(&own, b"x").map_or_else(|e| e.to_string(), |()| read(&own));
+        let program = match start_a_program() {
+            Ok(()) => "ok".to_owned(),
+            Err(e) => format!("denied {:?}", e.raw_os_error()),
         };
         let write_target = secret.with_extension("written");
         let write = match std::fs::write(&write_target, b"x") {
@@ -728,13 +781,28 @@ mod tests {
             .map(|b| b.to_string())
             .unwrap_or_else(|e| format!("error {e}"));
         println!("SANDBOX appcontainer={me}");
-        println!("SANDBOX read={read}");
+        println!("SANDBOX read={}", read(&secret));
         println!("SANDBOX write={write}");
         println!("SANDBOX net={net}");
+        println!("SANDBOX own={own}");
+        println!("SANDBOX other={}", read(&other_job));
+        println!("SANDBOX program={program}");
+        println!("SANDBOX user={:?}", std::env::var_os("USERPROFILE"));
+    }
+
+    fn start_a_program() -> io::Result<()> {
+        use std::process::{Command, Stdio};
+        Command::new(std::env::current_exe()?)
+            .arg("--list")
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .output()
+            .map(|_| ())
     }
 
     #[test]
-    fn the_container_reads_no_user_file_and_reaches_no_network() {
+    fn the_container_reaches_only_its_own_folder() {
         let secret =
             std::env::temp_dir().join(format!("craft-sandbox-secret-{}.txt", std::process::id()));
         std::fs::write(&secret, b"the user's file").expect("write the secret");
@@ -750,14 +818,32 @@ mod tests {
         while listener.accept().is_ok() {}
 
         let exe = std::env::current_exe().expect("test exe");
-        std::env::set_var("CRAFT_SANDBOX_CHILD", "1");
+        start_a_program().expect("the host can start one");
+        let root = std::env::temp_dir().join(format!("craft-folders-{}", std::process::id()));
+        let folder = JobFolder::create(&root).expect("folder");
+        let own_path = folder.path().to_owned();
+        let other_job = JobFolder::create(&root).expect("another job's folder");
+        let other_file = other_job.path().join("part.igs");
+        std::fs::write(&other_file, b"another job's file").expect("write as the user");
         let suspended = spawn_suspended_with_args(
             &exe,
             "--exact sandbox::tests::child_probe --nocapture --test-threads=1",
-        );
-        std::env::remove_var("CRAFT_SANDBOX_CHILD");
-        let (mut process, mut stdin, stdout) = suspended.expect("spawn in the container").resume();
-        writeln!(stdin, "{port}|{}", secret.display()).expect("send the request");
+            folder,
+        )
+        .expect("spawn in the container");
+        let limits = crate::job_object::LimitedJob::for_one_process(1 << 30).expect("job");
+        limits
+            .assign_handle(suspended.process.handle())
+            .expect("assign");
+        let (mut process, mut stdin, stdout) = suspended.resume();
+        assert!(own_path.exists());
+        writeln!(
+            stdin,
+            "{port}|{}|{}",
+            secret.display(),
+            other_file.display()
+        )
+        .expect("send the request");
         drop(stdin);
         let mut report = String::new();
         BufReader::new(stdout)
@@ -772,11 +858,20 @@ mod tests {
         let _ = std::fs::remove_file(&secret);
         let _ = std::fs::remove_file(secret.with_extension("written"));
         assert!(status.success(), "child failed: {status:?}\n{report}");
-        assert_eq!(lines.len(), 4, "no report from the child:\n{report}");
+        assert_eq!(lines.len(), 8, "no report from the child:\n{report}");
         assert_eq!(lines[0], "appcontainer=true", "{report}");
         assert!(lines[1].starts_with("read=denied"), "{report}");
         assert!(lines[2].starts_with("write=denied"), "{report}");
         assert!(lines[3].starts_with("net=denied"), "{report}");
+        assert_eq!(lines[4], "own=ok", "{report}");
+        assert_eq!(lines[5], "other=denied PermissionDenied", "{report}");
+        // ERROR_NOT_ENOUGH_QUOTA: the limit on processes, not something the test program lacks.
+        assert_eq!(lines[6], "program=denied Some(1816)", "{report}");
+        assert_eq!(lines[7], "user=None", "no variables of the user: {report}");
+        println!("{}", lines.join("; "));
+        assert!(!own_path.exists(), "removed once the process has ended");
+        drop(other_job);
+        std::fs::remove_dir(&root).expect("nothing is left");
     }
 
     #[test]

@@ -2,6 +2,7 @@
 //! (roadmap §1.1 / §2.3). Kept free of the OCCT dependency so the host never loads the geometry
 //! kernel into the UI process.
 
+mod job_folder;
 mod job_object;
 pub mod pipe_shm;
 mod power;

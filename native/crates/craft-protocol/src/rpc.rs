@@ -133,8 +133,16 @@ pub struct RpcProgress {
     pub label: Option<String>,
 }
 
+/// Environment variable with the only folder a file-reading job may use (ADR 1002).
+pub const JOB_FOLDER: &str = "CRAFT_JOB_FOLDER";
+
 /// The first methods routed to the native worker in M1 (dual-write sync mode, roadmap §3).
 pub mod method {
+    /// Methods that hand a file to an OCCT reader. A worker outside the sandbox refuses them (ADR 1002).
+    pub fn reads_files(name: &str) -> bool {
+        matches!(name, IGES_READ_PROBE | SHAPE_READ_PROBE)
+    }
+
     pub const INIT: &str = "init";
     pub const SET_LOCALE: &str = "setLocale";
     pub const SET_BLOBS: &str = "setBlobs";
@@ -167,6 +175,8 @@ pub mod method {
     pub const STDOUT_PROBE: &str = "stdoutProbe";
     /// Sends `count` messages through OCCT's messenger, info, warning, alarm and fail in turn (test).
     pub const MESSAGE_PROBE: &str = "messageProbe";
+    /// Reads the `BinTools` shape in blob 0 and writes it back (file fuzz test).
+    pub const SHAPE_READ_PROBE: &str = "shapeReadProbe";
     /// Reads the IGES file in blob 0 with OCCT's reader and counts what it found (message test).
     pub const IGES_READ_PROBE: &str = "igesReadProbe";
     /// Host → worker only: map the page's shared buffers, `[request, reply, capacity, epoch]` with

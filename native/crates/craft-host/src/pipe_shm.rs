@@ -94,9 +94,10 @@ pub struct WorkerChannel {
     pid: u32,
     stdin: Option<Box<dyn Write + Send>>,
     stdout: BufReader<Box<dyn Read + Send>>,
-    /// The sandboxed worker's own job (memory cap). Dropped with the channel, which kills the
+    /// The sandboxed worker's own job (memory cap, no other processes). Dropped with the channel, which kills the
     /// worker if it is still running.
-    _limits: Option<crate::job_object::LimitedJob>,
+    #[cfg_attr(not(windows), allow(dead_code))]
+    limits: Option<crate::job_object::LimitedJob>,
     next_id: u64,
     /// Monotonic id for logs and hot-swap bookkeeping.
     pub generation: u64,
@@ -131,32 +132,35 @@ impl WorkerChannel {
             pid,
             stdin: Some(Box::new(stdin)),
             stdout: BufReader::new(Box::new(stdout)),
-            _limits: None,
+            limits: None,
             next_id: 0,
             generation,
         })
     }
 
     /// Spawn the worker inside the AppContainer for untrusted files (ADR 1002): it reads nothing
-    /// but its own executable and DLLs, has no network, and is killed if it commits more than
-    /// `process_memory` bytes. It joins `host_job` (dies with the host) before it runs.
+    /// but its own executable and DLLs, has no network, starts no process, and is refused more than
+    /// `process_memory` bytes. Its temporary files go to a folder under `folder_root` that no other
+    /// job can open and that is removed when it ends. It joins `host_job` (dies with the host) before it runs.
     #[cfg(windows)]
     pub fn spawn_sandboxed(
         exe: &std::path::Path,
         generation: u64,
         host_job: &crate::job_object::JobGuard,
         process_memory: usize,
+        folder_root: &std::path::Path,
     ) -> io::Result<Self> {
+        let folder = crate::job_folder::JobFolder::create(folder_root)?;
         let suspended = {
             let _guard = SPAWN_LOCK
                 .lock()
                 .map_err(|_| io::Error::other("spawn lock poisoned"))?;
-            crate::sandbox::spawn_suspended(exe)?
+            crate::sandbox::spawn_suspended(exe, folder)?
         };
         // Order matters: the host job first, then the worker's own job nests inside it.
         let process = suspended.process.handle();
         host_job.assign_handle(process)?;
-        let limits = crate::job_object::LimitedJob::with_process_memory(process_memory)?;
+        let limits = crate::job_object::LimitedJob::for_one_process(process_memory)?;
         limits.assign_handle(process)?;
         let (process, stdin, stdout) = suspended.resume();
         let pid = process.id();
@@ -165,7 +169,7 @@ impl WorkerChannel {
             pid,
             stdin: Some(Box::new(stdin)),
             stdout: BufReader::new(Box::new(stdout)),
-            _limits: Some(limits),
+            limits: Some(limits),
             next_id: 0,
             generation,
         })
@@ -177,6 +181,7 @@ impl WorkerChannel {
         _generation: u64,
         _host_job: &crate::job_object::JobGuard,
         _process_memory: usize,
+        _folder_root: &std::path::Path,
     ) -> io::Result<Self> {
         Err(io::Error::new(
             io::ErrorKind::Unsupported,
@@ -186,6 +191,17 @@ impl WorkerChannel {
 
     pub fn pid(&self) -> u32 {
         self.pid
+    }
+
+    /// Whether this worker was refused memory by its own cap since the last time this was asked.
+    pub fn take_memory_refusal(&self) -> bool {
+        #[cfg(windows)]
+        return self
+            .limits
+            .as_ref()
+            .is_some_and(|l| l.take_memory_refusal());
+        #[cfg(not(windows))]
+        false
     }
 
     /// A cloneable handle that can kill this worker from another thread.

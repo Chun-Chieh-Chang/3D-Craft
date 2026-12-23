@@ -20,7 +20,7 @@ impl JobGuard {
     pub fn install() -> io::Result<Self> {
         #[cfg(windows)]
         {
-            let handle = create_job(JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE, 0)?;
+            let handle = create_job(JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE, 0, 0)?;
             Ok(Self { handle })
         }
         #[cfg(not(windows))]
@@ -68,18 +68,64 @@ impl JobGuard {
 pub struct LimitedJob {
     #[cfg(windows)]
     handle: isize,
+    /// Completion port on which Windows reports what happens in the job.
+    #[cfg(windows)]
+    port: isize,
 }
 
 impl LimitedJob {
-    /// A job whose processes are killed when they commit more than `process_memory` bytes.
+    /// A job for one process that may start no other, and is refused more than `process_memory`
+    /// bytes.
     #[cfg(windows)]
-    pub fn with_process_memory(process_memory: usize) -> io::Result<Self> {
+    pub fn for_one_process(process_memory: usize) -> io::Result<Self> {
+        const JOB_OBJECT_LIMIT_ACTIVE_PROCESS: u32 = 0x0000_0008;
         const JOB_OBJECT_LIMIT_PROCESS_MEMORY: u32 = 0x0000_0100;
+        const JOBOBJECT_ASSOCIATE_COMPLETION_PORT_INFORMATION: u32 = 7;
+        const INVALID_HANDLE_VALUE: isize = -1;
         let handle = create_job(
-            JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE | JOB_OBJECT_LIMIT_PROCESS_MEMORY,
+            JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE
+                | JOB_OBJECT_LIMIT_ACTIVE_PROCESS
+                | JOB_OBJECT_LIMIT_PROCESS_MEMORY,
+            1,
             process_memory,
         )?;
-        Ok(Self { handle })
+        let mut job = Self { handle, port: 0 };
+        // SAFETY: plain calls; `association` is the documented pair of key and port.
+        unsafe {
+            job.port = CreateIoCompletionPort(INVALID_HANDLE_VALUE, 0, 0, 1);
+            if job.port == 0 {
+                return Err(io::Error::last_os_error());
+            }
+            let mut association = [0isize, job.port];
+            if SetInformationJobObject(
+                handle,
+                JOBOBJECT_ASSOCIATE_COMPLETION_PORT_INFORMATION,
+                association.as_mut_ptr().cast(),
+                std::mem::size_of_val(&association) as u32,
+            ) == 0
+            {
+                return Err(io::Error::last_os_error());
+            }
+        }
+        Ok(job)
+    }
+
+    /// Whether the process was refused memory since the last time this was asked.
+    #[cfg(windows)]
+    pub fn take_memory_refusal(&self) -> bool {
+        const JOB_OBJECT_MSG_PROCESS_MEMORY_LIMIT: u32 = 9;
+        let mut refused = false;
+        loop {
+            let (mut message, mut key, mut detail) = (0u32, 0usize, std::ptr::null_mut());
+            // SAFETY: the port is open and the out-pointers are live locals.
+            if unsafe {
+                GetQueuedCompletionStatus(self.port, &mut message, &mut key, &mut detail, 0)
+            } == 0
+            {
+                return refused;
+            }
+            refused |= message == JOB_OBJECT_MSG_PROCESS_MEMORY_LIMIT;
+        }
     }
 
     #[cfg(windows)]
@@ -93,6 +139,9 @@ impl Drop for LimitedJob {
         #[cfg(windows)]
         unsafe {
             CloseHandle(self.handle);
+            if self.port != 0 {
+                CloseHandle(self.port);
+            }
         }
     }
 }
@@ -109,9 +158,10 @@ fn assign(job: isize, process: isize) -> io::Result<()> {
 }
 
 /// Create a job with the given extended limit flags (KILL_ON_JOB_CLOSE is only accepted there,
-/// not in the basic flags) and per-process memory limit (0 = none).
+/// not in the basic flags), number of processes and per-process memory limit; the last two count
+/// only with their flags.
 #[cfg(windows)]
-fn create_job(limit_flags: u32, process_memory: usize) -> io::Result<isize> {
+fn create_job(limit_flags: u32, processes: u32, process_memory: usize) -> io::Result<isize> {
     #[repr(C)]
     #[derive(Default)]
     struct BasicLimits {
@@ -153,6 +203,7 @@ fn create_job(limit_flags: u32, process_memory: usize) -> io::Result<isize> {
         }
         let mut info = ExtendedLimits::default();
         info.basic.limit_flags = limit_flags;
+        info.basic.active_process_limit = processes;
         info.process_memory_limit = process_memory;
         let ok = SetInformationJobObject(
             handle,
@@ -228,6 +279,14 @@ unsafe fn libc_prctl(
 
 #[cfg(windows)]
 unsafe extern "system" {
+    fn CreateIoCompletionPort(file: isize, existing: isize, key: usize, threads: u32) -> isize;
+    fn GetQueuedCompletionStatus(
+        port: isize,
+        message: *mut u32,
+        key: *mut usize,
+        detail: *mut *mut std::ffi::c_void,
+        milliseconds: u32,
+    ) -> i32;
     fn CreateJobObjectW(attributes: *mut std::ffi::c_void, name: *const u16) -> isize;
     fn SetInformationJobObject(
         job: isize,

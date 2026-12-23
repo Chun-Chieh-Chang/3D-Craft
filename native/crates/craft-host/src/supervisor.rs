@@ -206,6 +206,8 @@ struct Shared {
     /// Per-process memory cap of file-reading jobs; [`FILE_JOB_MEMORY_LIMIT`] unless a test lowers
     /// it so the cap can really be hit.
     file_job_memory: AtomicUsize,
+    /// Where file-reading jobs get their private folders; the default unless a test changes it.
+    file_job_folders: Mutex<PathBuf>,
     _job: JobGuard,
 }
 
@@ -234,7 +236,7 @@ pub enum JobKind {
     Compute,
 }
 
-/// Memory a file-reading job may commit before Windows kills it (裁決 2026-12-22: 4 GiB, no CPU
+/// Memory a file-reading job may commit; one that is refused more is ended by the host (裁決 2026-12-22: 4 GiB, no CPU
 /// limit; the host's cancel and timeout already stop a job that spins).
 pub const FILE_JOB_MEMORY_LIMIT: usize = 4 << 30;
 
@@ -257,6 +259,12 @@ impl Supervisor {
         swap_budget: u32,
     ) -> io::Result<Self> {
         let job = JobGuard::install()?;
+        #[cfg(windows)]
+        let file_job_folders = crate::job_folder::default_root();
+        #[cfg(windows)]
+        crate::job_folder::remove_abandoned(&file_job_folders);
+        #[cfg(not(windows))]
+        let file_job_folders = PathBuf::new(); // no file jobs there
         Ok(Self {
             shared: Arc::new(Shared {
                 worker_exe,
@@ -278,6 +286,7 @@ impl Supervisor {
                 buffers: Mutex::new(None),
                 exchange: Mutex::new(()),
                 file_job_memory: AtomicUsize::new(FILE_JOB_MEMORY_LIMIT),
+                file_job_folders: Mutex::new(file_job_folders),
                 _job: job,
             }),
         })
@@ -360,13 +369,26 @@ impl Supervisor {
         self.shared.cancel_active()
     }
 
-    /// Spawn an ephemeral worker for a one-shot job. Returns a job handle for spawn/cancel.
     /// Change the memory cap of file-reading jobs spawned from now on (tests use a small value to
     /// hit it for real; the product keeps [`FILE_JOB_MEMORY_LIMIT`]).
     pub fn set_file_job_memory_limit(&self, bytes: usize) {
         self.shared.file_job_memory.store(bytes, Ordering::SeqCst);
     }
 
+    /// Change where file-reading jobs spawned from now on get their private folders (tests, so that
+    /// they can count them). Also removes what a killed host left there.
+    pub fn set_file_job_folders(&self, root: PathBuf) -> io::Result<()> {
+        #[cfg(windows)]
+        crate::job_folder::remove_abandoned(&root);
+        *self
+            .shared
+            .file_job_folders
+            .lock()
+            .map_err(|_| io::Error::other("folder lock poisoned"))? = root;
+        Ok(())
+    }
+
+    /// Spawn an ephemeral worker for a one-shot job. Returns a job handle for spawn/cancel.
     pub fn spawn_job(&self, kind: JobKind) -> io::Result<u64> {
         self.shared.spawn_job(kind)
     }
@@ -663,6 +685,11 @@ impl Shared {
                 generation,
                 &self._job,
                 self.file_job_memory.load(Ordering::SeqCst),
+                &self
+                    .file_job_folders
+                    .lock()
+                    .map_err(|_| io::Error::other("folder lock poisoned"))?
+                    .clone(),
             )?,
         };
         let killer = channel.killer();
@@ -1152,9 +1179,16 @@ impl Shared {
         };
         // The state lock is not held across the call, so the resident worker and `cancel_job`
         // keep working while this job runs.
-        match slot.call(method_name, args, blobs, on_progress) {
-            Ok(outcome) => Ok(reply_from_outcome(outcome)),
-            Err(e) => {
+        let outcome = slot.call(method_name, args, blobs, on_progress);
+        // Asked after every call, so that a refusal is never blamed for a later failure.
+        let refused_memory = slot
+            .channel
+            .lock()
+            .is_ok_and(|channel| channel.take_memory_refusal());
+        match outcome {
+            // A worker that was refused memory may still answer, with an error; it ends as well.
+            Ok(outcome) if outcome.ok() || !refused_memory => Ok(reply_from_outcome(outcome)),
+            failed => {
                 let cancelled = slot.cancelled.load(Ordering::SeqCst);
                 {
                     let mut state = self.lock_state()?;
@@ -1170,8 +1204,11 @@ impl Shared {
                 slot.kill_now();
                 let err = if cancelled {
                     RpcError::job_stopped("cancelled")
+                } else if refused_memory {
+                    RpcError::job_stopped("crashed").with_params(rmpv::Value::from("memoryLimit"))
                 } else {
-                    RpcError::job_stopped("crashed").with_params(rmpv::Value::from(e.to_string()))
+                    let why = failed.err().map_or_else(String::new, |e| e.to_string());
+                    RpcError::job_stopped("crashed").with_params(rmpv::Value::from(why))
                 };
                 Ok(RoutedReply::error(RpcResponse::err(0, err)))
             }

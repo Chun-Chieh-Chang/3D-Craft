@@ -7,7 +7,7 @@
  *   node scripts/verify-shared-buffers.mjs [--exe <desktop.exe>] [--n 200] [--port 9445] [--out out/shared-buffers.json]
  */
 import { execFileSync, spawn } from 'node:child_process';
-import { mkdirSync, writeFileSync } from 'node:fs';
+import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { cpus } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -28,7 +28,7 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 /** Runs in the page after every load. */
 async function installProbe() {
   const { EngineTransport } = await import('/src/worker/transport.ts');
-  const { encodeFrame, blobRef } = await import('/src/worker/frame.ts');
+  const { decodeFrame, encodeFrame, blobRef } = await import('/src/worker/frame.ts');
   const make = () => new EngineTransport({ wasm: async () => undefined, native: true });
   const transport = new EngineTransport({ wasm: async () => undefined, native: true });
   const commands = {};
@@ -96,6 +96,16 @@ async function installProbe() {
     },
     /** Call a method that is expected to fail; returns the error's name and code. */
     fails: (method, ...a) => transport.callNative(method, a).then(() => { throw new Error(`${method} succeeded`); }, (e) => `${e.name}:${e.code ?? ''}`),
+    /** A sandboxed job reads a file, which the resident worker refuses. */
+    job: async (text) => {
+      const invoke = window.__TAURI_INTERNALS__.invoke;
+      const job = await invoke('craft_job_spawn', { kind: 'readsFiles' });
+      const frame = encodeFrame({ id: 5, method: 'igesReadProbe', args: [blobRef(0)] }, [{ dtype: 0, bytes: new TextEncoder().encode(text) }], 0);
+      const reply = await invoke('craft_job_call', frame, { headers: { 'craft-job': String(job) } });
+      await invoke('craft_job_cancel', { job });
+      const { metadata } = decodeFrame(new Uint8Array(reply));
+      return metadata.error ?? metadata.result;
+    },
     call: (method, ...a) => transport.callNative(method, a).then((r) => r.result),
     cancelDuringSpin: async () => {
       const spin = globalThis.probe.fails('spinProbe', 20_000);
@@ -297,6 +307,9 @@ try {
   await evaluate(`probe.call('stdoutProbe', ${MIB})`);
   await activeAfter('output');
   check('output of the worker does not reach its replies', true, {});
+  const faces = await evaluate(`probe.job(${JSON.stringify(readFileSync(join(ROOT, 'native/crates/craft-host/tests/fixtures/damaged-box.igs'), 'utf8'))})`);
+  const refused = await evaluate("probe.fails('igesReadProbe')");
+  check('a sandboxed job reads a file, the resident worker refuses', faces?.faces === 5 && refused === 'SandboxError:sandboxRequired', { faces, refused });
   check('crash', (await evaluate("probe.fails('crashProbe')")) === 'KernelCrash:', {});
   await activeAfter('crash');
   check('cancel', (await evaluate('probe.cancelDuringSpin()')) === 'KernelCrash:cancelled', {});
@@ -314,18 +327,25 @@ try {
 
   await sleep(1500);
   const loaded = processes();
+  const bootCalls = [];
   for (let i = 0; i < 10; i++) {
     await send('Page.reload');
     origin = await ready(origin);
+    // The page's own small calls at startup use craft_invoke (native routing is on), so count what these two add.
+    const count = 'new Promise((r) => setTimeout(() => r({ ...probe.commands }), 100))'; // the observer reports a little later
+    const before = await evaluate(count);
     await evaluate('probe.large(2)');
-    const commands = await evaluate('({ ...probe.commands })');
-    if (commands.craft_invoke) throw new Error(`reload ${i + 1} fell back to craft_invoke`);
+    const after = await evaluate(count);
+    const added = (name) => (after[name] ?? 0) - (before[name] ?? 0);
+    const refused = consoleErrors.filter((t) => /using the ordinary path/.test(t));
+    if (added('craft_invoke_shared') !== 2 || refused.length) throw new Error(`reload ${i + 1} did not use the shared buffers: ${JSON.stringify({ before, after, refused })}`);
+    bootCalls.push([after.craft_invoke ?? 0, added('craft_invoke')]);
   }
   const reloaded = processes();
   // A leaked buffer would keep 32 MiB of address space mapped, a pair 64; a thread that ends meanwhile gives back about 2.
   const mapped = (a, b) => +((b.virtual - a.virtual) / MIB).toFixed(1);
   const kept = [mapped(loaded.host, reloaded.host), ...loaded.workers.map((w) => mapped(w, reloaded.workers.find((x) => x.pid === w.pid) ?? { virtual: Infinity }))];
-  check('10 reloads recover and release the old buffers', pairMiB.host > 48 && pairMiB.worker > 48 && kept.every((m) => m < 24), { onePairMiB: pairMiB, addressSpaceGrownMiB: kept, handles: [loaded.host.handles, reloaded.host.handles] });
+  check('10 reloads recover and release the old buffers', pairMiB.host > 48 && pairMiB.worker > 48 && kept.every((m) => m < 24), { onePairMiB: pairMiB, addressSpaceGrownMiB: kept, handles: [loaded.host.handles, reloaded.host.handles], craftInvokeTotalAndAdded: bootCalls });
   const warnings = consoleErrors.filter((t) => /craft|shared|native/i.test(t));
   check('no console errors from the exchange', warnings.length === 0, { warnings, otherConsoleMessages: consoleErrors.length - warnings.length });
 } catch (e) {

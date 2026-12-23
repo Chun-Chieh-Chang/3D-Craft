@@ -186,16 +186,21 @@ pub async fn craft_job_cancel(state: tauri::State<'_, CraftState>, job: u64) -> 
 
 /// Route a `CraftFrame` request to an ephemeral job worker (M2+ `JobApi`); returns the reply frame.
 /// Request blobs are forwarded to the job worker and progress frames go to `craft://progress`.
+/// The job comes in the `craft-job` header: a command with a binary body cannot have other arguments.
 #[tauri::command]
 pub async fn craft_job_call(
     app: tauri::AppHandle,
     state: tauri::State<'_, CraftState>,
-    job: u64,
     request: tauri::ipc::Request<'_>,
 ) -> Result<tauri::ipc::Response, String> {
     let tauri::ipc::InvokeBody::Raw(bytes) = request.body() else {
         return Err("TypeMismatchError: craft_job_call expects a binary CraftFrame body".into());
     };
+    let job = request
+        .headers()
+        .get("craft-job")
+        .and_then(|v| v.to_str().ok()?.parse::<u64>().ok())
+        .ok_or("TypeMismatchError: craft_job_call expects the job in the craft-job header")?;
     let bytes = bytes.clone();
     let supervisor = state.supervisor.clone();
     tauri::async_runtime::spawn_blocking(move || {

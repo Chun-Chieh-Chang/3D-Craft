@@ -36,12 +36,21 @@
      - 每晚 03:30 跑 600 秒；`craft-protocol` 或 fuzz 程式改動時，推送也會跑 60 秒。
      - 語料庫以快取累積，失敗的輸入會上傳為 artifact。
    - **同一個性質也進一般測試**（`craft-protocol/tests/frame_mutation.rs`）：在穩定版工具鏈上，用合法 frame 與它們的突變，每次 `cargo test` 都跑。
-   - **BinTools 不 fuzz**：預編譯的 OCCT 沒有插樁，libFuzzer 拿不到覆蓋率，ASan 也看不到 OCCT 內部的記憶體錯誤，只能抓到真的崩潰，容易被誤讀成「已 fuzz、安全」。它的風險改記為路線圖 §M2 的待辦「BinTools 隔離」。
+   - **BinTools 不交給 libFuzzer**：預編譯的 OCCT 沒有插樁，libFuzzer 拿不到覆蓋率，ASan 也看不到 OCCT 內部的記憶體錯誤，只能抓到真的崩潰，容易被誤讀成「已 fuzz、安全」。它的風險改記為路線圖 §M2 的待辦「BinTools 隔離」。
+   - **損壞檔案測試（2026-12-23 補，使用者同意移植）**：`craft-host/tests/file_fuzz.rs` 把隨機弄壞的 IGES 與 `BinTools` 交給真正的讀檔 job。一般測試每種格式 200 個；每晚 2000 個，種子每天不同（`native-fuzz.yml` 的 `file-jobs`）。它只證明**主程式與常駐 worker 不受影響**，不證明 OCCT 沒有記憶體錯誤，不得寫成「已 fuzz、安全」。
 
 8. **CI 首跑後的兩項修正**：
    - 在 CI 的 Windows Server 上，容器內的 worker 開不了 `NUL`，在 init 前以代碼 1 結束（本機 Windows 11 允許，所以本機三項 IGES／上限／取消測試都過）。ADR 1001 的輸出丟棄改為 worker 自己的管道加一個讀出丟棄的執行緒，不再依賴 `NUL`。
    - 為了查出這件事：worker 在 init 前結束時，啟動錯誤會附上它的結束代碼；設定 `CRAFT_WORKER_STDERR` 時（Native CI 有設），讀檔 job 的 stderr 會轉給 host。預設不轉。
    - **本機的隔離驗證比預期弱**：拿掉 `TKernel.dll` 上給容器的讀取權限，本機的讀檔 job 仍然載入得了它，所以本機證明不了「授權確實必要」。原因未查。CI 上的結果才是授權機制的真正驗證。
+
+9. **讀檔方法只在容器內執行（2026-12-23 補）**：worker 自己檢查 token；不在 AppContainer 內就以 `SandboxError`／`sandboxRequired` 拒絕 `method::reads_files` 列出的方法。所以誤把讀檔方法送到常駐 worker 或 `Compute` job 時會被拒絕，而不是以完整權限執行。**新增讀檔方法時必須列入 `reads_files`**。
+10. **`craft_job_call` 的 job 編號改放 `craft-job` 標頭（2026-12-23 補）**：Tauri 命令的內容是二進位時不能再帶具名參數，原本的 `job` 參數使頁面無法呼叫這個命令。
+11. **讀檔 job 的三項加強（2026-12-23，使用者同意）**：
+    - **不能啟動其他程式**：job 自己的 Job Object 限制為一個行程。只有容器時，它仍能再開一個同樣受限的行程（突變實測）。
+    - **專用資料夾**（`craft-host/src/job_folder.rs`）：每個 job 有一個隨機 capability SID，資料夾的 DACL 只給使用者與這個 SID，所以別的讀檔 job 打不開。路徑經 `CRAFT_JOB_FOLDER` 傳入；worker 沒收到就拒絕讀檔，不退回共用資料夾。行程結束後由主程式刪除；主程式被強制結束而留下的，下次啟動時清掉。這個 capability 對 Windows 沒有意義，不帶來其他權限。
+    - **回報記憶體超限**：超過上限時，`JobStopped` 的 `params` 是 `memoryLimit`，job 隨即結束，即使 worker 還能回覆錯誤。
+    - 環境變數改為只傳 `PATH`、`SystemRoot`、`SystemDrive`、`LOCALAPPDATA` 與上述路徑，因為使用者的變數可能含有密鑰。
 
 ## 3. 沒有採用的做法
 
@@ -81,7 +90,8 @@
 
 ## 6. 限制與待辦
 
-- **待辦「BinTools 隔離」**：常駐 worker 以完整權限解碼頁面送來的 BinTools，而且沒有 fuzz。要不要把它移進沙箱，要先量對 M1 延遲的影響再決定。
+- **待辦「BinTools 隔離」**（2026-12-23 更正）：常駐 worker 目前只**存放**頁面送來的位元組（`setBlobs`／`addBlob`），不解析。風險從 M2 的 `motionSweep`、M3 起第一個會解析 `BinTools` 的方法才開始；那時要決定它在沙箱內執行，或先量移進沙箱對延遲的影響。
+- **容器共用的暫存資料夾仍在**：所有讀檔 job 共用一個容器設定檔，Windows 也把 `TEMP` 指到那個共用資料夾。本專案的程式只寫專用資料夾，但第三方程式庫若自行使用 `TEMP`，檔案仍會落在共用處。
 - **`probeIges < 40 ms` 的空間變小**：這個目標包含啟動。降權後光啟動就用掉約 27～32 ms，留給解析的大約只剩 10 ms。開工 `probeIges` 時要先量，必要時讓讀檔 job 預熱（像常駐 worker 一樣先啟動備用的）。
 - **只驗證了 IGES 讀取**：STEP 讀檔器在容器內是否需要額外的資源檔還沒驗證，`readStepAssembly` 開工時要測。
 - **繼承競態只防到 `craft-host` 自己**：Tauri 行程裡其他會啟動子行程的程式碼不受 `SPAWN_LOCK` 約束。
