@@ -1,5 +1,13 @@
 # 3D-Craft 開發日誌 (DEV_LOG.md)
 
+## 2026-12-23 — 桌面版 worker 的 CSP（ADR 1007 §5）
+
+**做法**：`src/worker_csp.rs` 經 `on_web_resource_request` 在腳本回應加上政策；視窗改由 `setup` 建立（`"create": false`），因為只有 builder 有這個掛鉤。
+
+**結果**（正式模式殼層，連進六種 worker）：連到其他主機、外來腳本、Tauri IPC 全部被擋；`opfsWrite`、`meshPicks`、`pdf` 的 `eval` 被擋；`kernel` 讀組件 STEP、`probe` 讀 IGES、`job` 載入 OCCT 都正常；頁面探針 15 項重跑全過。
+
+**沒有做到的**：`kernel`、`job`、`probe` 仍可 `eval`。OCCT 的 embind 以 `new Function` 產生呼叫函式；對照實驗在嚴格政策的 worker 載入同一份 OCCT，得到 `EvalError`。若照頁面的政策一律套上，核心會整個載不起來。開發模式的 worker 沒有政策（腳本不經殼層）。
+
 ## 2026-12-23 — 桌面版命令權限與 CSP（ADR 1007）
 
 **裁決**（使用者）：照建議做——CSP 放行 jsdelivr（中文字型），同時加上命令權限清單；字型是否內建另議。

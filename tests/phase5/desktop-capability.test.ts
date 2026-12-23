@@ -1,4 +1,4 @@
-import { readFileSync } from 'node:fs';
+import { readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 
@@ -70,5 +70,26 @@ describe('desktop capability (ADR 1007)', () => {
       for (const v of Object.values(csp)) expect(v).not.toMatch(/'unsafe-eval'|(^|\s)(https?:\/\/)?\*|(^|\s)https?:(\s|$)/);
     }
     expect(conf.app.security.csp['connect-src']).not.toMatch(/127\.0\.0\.1|ws:/);
+  });
+
+  it('only the workers that load OCCT may evaluate text (ADR 1007 §5)', () => {
+    const rust = read('src/worker_csp.rs');
+    const listed = [...(/const EVAL_WORKERS: &\[&str\] = &\[([^\]]*)\]/.exec(rust)?.[1] ?? '').matchAll(/"([^"]+)"/g)].map((x) => x[1]!);
+    const dir = join(root, '..', '..', 'web', 'src', 'worker');
+    const workers = readdirSync(dir).filter((f) => f.endsWith('.worker.ts'));
+    // embind, the binding code of OCCT, builds its callers with `new Function`
+    const occt = workers.filter((f) => /libcascade|opencascade/.test(readFileSync(join(dir, f), 'utf8'))).map((f) => f.replace(/\.ts$/, ''));
+    expect(occt.length).toBeGreaterThan(0);
+    expect(occt.length).toBeLessThan(workers.length);
+    expect(sorted(listed)).toEqual(sorted(occt));
+    expect(/const STRICT: &str = "([^"]*)"/.exec(rust)?.[1]).toBe("default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; connect-src 'self'");
+    expect(/const WITH_EVAL: &str = "([^"]*)"/.exec(rust)?.[1]).toBe("default-src 'none'; script-src 'self' 'wasm-unsafe-eval' 'unsafe-eval'; connect-src 'self'");
+  });
+
+  it('the window is built through the hook that adds the workers\' policy', () => {
+    // a window Tauri creates from the configuration itself would not have the hook
+    const windows = JSON.parse(read('tauri.conf.json')).app.windows as { label: string; create?: boolean }[];
+    expect(windows.map((w) => [w.label, w.create])).toEqual([['main', false]]);
+    expect(read('src/main.rs')).toMatch(/\.on_web_resource_request\(worker_csp::add\)/);
   });
 });

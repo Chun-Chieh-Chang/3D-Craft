@@ -67,7 +67,28 @@ Roadmap §4 M2「不可信檔案的隔離」第 (3) 項：Tauri 自訂命令以 
 
 ## 4. 沒有做到的事
 
-1. **worker 沒有套用 CSP。** 連進 `kernel.worker` 實測：OCCT、PlaneGCS 的 WASM 都載入成功，但 worker 內 `eval` 照樣執行。Chromium 的 dedicated worker 依其腳本回應的標頭取得政策，Tauri 只在 HTML 回應加 CSP。目前 worker 只執行打包的程式碼、不 `eval` 收到的訊息，頁面的 `worker-src 'self'` 也擋住了載入外來的 worker 腳本；但 worker 內若有程式碼注入缺陷，就沒有 CSP 這層保護，也能連到任何主機。要補上，得讓 `.js` 回應也帶政策（例如自訂 asset protocol 或在回應加標頭），另案處理。
+1. ~~worker 沒有套用 CSP~~ 同日補上，見第 5 節；三個 OCCT worker 仍可 `eval`。
 2. **主要流程只驗了啟動與合成探針。** 沒有在正式模式殼層實際操作建模、工程圖中文字、STEP 匯入、PDF 底圖等流程；它們用到的來源（WASM、同源 worker、IPC、jsdelivr、`data:`／`blob:` 圖片）都已逐一確認。
 3. **既有缺陷，與本變更無關**：`fontManager.ts` 的楷體（`LXGWWenKai-Regular.ttf`）由 jsdelivr 回 HTTP 403，從 Node 直接下載也是 403。`fontManager.ts` 前面的本機來源若也沒有這份字型，選楷體就拿不到（本機來源未查）。
 4. **守門**：`tests/phase5/desktop-capability.test.ts` 比對 `build.rs` 的清單、`main.rs` 的 `generate_handler!` 與 capability 三者一致，並鎖住 CSP 的關鍵限制（沒有 `'unsafe-eval'`、沒有萬用主機、正式 CSP 沒有 `127.0.0.1`）。新增命令卻漏列時，ACL 會在殼層執行期才拒絕，這個測試讓它在 CI 就紅。
+
+## 5. worker 的政策（2026-12-23 補上）
+
+**原因**：dedicated worker 依自己腳本的回應標頭取得政策，Tauri 只在 HTML 回應加 CSP（`tauri/src/protocol/tauri.rs`），設定檔的 `app.security.headers` 也不收 CSP。所以原本 worker 內可以 `eval`，也能連到任何主機。
+
+**做法**：`src/worker_csp.rs` 經 `WebviewWindowBuilder::on_web_resource_request` 在每個 `.js`／`.mjs` 回應加上政策。這個掛鉤只有 builder 有，所以 `tauri.conf.json` 的視窗設 `"create": false`，由 `main.rs` 的 `setup` 以同一份設定建立。頁面以 module 載入的腳本也帶這個標頭，但沒有作用（頁面看文件自己的政策）。
+
+| worker | 政策 |
+|---|---|
+| `opfsWrite`、`meshPicks`、`pdf.worker`，以及任何未列名的腳本 | `default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; connect-src 'self'` |
+| `kernel`、`job`、`probe`（載入 OCCT） | 同上，`script-src` 多 `'unsafe-eval'` |
+
+**三個 OCCT worker 必須放行 `eval`**：OCCT 的 embind 膠水程式碼在綁定方法時以 `new Function` 產生呼叫函式。對照：在 `meshPicks` 的 worker（嚴格政策）載入同一份 OCCT，得到 `EvalError`；在 `probe` 的 worker 則正常。要連這三個也禁止 `eval`，得換成以 `-sDYNAMIC_EXECUTION=0` 編譯的 OCCT，不在此處。它們仍然不能連到其他主機、不能載入外來腳本，也碰不到 Tauri IPC。
+
+**驗收**（正式模式殼層，CDP 連進六種 worker，判定都由計時器以 worker 程式碼執行）：
+- 六種 worker 連 `example.com`、jsdelivr、`ipc.localhost` 都被擋，外來 module 也被擋，並回報違規；`opfsWrite`、`meshPicks`、`pdf` 的 `eval` 得到 `EvalError`。
+- OCCT 在政策下照常工作：`kernel` 讀組件 STEP（`assembly-big5.step`）、`probe` 讀 IGES（`plate.igs`）、`job` 載入 OCCT 與求解器。
+- 第 3.1 節的頁面探針重跑，15 項全過。
+- 守門：Rust 單元測試 3 項；`desktop-capability.test.ts` 比對名單與實際載入 OCCT 的 worker 原始碼，並鎖住兩份政策與 `create: false`。
+
+**限制**：開發模式的腳本由 dev server 直接提供，不經過這個掛鉤，worker 沒有政策。`opfsWrite`、`meshPicks`、`pdf.worker` 只驗了啟動與阻擋，沒有跑它們實際的工作（打包後的程式碼查過沒有 `eval`／`new Function`）。

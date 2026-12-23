@@ -7,6 +7,7 @@ mod craft;
 #[cfg(windows)]
 mod craft_shared;
 mod roots;
+mod worker_csp;
 
 use serde::Serialize;
 use std::io::Write;
@@ -95,6 +96,12 @@ fn mcp_launcher_info() -> McpLauncherInfo {
 fn main() {
     tauri::Builder::default()
         .setup(|app| {
+            // The window of tauri.conf.json (`create: false` there), built here because only the builder takes the hook that gives the
+            // workers their content security policy (ADR 1007 §5).
+            let window = app.config().app.windows.first().ok_or("tauri.conf.json names no window")?.clone();
+            tauri::WebviewWindowBuilder::from_config(app.handle(), &window)?
+                .on_web_resource_request(worker_csp::add)
+                .build()?;
             #[cfg(windows)]
             folder::install(app)?;
             // Mount the native backend supervisor (M1). Creating the state only installs the Job
