@@ -7,7 +7,7 @@
 | 項目 | 程式來源值 |
 |---|---|
 | 零件／組合件／工程圖 Schema | 98／9／51 |
-| ADR 文件 | 308 |
+| ADR 文件 | 309 |
 | 瀏覽器檔案／可執行腳本／呼叫 | 249／244／306 |
 | 實機清單項目 | 101 |
 | 本地 wiki/ | 不存在；未假定另有遠端 wiki |
@@ -682,6 +682,7 @@ Cargo.lock：423個package條目（含本專案）；`native/Cargo.lock`：51個
 - [ADR 1002：讀檔 job 的 AppContainer 降權與 CraftFrame fuzz](<adr/1002-file-job-sandbox-and-fuzz.md>)
 - [ADR 1003：IGES 先由原生引擎試讀，重建失敗就撤回匯入](<adr/1003-native-iges-probe-on-trial.md>)
 - [ADR 1004：組件 STEP 由原生讀檔 job 解析](<adr/1004-native-step-assembly.md>)
+- [ADR 1005：運動研究的距離計算不在 M2 原生化，延到 M4](<adr/1005-motion-sweep-native-deferred.md>)
 
 ### 架構路線圖
 
