@@ -112,6 +112,7 @@ M2 依計畫的原生化已收尾（第 1 節）。接下來依序：
 3. **安全待辦（roadmap §4 M2「不可信檔案的隔離」）**：
    - ~~Tauri 自訂命令以 capability 限制允許的視窗來源，並重新評估 `csp: null`~~ 2026-12-23 已完成（[ADR 1007](docs/adr/1007-desktop-command-acl-and-csp.md)）。worker 的政策同日補上（ADR 1007 §5）。留下兩項：(a) 載入 OCCT 的 `kernel`／`job`／`probe` 三個 worker 仍可 `eval`（embind 需要；要禁止得換 `-sDYNAMIC_EXECUTION=0` 編譯的 OCCT），但不能連到其他主機；新增載入 OCCT 的 worker 時要加進 `worker_csp.rs` 的 `EVAL_WORKERS`；(b) 正式模式殼層尚未從介面實際操作建模、工程圖中文字、STEP 匯入。新增 Tauri 命令時，`build.rs` 的 `COMMANDS` 與 `capabilities/default.json` 要一起改，`desktop-capability.test.ts` 會比對。
    - 「BinTools 隔離」：常駐 worker 目前只存放 BinTools、不解析。第一個會解析它的常駐方法動工前，先量「把解碼移進沙箱」對 M1 延遲的影響。
+   - **CI 延後（使用者同意，2026-12-23；AGENTS §3.6）**：`1b431efe`（worker 的 CSP）在 macOS **尚未驗證**。run 51324598851 的 `integrity (macos-latest)` 三次（UTC 11:47、12:03、12:22 排入）都等滿 15 分鐘沒分到 GitHub runner 而被取消，測試一步都沒執行；Ubuntu、Windows 通過，網頁版因此未部署這一版。待辦：確認下一次推送的 macOS 通過；若沒有新推送，執行 `gh run rerun 51324598851 --failed`。通過後刪除本條。
 4. **下一個里程碑**：開工前先讀 [docs/3d-craft-roadmap.md](docs/3d-craft-roadmap.md) §7（第二輪審查）。
    - **M3（2026-12-23 開工，使用者裁決）**：先做 Q12 的 1 週「同行程 TS 引擎＋原生核心」探針（至 2026-12-30），兩種做法都量：B＝N-API 提供與 WASM 相同的 OCCT 類別介面、`kernel.ts` 不改；A＝逐方法重寫。探針成立就不寫 `BuiltPartSnapshot` 快取橋。匯出與 `autoDrawing` 留在 WASM 等 M4（§1.2 二擇一選 (b)）。終止條件見 roadmap M3 開頭。`motionSweep`（ADR 1005，目標 ≥ 1.5x）的路線也取決於它。
    - **上游同步**（裁決 Q13）：每週一次，下一次從上游 `87e7dfae` 之後開始；動到 kernel／regen／protocol 時要跑原生對照（第 0 節）。
