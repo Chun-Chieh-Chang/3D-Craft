@@ -114,7 +114,9 @@ M2 依計畫的原生化已收尾（第 1 節）。接下來依序：
    - 「BinTools 隔離」：常駐 worker 目前只存放 BinTools、不解析。第一個會解析它的常駐方法動工前，先量「把解碼移進沙箱」對 M1 延遲的影響。
    - **CI 不再跑 macOS（使用者裁決，2026-12-23）**：沒有 Mac 開發者，`repository-integrity.yml` 與 `native-ci.yml` 都只留 Linux 與 Windows；網頁版在這兩個平台通過後就部署。不得再宣稱支援或已驗證 macOS；`1b431efe` 起的修改沒有在 macOS 測過，也不再補測。
 4. **下一個里程碑**：開工前先讀 [docs/3d-craft-roadmap.md](docs/3d-craft-roadmap.md) §7（第二輪審查）。
-   - **M3（2026-12-23 開工，使用者裁決）**：先做 Q12 的 1 週「同行程 TS 引擎＋原生核心」探針（至 2026-12-30），兩種做法都量：B＝N-API 提供與 WASM 相同的 OCCT 類別介面、`kernel.ts` 不改；A＝逐方法重寫。探針成立就不寫 `BuiltPartSnapshot` 快取橋。匯出與 `autoDrawing` 留在 WASM 等 M4（§1.2 二擇一選 (b)）。終止條件見 roadmap M3 開頭。`motionSweep`（ADR 1005，目標 ≥ 1.5x）的路線也取決於它。
+   - **M3（2026-12-23 開工，使用者裁決）**：先做 Q12 的 1 週「同行程 TS 引擎＋原生核心」探針（至 2026-12-30），兩種做法都量：B＝N-API 提供與 WASM 相同的 OCCT 類別介面、`kernel.ts` 不改；A＝逐方法重寫。探針成立就不寫 `BuiltPartSnapshot` 快取橋。匯出與 `autoDrawing` 留在 WASM 等 M4（§1.2 二擇一選 (b)）。終止條件見 roadmap M3 開頭。
+     **2026-12-23 探針完成**（[ADR 1006](docs/adr/1006-q12-in-process-ts-engine-probe.md)）：B 在 `thread.test.ts` 成立（`kernel.ts` 不改 24/24；啟動 91 對 854 ms）；A 的閉包 1,570 行，手寫 `massProps` 逐位元相同。**待使用者裁決 M3／M4 路線**；探針程式在 `scratch/q12/`（不入版本庫）。`motionSweep`（ADR 1005，目標 ≥ 1.5x）的路線也取決於它。
+     **同日擴大到全套件**（ADR 1006 §7）：全量綁定 256 類別、704 成員、手寫 2 項；剩下的失敗全部歸類（WASM 堆積 174、WASM 陷阱 6、純 WASM 也失敗 3、`loft` 行為差異 1），另 4 個檔原生崩潰（3 處是 WASM 本就陷阱的地方）。同行程方案只能放在沙箱 worker。待使用者裁決 M3／M4 路線，以及探針程式是否搬出 `scratch/q12`。
    - **上游同步**（裁決 Q13）：每週一次，下一次從上游 `87e7dfae` 之後開始；動到 kernel／regen／protocol 時要跑原生對照（第 0 節）。
 5. **Windows release package（暫緩）**：依使用者 2026-12-20 指示，待專案完成後再按需求處理；2026-12-22 品牌更名依使用者裁決**只改了產物名稱**（安裝檔 `3D-Craft_<版本>_x64-setup.exe`、啟動器 `3d-craft-mcp.exe`）；安裝目錄 `%LOCALAPPDATA%\3D-Builder` 與前版升級測試（舊安裝檔名 `3D-Builder_…`、「沿用既有安裝路徑」）**未改**，因此 `.github/workflows/windows-release-package.yml` 第 141 行目前是 `3D-Builder/3d-craft-mcp.exe` 這種新舊混合路徑，且新安裝檔預設裝到 `%LOCALAPPDATA%\3D-Craft`，識別碼也已是 `app.3dcraft.desktop`，升級前提可能已不成立。屆時須一併重新設計安裝目錄與升級路徑、完成發行驗收，並手動觸發一次此 workflow；本階段不執行，也未觸發驗證。
 

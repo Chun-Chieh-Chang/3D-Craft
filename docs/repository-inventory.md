@@ -7,7 +7,7 @@
 | 項目 | 程式來源值 |
 |---|---|
 | 零件／組合件／工程圖 Schema | 98／9／51 |
-| ADR 文件 | 310 |
+| ADR 文件 | 311 |
 | 瀏覽器檔案／可執行腳本／呼叫 | 249／244／306 |
 | 實機清單項目 | 101 |
 | 本地 wiki/ | 不存在；未假定另有遠端 wiki |
@@ -683,6 +683,7 @@ Cargo.lock：423個package條目（含本專案）；`native/Cargo.lock`：51個
 - [ADR 1003：IGES 先由原生引擎試讀，重建失敗就撤回匯入](<adr/1003-native-iges-probe-on-trial.md>)
 - [ADR 1004：組件 STEP 由原生讀檔 job 解析](<adr/1004-native-step-assembly.md>)
 - [ADR 1005：運動研究的距離計算不在 M2 原生化，延到 M4](<adr/1005-motion-sweep-native-deferred.md>)
+- [ADR 1006：Q12 探針——同行程 TS 引擎＋原生 OCCT（兩種做法都量）](<adr/1006-q12-in-process-ts-engine-probe.md>)
 - [ADR 1007：桌面版的命令權限與內容安全政策（CSP）](<adr/1007-desktop-command-acl-and-csp.md>)
 
 ### 架構路線圖

@@ -463,6 +463,13 @@ C++ 例外一旦穿透 `extern "C"` / `cxx` 邊界進入 Rust stack frame 即屬
 > 2. **探針兩種做法都量**：B＝以 N-API 提供與 WASM 版相同的 OCCT 類別介面（由 `libcascade` 的 `api-reference.json` 產生，只含所需類別），`kernel.ts` 不改；A＝逐方法以原生重寫，手寫 1～2 個方法量工時。
 > 3. **終止條件**：`tests/phase3/thread.test.ts` 在 B 的原生後端下逐項結果（通過，或說明卡在哪裡）、A 的每方法工時、嵌入啟動成本都量到並寫進 ADR 與 `DEV_LOG.md`；上限 1 週（至 2026-12-30）。到期未完成也照實寫出停在哪裡，再由使用者裁決 M3／M4 路線。
 > 4. **§1.2 二擇一選 (b)**：匯出（`exportStep`／`exportIges`／`exportStl`／`exportMesh`）與 `autoDrawing`／`mainViewChoices` 留在 WASM，等 M4。
+>
+> **探針結果（2026-12-23，[ADR 1006](adr/1006-q12-in-process-ts-engine-probe.md)；路線待使用者裁決）**：
+> - **B 成立於 `thread.test.ts`**：Node-API 綁定由 OCCT 8.0.1 標頭產生，比照 libcascade 的多載分派。`kernel.ts` 不改，24/24 通過；96 個類別、165 個成員，手寫例外 5 項。
+> - **啟動**：91 ms 對 WASM 854 ms，RSS 59 對 311 MiB。小呼叫成本與 WASM 相同。
+> - **A**：這個測試的 kernel 閉包是 43 個方法、約 1,570 行；手寫 `massProps` 與 TS 逐位元相同。
+> - **未知**：全套件的規模，以及產生器規則與 libcascade 的偏差。建議下一步先取全量使用清單再全量產生（未執行）。
+> - **擴大到全套件（同日，ADR 1006 §7）**：全量 256 類別、704 成員，手寫 2 項；除依設計不適用的 WASM 堆積（174 項）與 WASM 陷阱（6 項）、3 項純 WASM 也失敗、1 項 `loft` 行為差異外，原生跑通整個測試網。**前提要改**：OCCT 在 WASM 陷阱的地方（至少 3 處，另 1 處只有原生）原生是整個行程崩潰，所以同行程方案只能放在可重開的沙箱 worker，ADR 0242 的「換模組」要改為「換行程」。
 
 **階段目標**：將工程圖多視圖 HLR 隱藏線投影、直線／階梯／對正剖面、模具拔模／底切／壁厚光線投射分析、組件干涉檢查與 STEP/IGES/STL/OBJ/GLB 匯出全面轉為原生多核執行。
 
