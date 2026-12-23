@@ -110,7 +110,7 @@ M2 依計畫的原生化已收尾（第 1 節）。接下來依序：
 1. ~~**M1 剩下兩項 Go，在真實殼層驗證**~~ 2026-12-23 已通過（第 1 節）。留下一項評估門檻用的待辦（不屬 M1 Go）：長時間真實負載（例如布林 2000 次、逐次讀記憶體）是否會到 512 MiB 的高水位門檻。
 2. ~~**待使用者裁決：M2 的「> 100 MB 大型組件 STEP」一項**~~ 2026-12-23 已裁決並在真實桌面版通過（ADR 1004 §3.1）。重量：`node scripts/measure-desktop-step-assembly.mjs --file <大檔>`，前置條件寫在腳本開頭。
 3. **安全待辦（roadmap §4 M2「不可信檔案的隔離」）**：
-   - Tauri 自訂命令以 capability 限制允許的視窗來源，並重新評估 `tauri.conf.json` 的 `csp: null`。
+   - ~~Tauri 自訂命令以 capability 限制允許的視窗來源，並重新評估 `csp: null`~~ 2026-12-23 已完成（[ADR 1007](docs/adr/1007-desktop-command-acl-and-csp.md)）。留下兩項：(a) **worker 沒有套用 CSP**：Tauri 只在 HTML 回應加政策，`.js` 回應也要帶上才補得到；(b) 正式模式殼層只驗了啟動與合成探針，尚未實際操作建模、工程圖中文字、STEP 匯入。新增 Tauri 命令時，`build.rs` 的 `COMMANDS` 與 `capabilities/default.json` 要一起改，`desktop-capability.test.ts` 會比對。
    - 「BinTools 隔離」：常駐 worker 目前只存放 BinTools、不解析。第一個會解析它的常駐方法動工前，先量「把解碼移進沙箱」對 M1 延遲的影響。
 4. **下一個里程碑**：開工前先讀 [docs/3d-craft-roadmap.md](docs/3d-craft-roadmap.md) §7（第二輪審查）。
    - **M3（2026-12-23 開工，使用者裁決）**：先做 Q12 的 1 週「同行程 TS 引擎＋原生核心」探針（至 2026-12-30），兩種做法都量：B＝N-API 提供與 WASM 相同的 OCCT 類別介面、`kernel.ts` 不改；A＝逐方法重寫。探針成立就不寫 `BuiltPartSnapshot` 快取橋。匯出與 `autoDrawing` 留在 WASM 等 M4（§1.2 二擇一選 (b)）。終止條件見 roadmap M3 開頭。`motionSweep`（ADR 1005，目標 ≥ 1.5x）的路線也取決於它。

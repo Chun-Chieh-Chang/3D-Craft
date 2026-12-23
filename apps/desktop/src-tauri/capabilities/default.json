@@ -1,7 +1,29 @@
 {
   "$schema": "../gen/schemas/desktop-schema.json",
   "identifier": "default",
-  "description": "What the 3D-Craft window may ask the shell for: nothing beyond the window itself. Files are reached through the web view's own file pickers; the folder of an opened document comes as a File System Access handle (src/folder.rs, ADR 0277).",
-  "windows": ["main"],
-  "permissions": ["core:default"]
+  "description": "What the 3D-Craft main window may ask the shell for (ADR 1007): the window itself (core:default) and each of the app's own commands by name. Only local content in the main window gets these; a page from elsewhere gets none (no `remote` entry). Files are reached through the web view's own file pickers or the folder commands below (src/roots.rs, ADR 0277).",
+  "windows": [
+    "main"
+  ],
+  "permissions": [
+    "core:default",
+    "allow-mcp-launcher-info",
+    "allow-dwg-convert",
+    "allow-craft-invoke",
+    "allow-craft-shared-open",
+    "allow-craft-invoke-shared",
+    "allow-craft-worker-cancel",
+    "allow-craft-job-prepare",
+    "allow-craft-job-spawn",
+    "allow-craft-job-cancel",
+    "allow-craft-job-call",
+    "allow-folder-list",
+    "allow-folder-kind",
+    "allow-folder-read",
+    "allow-folder-may-write",
+    "allow-folder-allow-write",
+    "allow-folder-create",
+    "allow-folder-write",
+    "allow-folder-remove"
+  ]
 }
