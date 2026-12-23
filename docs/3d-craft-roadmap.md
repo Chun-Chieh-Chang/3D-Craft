@@ -446,7 +446,7 @@ C++ 例外一旦穿透 `extern "C"` / `cxx` 邊界進入 Rust stack frame 即屬
 
 #### Go / No-Go 量化驗收指標
 - [ ] **黃金對照 100% 一致**（依 Q11 修訂）：~~現有組件運動研究測試（每格每對的距離與接觸影格一致，最小間隙距離誤差 **≤ `1e-6` mm**）~~（2026-12-23 隨 `motionSweep` 移到 M4，門檻不變，ADR 1005）、IGES 匯入與殘缺檔拒絕測試、STEP 組件匯入測試，在 Native 與 WASM 雙跑對照下 **100% 通過**。特徵辨識全套（含 `recognize-approximate` 21 項）移到 `recognizeFeatures` 原生化時再驗。
-- [ ] **啟動與多核加速**：`probeIges` 冷啟動 + 探測延遲由 WASM 版 ~500 ms 降至 **< 40 ms**；~~60 影格含樣條零件之 `motionSweep` 總耗時較 WASM 版縮短 **≥ 4x**。依 Q11 拆分後，總耗時包含 TS 姿態求解與位姿轉送；未達標時先分解各段耗時再討論，不得在失敗後放寬門檻（§3.3）。~~ 2026-12-23 更正：此倍數由 M0 基準 3 的跨影格吞吐量推得，逐格依序的掃描單次距離原生只快約 1.6 倍，照現行算法不成立（ADR 1005 §3.2）；`motionSweep` 移到 M4，這一項由使用者在 M4 開工前重訂。
+- [ ] **啟動與多核加速**：`probeIges` 冷啟動 + 探測延遲由 WASM 版 ~500 ms 降至 **< 40 ms**；~~60 影格含樣條零件之 `motionSweep` 總耗時較 WASM 版縮短 **≥ 4x**。依 Q11 拆分後，總耗時包含 TS 姿態求解與位姿轉送；未達標時先分解各段耗時再討論，不得在失敗後放寬門檻（§3.3）。~~ 2026-12-23 更正：此倍數由 M0 基準 3 的跨影格吞吐量推得，逐格依序的掃描單次距離原生只快約 1.6 倍，照現行算法不成立（ADR 1005 §3.2）；`motionSweep` 移到 M4，M4 的目標已由使用者改為 ≥ 1.5x（2026-12-23，見 M4d）。
 - [ ] **突破 WASM 記憶體上限與 0 殘留**：載入 > 100 MB 大型組件 STEP 無崩潰完成解析；每次 `JobApi` 任務結束（正常完成或中途按取消）後，Ephemeral 子行程退出，常駐宿主與 `KernelWorker` 的 `PrivateUsage` 淨增長 **< 2 MiB**。
 
 ---
@@ -500,7 +500,7 @@ C++ 例外一旦穿透 `extern "C"` / `cxx` 邊界進入 Rust stack frame 即屬
    - 嚴格實作：螺牙／齒輪前置自相交與整數邊界攔截（`AGENTS.md` §2.1）、線本體 `curve: true` 隔離（ADR 0168）、樣條面自適應高精度質量積分（體積 + 質心 + 慣量三量獨立驗證，ADR 0241）、鈑金展開與製造性檢查（`flatPattern`）。
 4. **M4d — 組件拘束求解與互動查詢全面收斂（第 9～10 週）**：
    - 新增：`native/crates/craft-engine/src/{assembly_solver.rs, snap_convert.rs, measure.rs, cavity.rs}`。
-   - `JobApi.motionSweep`（2026-12-23 自 M2 移入，[ADR 1005](adr/1005-motion-sweep-native-deferred.md)）：掃描迴圈、姿態求解與距離在同一行程，逐格不經 IPC。若 Q12 改走「同行程 TS 引擎＋原生核心」，則 TS 的 `sweepMotion` 不動、`kernel.distance` 直接呼叫原生。驗收：每格每對距離與接觸影格與 WASM 一致（≤ `1e-6` mm）。速度目標**待使用者重訂**：原 ≥ 4x 照現行逐格算法不成立，預期約 1.5～1.7 倍（ADR 1005 §3.2）；超過需改步進算法。以 `tests/native-parity/motion-profile.probe.ts`、`motion-heavy.probe.ts` 與 `motion_replay` 重量同一組掃描。
+   - `JobApi.motionSweep`（2026-12-23 自 M2 移入，[ADR 1005](adr/1005-motion-sweep-native-deferred.md)）：掃描迴圈、姿態求解與距離在同一行程，逐格不經 IPC。若 Q12 改走「同行程 TS 引擎＋原生核心」，則 TS 的 `sweepMotion` 不動、`kernel.distance` 直接呼叫原生。驗收：每格每對距離與接觸影格與 WASM 一致（≤ `1e-6` mm）。速度：60 影格含樣條零件（`tests/native-parity/motion-heavy.probe.ts` 的 60 步掃描）的 `motionSweep` 總耗時較 WASM 版縮短 **≥ 1.5x**（使用者裁決 2026-12-23，取代原 ≥ 4x）；原 ≥ 4x 照現行逐格算法不成立，原生重算距離實測 1.58～1.77 倍（ADR 1005 §3.2）。以多輪中位數判定；輕的零件距離只佔 76–88%，達不到 1.5x，不在此項範圍。超過約 1.7 倍需改步進算法。以 `tests/native-parity/motion-profile.probe.ts`、`motion-heavy.probe.ts` 與 `motion_replay` 重量同一組掃描。
    - 路由切換：`rebuild`、`buildPart`、`buildMirrorPart`、`solveAssembly`、`motionParts`、`motionDriverValue`、`convertReferences`、`sketchSnapItems`、`entranceTarget`、`measure`、`exactMass`、`cavityVolume`、`selectionVolumes`、`cavityGraphics`、`flatPattern`、`checkGeometry`；移除 M3 過渡期 `BuiltPartSnapshot` 橋接碼。
 
 #### 規模事實與凍結協定（2026-12-20 審查新增）
