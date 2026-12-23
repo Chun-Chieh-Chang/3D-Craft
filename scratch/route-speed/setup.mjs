@@ -9,6 +9,7 @@ if (!existsSync('scratch/q12/deps/node_modules')) sh('npm ci', 'scratch/q12/deps
 sh('node scratch/q12/gen.mjs scratch/q12/oc-usage-all.json');
 // route-speed has its own register.inc (threads switch, BinTools) and CMakeLists.txt; the rest is q12's
 for (const f of ['gen.cpp', 'gen-meta.json', 'runtime.h', 'approach_a.inc', 'build.cmd']) copyFileSync(`scratch/q12/addon/${f}`, `scratch/route-speed/addon/${f}`);
+copyFileSync('scratch/q12/swap.ts', 'scratch/route-speed/swap.ts'); // same text, but it must load the native-oc.ts beside it
 sh('scratch\\q12\\addon\\build.cmd gen.cpp');
 sh('scratch\\route-speed\\addon\\build.cmd gen.cpp');
 const bundle = await rolldown({ input: 'scratch/route-speed/pool.ts', platform: 'node', external: [/^libcascade/, /^@salusoft89/] });
