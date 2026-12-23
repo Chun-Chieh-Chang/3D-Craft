@@ -157,6 +157,13 @@ pub async fn craft_worker_cancel(state: tauri::State<'_, CraftState>) -> Result<
         .map_err(|e| format!("craft_worker_cancel task failed: {e}"))?
 }
 
+/// Start a file job in the background for the file the user is about to choose (ADR 1002). A failure
+/// is not reported here: `craft_job_spawn` then starts one itself and says why it cannot.
+#[tauri::command]
+pub fn craft_job_prepare(state: tauri::State<'_, CraftState>) {
+    state.supervisor.prepare_file_job();
+}
+
 /// Spawn an ephemeral job worker; returns its numeric job handle for `craft_job_call`/cancel.
 /// `kind` is required: `"readsFiles"` for a job that parses bytes of an outside file (it runs in
 /// the AppContainer with a memory cap, ADR 1002), `"compute"` for one on the app's own data. Any

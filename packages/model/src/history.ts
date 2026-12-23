@@ -96,6 +96,25 @@ export class History<D, C extends { type: string }> {
   }
 
   /**
+   * Applies a command that may have to be taken back, by the program and not by the user: the function returned leaves the document, undo and redo as
+   * they were before it. It answers false, changing nothing, once the command is no longer the last thing that happened.
+   */
+  tryOut(cmd: C): () => boolean {
+    const { current, redoStack } = this;
+    this.execute(cmd);
+    const step = this.tx ? undefined : this.undoStack.at(-1);
+    const after = this.current;
+    return () => {
+      if (!step || this.tx || this.current !== after || this.undoStack.at(-1) !== step || this.redoStack.length > 0) return false;
+      this.undoStack.pop();
+      this.redoStack = redoStack;
+      this.current = current;
+      this.emit();
+      return true;
+    };
+  }
+
+  /**
    * Applies a command as part of the last step rather than as a step of its own: undoing that step undoes both. With no step to undo, it becomes part of the
    * document as it started. For what the program does by itself to finish a step the user took — a new drawing's 最適比例 once its views are drawn (ADR 0147).
    * Throws CommandError without changing anything if the command is invalid.

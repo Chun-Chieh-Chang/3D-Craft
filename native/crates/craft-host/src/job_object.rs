@@ -27,11 +27,10 @@ impl JobGuard {
         Ok(Self {})
     }
 
-    /// Add a child created suspended (the sandbox path), by its process handle. No PID race: the
-    /// child has not run yet.
+    /// For a child that is created in the job (the sandbox path).
     #[cfg(windows)]
-    pub fn assign_handle(&self, process: isize) -> io::Result<()> {
-        assign(self.handle, process)
+    pub fn handle(&self) -> isize {
+        self.handle
     }
 
     /// Add a just-spawned child to the job. Must be called immediately after spawn (before the
@@ -61,7 +60,7 @@ impl JobGuard {
     }
 }
 
-/// A Job Object of its own for one sandboxed worker (ADR 1002). Assigned after the host job, so
+/// A Job Object of its own for one sandboxed worker (ADR 1002). Listed after the host job, so
 /// Windows nests it inside: the host job still kills the worker if the host dies, and this one
 /// adds a per-process memory cap that must not apply to the resident worker. Dropping it closes
 /// the job, which kills the worker (`KILL_ON_JOB_CLOSE`).
@@ -129,8 +128,8 @@ impl LimitedJob {
     }
 
     #[cfg(windows)]
-    pub fn assign_handle(&self, process: isize) -> io::Result<()> {
-        assign(self.handle, process)
+    pub fn handle(&self) -> isize {
+        self.handle
     }
 }
 
@@ -148,14 +147,6 @@ impl Drop for LimitedJob {
 
 #[cfg(windows)]
 const JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE: u32 = 0x0000_2000;
-
-#[cfg(windows)]
-fn assign(job: isize, process: isize) -> io::Result<()> {
-    if unsafe { AssignProcessToJobObject(job, process) } == 0 {
-        return Err(io::Error::last_os_error());
-    }
-    Ok(())
-}
 
 /// Create a job with the given extended limit flags (KILL_ON_JOB_CLOSE is only accepted there,
 /// not in the basic flags), number of processes and per-process memory limit; the last two count

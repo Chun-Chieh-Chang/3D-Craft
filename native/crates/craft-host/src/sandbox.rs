@@ -309,14 +309,21 @@ impl Drop for Suspended {
     }
 }
 
-/// Create `exe` suspended inside the AppContainer, with only its stdin and stdout pipes inherited.
-pub fn spawn_suspended(exe: &Path, folder: JobFolder) -> io::Result<Suspended> {
-    spawn_suspended_with_args(exe, "", folder)
+/// Create `exe` suspended inside the AppContainer and inside `jobs` (an outer job before the ones nested
+/// in it), with only its stdin and stdout pipes inherited. It is in the jobs from the moment it exists:
+/// a host killed before it could assign them would leave a suspended process that nothing ends.
+pub fn spawn_suspended(exe: &Path, folder: JobFolder, jobs: &[Handle]) -> io::Result<Suspended> {
+    spawn_suspended_with_args(exe, "", folder, jobs)
 }
 
 /// As [`spawn_suspended`], appending `args` (already quoted) to the command line. Only the tests
 /// need arguments: they run their own executable in the container.
-fn spawn_suspended_with_args(exe: &Path, args: &str, folder: JobFolder) -> io::Result<Suspended> {
+fn spawn_suspended_with_args(
+    exe: &Path,
+    args: &str,
+    folder: JobFolder,
+    jobs: &[Handle],
+) -> io::Result<Suspended> {
     let sid = container_sid()?;
     grant_worker_files(exe)?;
 
@@ -362,11 +369,13 @@ fn spawn_suspended_with_args(exe: &Path, args: &str, folder: JobFolder) -> io::R
 
     const PROC_THREAD_ATTRIBUTE_HANDLE_LIST: usize = 0x0002_0002;
     const PROC_THREAD_ATTRIBUTE_SECURITY_CAPABILITIES: usize = 0x0002_0009;
+    const PROC_THREAD_ATTRIBUTE_JOB_LIST: usize = 0x0002_000D;
+    const ATTRIBUTES: u32 = 3;
     let mut size = 0usize;
-    unsafe { InitializeProcThreadAttributeList(std::ptr::null_mut(), 2, 0, &mut size) };
+    unsafe { InitializeProcThreadAttributeList(std::ptr::null_mut(), ATTRIBUTES, 0, &mut size) };
     let mut list = vec![0u8; size];
     let list_ptr = list.as_mut_ptr() as *mut c_void;
-    if unsafe { InitializeProcThreadAttributeList(list_ptr, 2, 0, &mut size) } == 0 {
+    if unsafe { InitializeProcThreadAttributeList(list_ptr, ATTRIBUTES, 0, &mut size) } == 0 {
         let e = io::Error::last_os_error();
         close_all();
         return Err(e);
@@ -401,6 +410,15 @@ fn spawn_suspended_with_args(exe: &Path, args: &str, folder: JobFolder) -> io::R
                 PROC_THREAD_ATTRIBUTE_HANDLE_LIST,
                 inherit.as_ptr() as *mut c_void,
                 std::mem::size_of_val(inherit),
+                std::ptr::null_mut(),
+                std::ptr::null_mut(),
+            ) != 0
+            && UpdateProcThreadAttribute(
+                list_ptr,
+                0,
+                PROC_THREAD_ATTRIBUTE_JOB_LIST,
+                jobs.as_ptr() as *mut c_void,
+                std::mem::size_of_val(jobs),
                 std::ptr::null_mut(),
                 std::ptr::null_mut(),
             ) != 0
@@ -825,16 +843,14 @@ mod tests {
         let other_job = JobFolder::create(&root).expect("another job's folder");
         let other_file = other_job.path().join("part.igs");
         std::fs::write(&other_file, b"another job's file").expect("write as the user");
+        let limits = crate::job_object::LimitedJob::for_one_process(1 << 30).expect("job");
         let suspended = spawn_suspended_with_args(
             &exe,
             "--exact sandbox::tests::child_probe --nocapture --test-threads=1",
             folder,
+            &[limits.handle()],
         )
         .expect("spawn in the container");
-        let limits = crate::job_object::LimitedJob::for_one_process(1 << 30).expect("job");
-        limits
-            .assign_handle(suspended.process.handle())
-            .expect("assign");
         let (mut process, mut stdin, stdout) = suspended.resume();
         assert!(own_path.exists());
         writeln!(
@@ -871,6 +887,31 @@ mod tests {
         println!("{}", lines.join("; "));
         assert!(!own_path.exists(), "removed once the process has ended");
         drop(other_job);
+        std::fs::remove_dir(&root).expect("nothing is left");
+    }
+
+    /// The host may be killed at any moment: Windows then closes its job handles, and that alone must
+    /// end a process it has only just created, which is suspended and would otherwise stay for ever.
+    #[test]
+    fn a_process_that_has_not_run_yet_dies_with_the_host_job() {
+        let root = std::env::temp_dir().join(format!("craft-unborn-{}", std::process::id()));
+        let exe = std::env::current_exe().expect("test exe");
+        for host_dies in [true, false] {
+            let host = crate::job_object::JobGuard::install().expect("host job");
+            let limits = crate::job_object::LimitedJob::for_one_process(1 << 30).expect("job");
+            let folder = JobFolder::create(&root).expect("folder");
+            let jobs = [host.handle(), limits.handle()];
+            let mut suspended = spawn_suspended(&exe, folder, &jobs).expect("spawn");
+            let alive = suspended.process.try_wait().expect("state");
+            assert!(alive.is_none(), "it waits to be resumed: {alive:?}");
+            if host_dies {
+                drop(host);
+            } else {
+                drop(limits);
+            }
+            let ended = suspended.process.wait_ms(5000).expect("wait");
+            assert!(ended.is_some(), "host_dies={host_dies}: still there");
+        }
         std::fs::remove_dir(&root).expect("nothing is left");
     }
 

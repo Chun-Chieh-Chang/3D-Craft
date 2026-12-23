@@ -21,7 +21,7 @@
    - worker 只需要讀自己的執行檔與旁邊的 DLL。host 第一次啟動讀檔 job 時，對**這些檔案逐一**加一條只給這個容器 SID 的「讀取與執行」ACE，不繼承，所以同一資料夾的其他檔案不會因此變得可讀。
    - 使用者無權修改 ACL 的檔案（例如安裝在 Program Files）會略過。Program Files 本來就允許所有 AppContainer 讀取；若連這也讀不到，就由載入器回報真正的錯誤。
    - job 要讀的檔案，一律由 host 以位元組經管道傳入。
-3. **以暫停狀態建立行程**：先加入 host 的 Job Object，再加入它自己的 Job Object，然後才恢復執行。這同時消除了一般啟動路徑「行程建立後才以 PID 指派」的競態窗口（路線圖 §2.3 第 3 項）。
+3. **以暫停狀態建立行程**（2026-12-23 起改為建立時就在兩個 Job Object 內，見 [ADR 1003](1003-native-iges-probe-on-trial.md) 第 3 節；以下為原做法）：先加入 host 的 Job Object，再加入它自己的 Job Object，然後才恢復執行。這同時消除了一般啟動路徑「行程建立後才以 PID 指派」的競態窗口（路線圖 §2.3 第 3 項）。
 4. **記憶體上限 4 GiB，CPU 時間不設上限**：
    - 讀檔 job 有自己的 Job Object，`JOB_OBJECT_LIMIT_PROCESS_MEMORY` 4 GiB，巢狀於 host 的 Job Object 之內。host 被殺時它仍會被一起清掉；這個上限也不會套到常駐 worker。
    - 超過上限的配置會失敗。

@@ -71,6 +71,7 @@
 #include <Poly_Triangulation.hxx>
 #include <STEPControl_Reader.hxx>
 #include <ShapeFix_Shape.hxx>
+#include <ShapeFix_Solid.hxx>
 #include <ShapeUpgrade_UnifySameDomain.hxx>
 #include <Standard_Failure.hxx>
 #include <Standard_Version.hxx>
@@ -960,6 +961,81 @@ FfiIgesReadOut read_iges_file(rust::Str path) {
     if (out.shapes > 0) {
       out.faces = static_cast<std::uint32_t>(count_subshapes(reader.OneShape(), TopAbs_FACE));
     }
+  OCCT_GUARD_END(out)
+  return out;
+}
+
+namespace {
+TopoDS_Shape one_shape(const std::vector<TopoDS_Shape>& shapes) {
+  if (shapes.size() == 1) return shapes[0];
+  TopoDS_Compound compound;
+  BRep_Builder builder;
+  builder.MakeCompound(compound);
+  for (const auto& s : shapes) builder.Add(compound, s);
+  return compound;
+}
+}  // namespace
+
+FfiIgesImportOut import_iges_file(const OcctRegistry& reg, rust::Str path, double sew_tolerance) {
+  FfiIgesImportOut out{status_ok(), 0, 0, 0, 0, 0, false, false, false, false};
+  OCCT_GUARD_BEGIN
+    if (!std::isfinite(sew_tolerance) || sew_tolerance <= 0.0) {
+      throw InputError("the sewing tolerance must be a positive number");
+    }
+    ensure_occt_signals_disabled();
+    TopoDS_Shape read;
+    {
+      std::lock_guard<std::mutex> lock(g_exchange_mutex);
+      IGESControl_Reader reader;
+      if (reader.ReadFile(std::string(path).c_str()) != IFSelect_RetDone) {
+        throw InputError("not an IGES file, or a broken one");
+      }
+      reader.TransferRoots(Message_ProgressRange());
+      if (reader.NbShapes() == 0) throw InputError("the IGES file has no shapes");
+      read = reader.OneShape();
+    }
+    out.solids = count_subshapes(read, TopAbs_SOLID);
+    out.faces = count_subshapes(read, TopAbs_FACE);
+    out.valid_before = check_valid(read);
+
+    TopoDS_Shape current = read;
+    if (!out.valid_before) {
+      ShapeFix_Shape fix(read);
+      fix.Perform(Message_ProgressRange());
+      current = fix.Shape();
+      out.healed = true;
+    }
+
+    std::vector<TopoDS_Shape> parts;
+    ShapeIndexedMap solids;
+    TopExp::MapShapes(current, TopAbs_SOLID, solids);
+    if (solids.Extent() == 0) {
+      ShapeIndexedMap faces;
+      TopExp::MapShapes(current, TopAbs_FACE, faces);
+      if (faces.Extent() == 0) throw InputError("the file has no solid and no surfaces");
+      BRepBuilderAPI_Sewing sewing(sew_tolerance, true, true, true, false);
+      for (int i = 1; i <= faces.Extent(); ++i) sewing.Add(faces.FindKey(i));
+      sewing.Perform(Message_ProgressRange());
+      out.sewn = true;
+      if (sewing.NbFreeEdges() > 0) {
+        throw InputError(std::to_string(sewing.NbFreeEdges()) + " edges are open after sewing");
+      }
+      ShapeIndexedMap shells;
+      TopExp::MapShapes(sewing.SewedShape(), TopAbs_SHELL, shells);
+      ShapeFix_Solid fix;
+      for (int i = 1; i <= shells.Extent(); ++i) {
+        parts.push_back(fix.SolidFromShell(TopoDS::Shell(shells.FindKey(i))));
+      }
+      if (parts.empty()) throw InputError("the surfaces do not make a solid");
+    } else {
+      for (int i = 1; i <= solids.Extent(); ++i) parts.push_back(solids.FindKey(i));
+    }
+    const TopoDS_Shape result = one_shape(parts);
+    out.faces_after = count_subshapes(result, TopAbs_FACE);
+    const std::uint32_t current_faces = count_subshapes(current, TopAbs_FACE);
+    if (!out.sewn && current_faces > out.faces_after) out.loose_faces = current_faces - out.faces_after;
+    out.valid_after = check_valid(result);
+    out.handle = reg.impl()->insert(result);
   OCCT_GUARD_END(out)
   return out;
 }

@@ -318,6 +318,11 @@ impl Worker {
                 let read = kernel.shape_to_bytes(&shape).map_err(failed)?;
                 Ok((Value::Binary(read), vec![]))
             }
+            method::PROBE_IGES => {
+                let blob = arg_index(req.args.first(), incoming, 0)?;
+                let measure = req.args.get(1).and_then(Value::as_bool).unwrap_or(false);
+                Ok((probe_iges(incoming[blob].data, measure)?, vec![]))
+            }
             method::IGES_READ_PROBE => {
                 let blob = arg_index(req.args.first(), incoming, 0)?;
                 Ok((iges_read_probe(incoming[blob].data)?, vec![]))
@@ -511,16 +516,47 @@ fn write_to_stdout_in_every_way(count: usize) {
 }
 
 /// OCCT's IGES reader takes only a file name, so the bytes go through a temporary file.
-fn iges_read_probe(bytes: &[u8]) -> Result<Value, RpcError> {
+fn with_iges_file<T>(
+    bytes: &[u8],
+    read: impl FnOnce(&str) -> Result<T, craft_kernel::KernelError>,
+) -> Result<T, RpcError> {
     // No other folder will do: the usual temporary one is shared by all file jobs (ADR 1002).
     let folder = std::env::var_os(craft_protocol::rpc::JOB_FOLDER)
         .ok_or_else(|| RpcError::new("SandboxError", "this worker has no folder of its own"))?;
     let path = std::path::Path::new(&folder).join("input.igs");
     std::fs::write(&path, bytes).map_err(|e| RpcError::crash(e.to_string()))?;
-    let read = KernelContext::read_iges_file(&path.to_string_lossy());
+    let read = read(&path.to_string_lossy());
     let _ = std::fs::remove_file(&path);
-    let (entities, shapes, faces) =
-        read.map_err(|e| RpcError::new("KernelError", e.to_string()))?;
+    read.map_err(|e| RpcError::new("KernelError", e.to_string()))
+}
+
+/// Gaps between faces that are sewn, in mm: `DEFAULT_SEW_TOLERANCE` in packages/kernel/src/kernel.ts.
+const SEW_TOLERANCE: f64 = 0.01;
+
+fn probe_iges(bytes: &[u8], measure: bool) -> Result<Value, RpcError> {
+    let kernel = KernelContext::new();
+    let read = with_iges_file(bytes, |path| kernel.import_iges_file(path, SEW_TOLERANCE))?;
+    let mut found = vec![
+        (Value::from("solids"), Value::from(read.solids)),
+        (Value::from("faces"), Value::from(read.faces)),
+        (Value::from("facesAfter"), Value::from(read.faces_after)),
+        (Value::from("looseFaces"), Value::from(read.loose_faces)),
+        (Value::from("validBefore"), Value::from(read.valid_before)),
+        (Value::from("healed"), Value::from(read.healed)),
+        (Value::from("sewn"), Value::from(read.sewn)),
+        (Value::from("validAfter"), Value::from(read.valid_after)),
+    ];
+    if measure {
+        let props = kernel
+            .mass_props(&read.shape, None)
+            .map_err(|e| RpcError::new("KernelError", e.to_string()))?;
+        found.push((Value::from("volume"), Value::from(props.volume)));
+    }
+    Ok(Value::Map(found))
+}
+
+fn iges_read_probe(bytes: &[u8]) -> Result<Value, RpcError> {
+    let (entities, shapes, faces) = with_iges_file(bytes, KernelContext::read_iges_file)?;
     Ok(Value::Map(vec![
         (Value::from("entities"), Value::from(entities)),
         (Value::from("shapes"), Value::from(shapes)),

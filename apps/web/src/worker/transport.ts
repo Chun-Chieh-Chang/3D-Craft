@@ -23,7 +23,7 @@
 
 import * as Comlink from 'comlink';
 import type { KernelApi } from './protocol';
-import { FLAG_ERROR, FLAG_RESPONSE, blobOf, blobRef, decodeFrame, DType, type BlobInput } from './frame';
+import { FLAG_ERROR, FLAG_RESPONSE, blobOf, blobRef, decodeFrame, encodeFrame, DType, type BlobInput } from './frame';
 import { exchange, type TauriInvoke } from './nativeExchange';
 
 /** Master switch for native routing (roadmap §4 M1b; on since 2026-12-22, see the header). */
@@ -72,8 +72,12 @@ function metaGet(meta: unknown, key: string): unknown {
 
 /** Send one request as a `CraftFrame` to the native worker and decode the reply frame. */
 async function nativeCall(invoke: TauriInvoke, id: number, method: string, args: unknown[], blobs: BlobInput[]): Promise<RpcReply> {
-  const request = { id, method, args };
-  const decoded = decodeFrame(await exchange(invoke, request, blobs));
+  return readReply(await exchange(invoke, { id, method, args }, blobs), id);
+}
+
+/** The answer in a reply frame to request `id`; the error in it is thrown. */
+function readReply(frame: Uint8Array, id: number): RpcReply {
+  const decoded = decodeFrame(frame);
   if ((decoded.flags & FLAG_RESPONSE) === 0) throw rpcError('ProtocolError', 'reply frame is not marked as a response');
   const meta = decoded.metadata;
   const replyId = metaGet(meta, 'id');
@@ -116,6 +120,18 @@ function encodeNativeArgs(method: string, args: unknown[]): { args: unknown[]; b
   // Generic: a typed-array argument becomes a `$blob` marker; everything else passes through.
   const out = args.map((a) => (ArrayBuffer.isView(a) ? pushBlob(a as ArrayBufferView) : a));
   return { args: out, blobs };
+}
+
+/** How long a file job may take to start before WASM does the work instead. */
+const JOB_START_MS = 10_000;
+
+class TimeoutError extends Error {}
+
+/** The answer, or a `TimeoutError` after `ms`. */
+function within<T>(answer: Promise<T>, ms: number): Promise<T> {
+  let timer: ReturnType<typeof setTimeout>;
+  const late = new Promise<never>((_, reject) => (timer = setTimeout(() => reject(new TimeoutError()), ms)));
+  return Promise.race([answer, late]).finally(() => clearTimeout(timer));
 }
 
 export interface TransportOptions {
@@ -236,6 +252,41 @@ export class EngineTransport {
     if (!invoke) throw new Error('the native bridge is not present');
     const { args: metaArgs, blobs } = encodeNativeArgs(method, args);
     return nativeCall(invoke, this.nextId++, method, metaArgs, blobs);
+  }
+
+  /** Has a file job ready by the time a file is chosen: starting one can take over 100 ms (ADR 1002). */
+  prepareFileJob(): void {
+    if (this.nativeActive) void tauriInvoke()!('craft_job_prepare').catch(() => undefined);
+  }
+
+  /**
+   * Tries an IGES file in a native job of its own, which is ended after, whatever happened (F2.2, ADR 1003). `reads`: the native engine reads it;
+   * WASM nearly always does too, but not always. `stalled`: it took longer than `limitMs`. `unsure`: refused, or not tried; WASM has the last word.
+   * A file that ends the job says nothing about native routing, which stays on.
+   */
+  async tryIges(data: Uint8Array, limitMs: number): Promise<'reads' | 'stalled' | 'unsure'> {
+    if (!this.nativeActive) return 'unsure';
+    const invoke = tauriInvoke()!;
+    const end = (job: unknown) => void invoke('craft_job_cancel', { job }).catch(() => undefined);
+    const starting = invoke('craft_job_spawn', { kind: 'readsFiles' });
+    let job: unknown;
+    try {
+      job = await within(starting, JOB_START_MS);
+    } catch {
+      starting.then(end, () => undefined); // one that starts after all
+      return 'unsure';
+    }
+    try {
+      const id = this.nextId++;
+      const frame = encodeFrame({ id, method: 'probeIges', args: [blobRef(0)] }, [blobOf(data)], 0);
+      const reply = (await within(invoke('craft_job_call', frame, { headers: { 'craft-job': String(job) } }), limitMs)) as ArrayBuffer | Uint8Array;
+      readReply(reply instanceof Uint8Array ? reply : new Uint8Array(reply), id);
+      return 'reads';
+    } catch (e) {
+      return e instanceof TimeoutError ? 'stalled' : 'unsure';
+    } finally {
+      end(job);
+    }
   }
 
   /**

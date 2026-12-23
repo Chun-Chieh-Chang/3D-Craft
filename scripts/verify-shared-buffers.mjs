@@ -2,13 +2,16 @@
  * Acceptance of the shared-buffer path (ADR 1000) in the real desktop shell. It drives the product's own page code (`EngineTransport`
  * from apps/web/src/worker/transport.ts, with native routing switched on for the script only) and checks every reply's full contents.
  *
+ * At the end the page's own store imports IGES files (ADR 1003): good ones, and broken ones that the native engine reads and WASM refuses.
+ * `--iges <file>` times one more file, such as a large one.
+ *
  * Needs the dev server on 127.0.0.1:5391, and a `desktop.exe` built with craft-worker and the OCCT DLLs beside it. A window opens and closes.
  *
  *   node scripts/verify-shared-buffers.mjs [--exe <desktop.exe>] [--n 200] [--port 9445] [--out out/shared-buffers.json]
  */
 import { execFileSync, spawn } from 'node:child_process';
-import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
-import { cpus } from 'node:os';
+import { mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { cpus, tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -28,6 +31,7 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 /** Runs in the page after every load. */
 async function installProbe() {
   const { EngineTransport } = await import('/src/worker/transport.ts');
+  const { store } = await import('/src/state/store.ts');
   const { decodeFrame, encodeFrame, blobRef } = await import('/src/worker/frame.ts');
   const make = () => new EngineTransport({ wasm: async () => undefined, native: true });
   const transport = new EngineTransport({ wasm: async () => undefined, native: true });
@@ -105,6 +109,45 @@ async function installProbe() {
       await invoke('craft_job_cancel', { job });
       const { metadata } = decodeFrame(new Uint8Array(reply));
       return metadata.error ?? metadata.result;
+    },
+    /** Milliseconds of `n` tries of an IGES file, `gap` ms apart, by the product's own call. */
+    tryIges: async (text, n, gap, limit, expected) => {
+      const bytes = new TextEncoder().encode(text);
+      const ms = [];
+      for (let i = 0; i < n; i++) {
+        await new Promise((r) => setTimeout(r, gap));
+        const start = performance.now();
+        const answer = await transport.tryIges(bytes, limit);
+        if (answer !== expected) throw new Error(`tryIges: ${answer}, expected ${expected}`);
+        ms.push(performance.now() - start);
+      }
+      return ms;
+    },
+    /** 「輸入」 of a file through the page's command, the file dialog answered with it; what the document holds after. */
+    importFile: async (name, text) => {
+      const until = async (done, what) => {
+        for (let t = 0; !done(); t += 50) {
+          if (t > 60_000) throw new Error(`timeout waiting for ${what}`);
+          await new Promise((r) => setTimeout(r, 50));
+        }
+      };
+      const state = () => store.getState();
+      await until(() => state().bootMs !== null && !state().rebuilding, 'the page');
+      const before = store.history.doc;
+      const asked = { prepare: commands.craft_job_prepare ?? 0, call: commands.craft_job_call ?? 0 };
+      window.showOpenFilePicker = async () => [{ kind: 'file', name, getFile: async () => new File([text], name) }];
+      await store.importStep();
+      await until(() => !state().rebuilding && store.importTrial === null, 'the import');
+      await new Promise((r) => setTimeout(r, 300));
+      await until(() => state().bootMs !== null && !state().rebuilding, 'the rebuild after it');
+      return {
+        same: store.history.doc === before,
+        imports: store.history.doc.features.filter((f) => f.type === 'importedBody').length,
+        ok: state().result.features.every((f) => f.status === 'ok'),
+        volume: state().result.mass?.volume ?? 0,
+        notice: state().notice?.text ?? '',
+        commands: { prepare: (commands.craft_job_prepare ?? 0) - asked.prepare, call: (commands.craft_job_call ?? 0) - asked.call },
+      };
     },
     call: (method, ...a) => transport.callNative(method, a).then((r) => r.result),
     cancelDuringSpin: async () => {
@@ -346,6 +389,35 @@ try {
   const mapped = (a, b) => +((b.virtual - a.virtual) / MIB).toFixed(1);
   const kept = [mapped(loaded.host, reloaded.host), ...loaded.workers.map((w) => mapped(w, reloaded.workers.find((x) => x.pid === w.pid) ?? { virtual: Infinity }))];
   check('10 reloads recover and release the old buffers', pairMiB.host > 48 && pairMiB.worker > 48 && kept.every((m) => m < 24), { onePairMiB: pairMiB, addressSpaceGrownMiB: kept, handles: [loaded.host.handles, reloaded.host.handles], craftInvokeTotalAndAdded: bootCalls });
+  const iges = (name) => readFileSync(join(ROOT, 'tests/fixtures/iges', `${name}.igs`), 'utf8');
+  const tried = async (text, n, gap, limit = 60_000, expected = 'reads') => stats(await evaluate(`probe.tryIges(${JSON.stringify(text)}, ${n}, ${gap}, ${limit}, '${expected}')`));
+  await tried(iges('plate'), 1, 0);
+  const ahead = await tried(iges('plate'), 100, 400);
+  const inARow = await tried(iges('plate'), 20, 0);
+  const larger = arg('iges') ? { bytes: readFileSync(arg('iges')).length, ...(await tried(readFileSync(arg('iges'), 'utf8'), 10, 400)) } : null;
+  check('trying a small IGES file with a job ready, median < 40 ms', ahead.median < 40, { ahead, inARow, larger });
+
+  const folders = () => { try { return readdirSync(join(tmpdir(), '3d-craft-file-jobs')).filter((d) => d.startsWith(`${child.pid}-`)); } catch { return []; } };
+  const settled = async () => { await sleep(1500); const p = processes(); return { workers: p.workers.length, folders: folders().length }; };
+  const resting = await settled();
+  await tried(iges('plate'), 5, 400, 1, 'stalled'); // it takes about 10 ms, so its job is killed at work
+  const stopped = await settled();
+  await tried(iges('crashes-natively'), 1, 0, 60_000, 'unsure');
+  const crashed = await settled();
+  const same = (a) => JSON.stringify(a) === JSON.stringify(resting);
+  check('a file past its time and one that crashes its job leave no process or folder', resting.folders === 1 && same(stopped) && same(crashed), { resting, stopped, crashed });
+
+  const plate = await evaluate(`probe.importFile('plate.igs', ${JSON.stringify(iges('plate'))})`);
+  check('the page imports an IGES file', plate.imports === 1 && plate.ok && Math.abs(plate.volume / 12_000 - 1) < 1e-6 && plate.commands.prepare === 1 && plate.commands.call === 1, { plate });
+  const takenBack = [];
+  for (const name of ['broken-047-v-block-brep', 'broken-080-v-block-brep', 'broken-129-torus-faces', 'broken-404-torus-faces']) {
+    takenBack.push(await evaluate(`probe.importFile('${name}.igs', ${JSON.stringify(iges(name))})`));
+  }
+  check('files WASM refuses after the native engine read them are taken back', takenBack.every((r) => r.same && r.ok && /無法輸入|Cannot import|Could not import/.test(r.notice)), { takenBack });
+  const again = await evaluate(`probe.importFile('plate.igs', ${JSON.stringify(iges('plate'))})`);
+  const leftover = await settled();
+  check('the next import works, and nothing is left over', again.imports === 2 && again.ok && same(leftover), { again, leftover });
+
   const warnings = consoleErrors.filter((t) => /craft|shared|native/i.test(t));
   check('no console errors from the exchange', warnings.length === 0, { warnings, otherConsoleMessages: consoleErrors.length - warnings.length });
 } catch (e) {

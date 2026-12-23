@@ -114,6 +114,7 @@ fn main() {
             #[cfg(windows)]
             craft_shared::craft_invoke_shared,
             craft::craft_worker_cancel,
+            craft::craft_job_prepare,
             craft::craft_job_spawn,
             craft::craft_job_cancel,
             craft::craft_job_call,

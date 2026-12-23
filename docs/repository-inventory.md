@@ -7,8 +7,8 @@
 | 項目 | 程式來源值 |
 |---|---|
 | 零件／組合件／工程圖 Schema | 98／9／51 |
-| ADR 文件 | 306 |
-| 瀏覽器檔案／可執行腳本／呼叫 | 248／243／305 |
+| ADR 文件 | 307 |
+| 瀏覽器檔案／可執行腳本／呼叫 | 249／244／306 |
 | 實機清單項目 | 101 |
 | 本地 wiki/ | 不存在；未假定另有遠端 wiki |
 
@@ -680,6 +680,7 @@ Cargo.lock：423個package條目（含本專案）；`native/Cargo.lock`：44個
 - [ADR 1000：頁面與原生 worker 共用 WebView2 共享緩衝區](<adr/1000-shared-buffers-page-to-worker.md>)
 - [ADR 1001：worker 的回覆通道與 stdout 分離](<adr/1001-worker-reply-channel.md>)
 - [ADR 1002：讀檔 job 的 AppContainer 降權與 CraftFrame fuzz](<adr/1002-file-job-sandbox-and-fuzz.md>)
+- [ADR 1003：IGES 先由原生引擎試讀，重建失敗就撤回匯入](<adr/1003-native-iges-probe-on-trial.md>)
 
 ### 架構路線圖
 

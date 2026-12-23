@@ -141,7 +141,7 @@ impl WorkerChannel {
     /// Spawn the worker inside the AppContainer for untrusted files (ADR 1002): it reads nothing
     /// but its own executable and DLLs, has no network, starts no process, and is refused more than
     /// `process_memory` bytes. Its temporary files go to a folder under `folder_root` that no other
-    /// job can open and that is removed when it ends. It joins `host_job` (dies with the host) before it runs.
+    /// job can open and that is removed when it ends. It is created in `host_job` (dies with the host).
     #[cfg(windows)]
     pub fn spawn_sandboxed(
         exe: &std::path::Path,
@@ -151,17 +151,15 @@ impl WorkerChannel {
         folder_root: &std::path::Path,
     ) -> io::Result<Self> {
         let folder = crate::job_folder::JobFolder::create(folder_root)?;
+        let limits = crate::job_object::LimitedJob::for_one_process(process_memory)?;
+        // Order matters: the worker's own job nests inside the host job.
+        let jobs = [host_job.handle(), limits.handle()];
         let suspended = {
             let _guard = SPAWN_LOCK
                 .lock()
                 .map_err(|_| io::Error::other("spawn lock poisoned"))?;
-            crate::sandbox::spawn_suspended(exe, folder)?
+            crate::sandbox::spawn_suspended(exe, folder, &jobs)?
         };
-        // Order matters: the host job first, then the worker's own job nests inside it.
-        let process = suspended.process.handle();
-        host_job.assign_handle(process)?;
-        let limits = crate::job_object::LimitedJob::for_one_process(process_memory)?;
-        limits.assign_handle(process)?;
         let (process, stdin, stdout) = suspended.resume();
         let pid = process.id();
         Ok(Self {

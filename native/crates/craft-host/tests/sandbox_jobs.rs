@@ -68,6 +68,49 @@ fn a_file_job_runs_in_the_container_and_reads_iges() {
     assert_eq!(sup.live_workers(), 0);
 }
 
+/// `probeIges` (ADR 1003): a good file gives its solid, a broken one the reason, each in a job of
+/// its own, and neither leaves a process or a folder behind.
+#[test]
+fn a_file_job_tries_an_iges_file_as_an_import() {
+    let good = include_bytes!("../../../../tests/fixtures/iges/plate.igs");
+    let text = String::from_utf8(good.to_vec()).expect("ascii");
+    let (at, _) = text.match_indices("\n108,").next().expect("a plane");
+    let mut broken = good.to_vec();
+    // The record of a plane ends at its first parameter: OCCT's reader in WASM never comes back.
+    broken[at + 1..at + 65].copy_from_slice(format!("{:<64}", "108,0.;").as_bytes());
+
+    let sup = supervisor();
+    let probe = |data: &[u8]| {
+        let job = sup.spawn_job(JobKind::ReadsFiles).expect("spawn file job");
+        let blob = OwnedBlob {
+            dtype: DType::U8,
+            data: data.to_vec(),
+        };
+        let args = vec![blob_ref(0), Value::from(true)];
+        let reply = sup
+            .job_call_with_progress(job, method::PROBE_IGES, args, &[blob], &mut |_| {})
+            .expect("probeIges answers");
+        sup.cancel_job(job).expect("cancel");
+        reply.response
+    };
+
+    let found = probe(good).result.expect("the plate reads");
+    // Exported as surfaces: sewing them is what makes the solid.
+    assert_eq!(found["sewn"].as_bool(), Some(true), "{found}");
+    assert_eq!(found["faces"].as_u64(), Some(6), "{found}");
+    assert_eq!(found["validAfter"].as_bool(), Some(true), "{found}");
+    let volume = found["volume"].as_f64().expect("volume");
+    assert!((volume / 12_000.0 - 1.0).abs() < 1e-6, "{found}");
+
+    let refused = probe(&broken).error.expect("the broken plate is refused");
+    assert!(!refused.message.is_empty(), "{refused:?}");
+    let refused = probe(b"not an IGES file").error.expect("refused");
+    assert!(!refused.message.is_empty(), "{refused:?}");
+
+    sup.shutdown();
+    assert_eq!(sup.live_workers(), 0);
+}
+
 /// A file method sent to the wrong worker is refused, not run with the user's rights.
 #[test]
 fn only_a_file_job_reads_files() {
@@ -77,7 +120,11 @@ fn only_a_file_job_reads_files() {
         data: include_bytes!("fixtures/damaged-box.igs").to_vec(),
     };
     let compute = sup.spawn_job(JobKind::Compute).expect("compute job");
-    for name in [method::IGES_READ_PROBE, method::SHAPE_READ_PROBE] {
+    for name in [
+        method::IGES_READ_PROBE,
+        method::PROBE_IGES,
+        method::SHAPE_READ_PROBE,
+    ] {
         let args = || vec![blob_ref(0)];
         let replies = [
             sup.invoke_with_blobs(name, args(), &[file()]),

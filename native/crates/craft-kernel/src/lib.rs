@@ -272,6 +272,20 @@ pub struct StepImportResult {
     pub valid_after: bool,
 }
 
+/// What an IGES file held and what was made of it (`ImportDiagnostics` in packages/kernel/src/types.ts).
+#[derive(Debug)]
+pub struct IgesImportResult {
+    pub shape: ShapeHandle,
+    pub solids: u32,
+    pub faces: u32,
+    pub faces_after: u32,
+    pub loose_faces: u32,
+    pub valid_before: bool,
+    pub healed: bool,
+    pub sewn: bool,
+    pub valid_after: bool,
+}
+
 /// A message OCCT sent while it worked, in English as OCCT words it.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct KernelMessage {
@@ -445,6 +459,27 @@ impl KernelContext {
             shape: ShapeHandle::new(out.handle, Arc::clone(&self.inner)),
             solids_before: out.solids_before,
             faces_before: out.faces_before,
+            faces_after: out.faces_after,
+            loose_faces: out.loose_faces,
+            valid_before: out.valid_before,
+            healed: out.healed,
+            sewn: out.sewn,
+            valid_after: out.valid_after,
+        })
+    }
+
+    /// Reads an IGES file into solids, as `importIges` in packages/kernel/src/kernel.ts does.
+    pub fn import_iges_file(
+        &self,
+        path: &str,
+        sew_tolerance: f64,
+    ) -> Result<IgesImportResult, KernelError> {
+        let out = ffi::import_iges_file(self.inner.occt(), path, sew_tolerance);
+        check_status(out.status)?;
+        Ok(IgesImportResult {
+            shape: ShapeHandle::new(out.handle, Arc::clone(&self.inner)),
+            solids: out.solids,
+            faces: out.faces,
             faces_after: out.faces_after,
             loose_faces: out.loose_faces,
             valid_before: out.valid_before,

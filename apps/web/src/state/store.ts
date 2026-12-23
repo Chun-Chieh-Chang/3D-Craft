@@ -640,6 +640,8 @@ function readMeasureOptions(): MeasureOptions {
 class AppStore {
   // Like SolidWorks the program starts on an empty part; the demo part is 「新示範件」 in the file menu.
   private history = new DocHistory(createEmptyPart());
+  /** An import only the native engine has read so far (see `probeIges`). */
+  private importTrial: { history: DocHistory; featureId: Id; takeBack: () => boolean; forget: () => void } | null = null;
   /** The live link to an AI agent (ADR 0238). It always reads the history and the blobs of now, which `load` replaces. */
   readonly ai = ((self: AppStore) =>
     new AiBridge({
@@ -1777,8 +1779,12 @@ class AppStore {
   // ------------------------------------------------------------ document commands (B7.1)
 
   execute(cmd: Command): boolean {
+    return this.attempt(() => this.history.execute(cmd));
+  }
+
+  private attempt(change: () => void): boolean {
     try {
-      this.history.execute(cmd);
+      change();
       if (this.state.notice?.kind === 'error') this.set({ notice: null });
       return true;
     } catch (e) {
@@ -3774,6 +3780,7 @@ class AppStore {
   private workerCrashed(e: Error): void {
     this.crashesInARow += 1;
     this.restartWorker();
+    if (this.takeBackImport(e.message)) return; // which asks for the rebuild
     if (this.crashesInARow >= 2) {
       this.notify(t('worker.crashedAgain', { why: e.message }), 'error');
       return;
@@ -3918,6 +3925,7 @@ class AppStore {
       const result = await this.withinLimit(this.api.rebuild({ seq, doc, ...(sources ? { sources } : {}), ...(until === undefined ? {} : { until }) }));
       if (worker !== this.workerGeneration) return; // the worker was replaced meanwhile: this is not an answer to use
       this.crashesInARow = 0;
+      this.judgeImport(result.features);
       // A queued request supersedes this result: showing it would briefly contradict the current document.
       if (result.seq === this.seq && !this.pending) {
         this.set({ result, ...this.referenceProblemsOf(result) });
@@ -3930,7 +3938,8 @@ class AppStore {
       if (worker !== this.workerGeneration) return;
       if (e instanceof StalledError) {
         this.restartWorker();
-        this.notify(t('worker.stalled', { seconds: Math.round(this.rebuildLimitMs / 1000) }), 'error');
+        const seconds = Math.round(this.rebuildLimitMs / 1000);
+        if (!this.takeBackImport(t('import.igesStalled', { seconds }))) this.notify(t('worker.stalled', { seconds }), 'error');
       } else this.notify(t('rebuild.failed', { why: e instanceof Error ? e.message : String(e) }), 'error');
     } finally {
       if (worker === this.workerGeneration) {
@@ -4133,6 +4142,7 @@ class AppStore {
   private async openFile(): Promise<void> {
     try {
       // Open the file picker directly. A native folder dialog can consume the gesture the file picker requires.
+      this.transport.prepareFileJob();
       const picked = await pickFileToOpen(this.project ?? this.remembered);
       if (!picked) return;
       if (await isPackageData(picked.bytes)) return await this.unpackPackage(picked);
@@ -4255,6 +4265,7 @@ class AppStore {
   /** 「輸入 STEP／IGES／STL」 (F2.1–F2.3): the file's solids become an imported body at the rollback bar, in one undoable step; an STL asks its unit first. */
   async importStep(): Promise<void> {
     try {
+      this.transport.prepareFileJob();
       const picked = await pickImportFile();
       if (picked) await this.importData(picked.name, picked.bytes);
     } catch (e) {
@@ -4335,15 +4346,24 @@ class AppStore {
     if (isStlFile({ name: fileName, bytes: data })) return this.readStl(fileName, data);
     // what the bytes say first (a STEP file saved as .igs is read as STEP), then the name
     const kind = isStepData(data) ? 'step' : isIgesFile({ name: fileName, bytes: data }) ? 'iges' : 'step';
-    if (kind === 'iges' && !(await this.probeIges(fileName, data))) return;
+    const probe = kind === 'iges' ? await this.probeIges(fileName, data) : 'reads';
+    if (probe === 'refused') return;
     const sha256 = await sha256Hex(data);
+    const known = this.blobs.has(sha256);
     await this.api.addBlob(sha256, data);
     this.blobs.set(sha256, data);
     const doc = this.history.doc;
     const ids = this.allocator();
     const blob: BlobRef = { id: ids.take('blob'), sha256, kind, fileName };
     const feature: ImportedBodyFeature = { id: ids.take('import'), type: 'importedBody', name: nextName(doc, t('feature.importName')), suppressed: false, blob: blob.id };
-    if (this.execute({ type: 'importBody', blob, feature, index: doc.rollbackIndex ?? doc.features.length })) {
+    const cmd: Command = { type: 'importBody', blob, feature, index: doc.rollbackIndex ?? doc.features.length };
+    const history = this.history;
+    const imported = this.attempt(() => {
+      if (probe === 'reads') return history.execute(cmd);
+      const takeBack = history.tryOut(cmd);
+      this.importTrial = { history, featureId: feature.id, takeBack, forget: () => void (known || this.blobs.delete(sha256)) };
+    });
+    if (imported) {
       this.set({ selected: feature.id, selectedFace: null, selectedElements: [], fitRequest: this.state.fitRequest + 1 });
       this.notify(t('file.imported', { name: fileName }));
     }
@@ -4388,24 +4408,65 @@ class AppStore {
   /**
    * Reads an IGES file in a worker of its own before it goes into the document (F2.2): OCCT's IGES reader loops for ever on some broken files and
    * cannot be interrupted, and a file in the document is read again by every rebuild. The worker gets the rebuild's time limit and is terminated after.
-   * True when the file reads; otherwise the user is told why and nothing is added.
+   * `refused`: the user is told why and nothing is to be added.
+   *
+   * The desktop version asks the native engine first, which takes about 10 ms where a new WASM kernel takes 500 (ADR 1003). `reads natively` is not yet
+   * the last word: the document is rebuilt by WASM, which refuses a few broken files that the native engine reads. The import is then on trial until
+   * its first rebuild. One import is on trial at a time, and none inside an edit session, whose steps it could not be taken out of.
    */
-  private async probeIges(fileName: string, data: Uint8Array): Promise<boolean> {
+  private async probeIges(fileName: string, data: Uint8Array): Promise<'reads' | 'reads natively' | 'refused'> {
     this.notify(t('import.igesChecking', { name: fileName }));
+    const stalledWhy = () => t('import.igesStalled', { seconds: Math.round(this.rebuildLimitMs / 1000) });
+    if (!this.importOnTrial() && !this.history.inTransaction) {
+      const native = await this.transport.tryIges(data, this.rebuildLimitMs);
+      if (native === 'reads') return 'reads natively';
+      if (native === 'stalled') {
+        this.notify(t('file.importFailed', { why: stalledWhy() }), 'error');
+        return 'refused';
+      }
+    }
     const worker = new Worker(new URL('../worker/probe.worker.ts', import.meta.url), { type: 'module' });
     let timer: ReturnType<typeof setTimeout> | undefined;
     try {
       const stalled = new Promise<never>((_, reject) => (timer = setTimeout(() => reject(new StalledError()), this.rebuildLimitMs)));
       await Promise.race([Comlink.wrap<ProbeApi>(worker).probeIges(data, getLocale()), stalled]);
-      return true;
+      return 'reads';
     } catch (e) {
-      const why = e instanceof StalledError ? t('import.igesStalled', { seconds: Math.round(this.rebuildLimitMs / 1000) }) : e instanceof Error ? e.message : String(e);
+      const why = e instanceof StalledError ? stalledWhy() : e instanceof Error ? e.message : String(e);
       this.notify(t('file.importFailed', { why }), 'error');
-      return false;
+      return 'refused';
     } finally {
       clearTimeout(timer);
       worker.terminate();
     }
+  }
+
+  /** The import on trial, while it is in the open document: undoing it takes it out, and redoing it brings it back on trial. */
+  private importOnTrial() {
+    const trial = this.importTrial;
+    return trial && trial.history === this.history && findFeature(this.history.doc, trial.featureId) ? trial : null;
+  }
+
+  /** An import on trial has had its first rebuild: it stays, or it is taken back. */
+  private judgeImport(features: RebuildPayload['features']): void {
+    const result = features.find((f) => f.id === this.importTrial?.featureId);
+    if (result?.status === 'ok') this.importTrial = null;
+    else if (result?.status === 'error') this.takeBackImport(result.message ?? '');
+  }
+
+  /**
+   * Takes back the import on trial, as though the file had been refused before it was added, and says why. After other edits it can no longer be
+   * taken out of the history and is deleted instead. False when there is none, or when an edit session is open: the rebuild after it judges again.
+   */
+  private takeBackImport(why: string): boolean {
+    const trial = this.importOnTrial();
+    if (!trial || this.history.inTransaction) return false;
+    this.importTrial = null;
+    if (this.state.selected === trial.featureId) this.set({ selected: null });
+    if (trial.takeBack()) trial.forget();
+    else if (!this.execute({ type: 'deleteFeatures', featureIds: [trial.featureId] })) return false;
+    this.notify(t('file.importFailed', { why }), 'error');
+    return true;
   }
 
   /** 「儲存檔案」: into the file the document came from; one never saved asks for a name. True when saved. */

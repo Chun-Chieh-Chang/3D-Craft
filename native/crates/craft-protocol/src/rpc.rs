@@ -140,7 +140,7 @@ pub const JOB_FOLDER: &str = "CRAFT_JOB_FOLDER";
 pub mod method {
     /// Methods that hand a file to an OCCT reader. A worker outside the sandbox refuses them (ADR 1002).
     pub fn reads_files(name: &str) -> bool {
-        matches!(name, IGES_READ_PROBE | SHAPE_READ_PROBE)
+        matches!(name, PROBE_IGES | IGES_READ_PROBE | SHAPE_READ_PROBE)
     }
 
     pub const INIT: &str = "init";
@@ -175,6 +175,9 @@ pub mod method {
     pub const STDOUT_PROBE: &str = "stdoutProbe";
     /// Sends `count` messages through OCCT's messenger, info, warning, alarm and fail in turn (test).
     pub const MESSAGE_PROBE: &str = "messageProbe";
+    /// Tries the IGES file in blob 0 before it is imported (F2.2): what it holds, or a refusal. With
+    /// `true` as the second argument the volume too, to compare the engines.
+    pub const PROBE_IGES: &str = "probeIges";
     /// Reads the `BinTools` shape in blob 0 and writes it back (file fuzz test).
     pub const SHAPE_READ_PROBE: &str = "shapeReadProbe";
     /// Reads the IGES file in blob 0 with OCCT's reader and counts what it found (message test).

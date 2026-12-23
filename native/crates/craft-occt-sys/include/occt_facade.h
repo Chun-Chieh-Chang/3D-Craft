@@ -26,6 +26,7 @@ struct FfiStepImportOut;
 struct FfiBytesOut;
 struct FfiTriangulationOut;
 struct FfiIgesReadOut;
+struct FfiIgesImportOut;
 struct FfiMessages;
 struct FfiFrame;
 struct FfiThreadSpec;
@@ -105,6 +106,9 @@ FfiMessages take_messages();
 void send_test_messages(std::size_t count);
 // Reads an IGES file and transfers its roots, without healing (test of the reader's messages).
 FfiIgesReadOut read_iges_file(rust::Str path);
+// Reads an IGES file and makes solids of it with the steps and the tolerance of `importIges` in packages/kernel/src/kernel.ts,
+// which has to give the same answer.
+FfiIgesImportOut import_iges_file(const OcctRegistry& reg, rust::Str path, double sew_tolerance);
 // Writes `count` bytes with std::cout and as many with printf (test of the reply channel).
 void write_to_stdout(std::size_t count);
 FfiBytesOut bintools_write_bytes(const OcctRegistry& reg, std::uint64_t handle);

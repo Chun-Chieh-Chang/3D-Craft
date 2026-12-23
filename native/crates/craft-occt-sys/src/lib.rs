@@ -132,6 +132,20 @@ pub mod ffi {
     }
 
     #[derive(Clone, Debug)]
+    pub struct FfiIgesImportOut {
+        pub status: FfiStatus,
+        pub handle: u64,
+        pub solids: u32,
+        pub faces: u32,
+        pub faces_after: u32,
+        pub loose_faces: u32,
+        pub valid_before: bool,
+        pub healed: bool,
+        pub sewn: bool,
+        pub valid_after: bool,
+    }
+
+    #[derive(Clone, Debug)]
     pub struct FfiTriangulationOut {
         pub status: FfiStatus,
         pub faces: u32,
@@ -200,6 +214,8 @@ pub mod ffi {
         fn take_messages() -> FfiMessages;
         fn send_test_messages(count: usize);
         fn read_iges_file(path: &str) -> FfiIgesReadOut;
+        fn import_iges_file(reg: &OcctRegistry, path: &str, sew_tolerance: f64)
+            -> FfiIgesImportOut;
         fn write_to_stdout(count: usize);
         fn bintools_write_bytes(reg: &OcctRegistry, handle: u64) -> FfiBytesOut;
         fn bintools_read_bytes(reg: &OcctRegistry, bytes: &[u8]) -> FfiShapeOut;
