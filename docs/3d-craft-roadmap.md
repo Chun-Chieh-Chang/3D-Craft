@@ -441,7 +441,7 @@ C++ 例外一旦穿透 `extern "C"` / `cxx` 邊界進入 Rust stack frame 即屬
    - 以 `BinTools::Read` 直接從 `MotionPartData.shape` 記憶體區段載入各零件 `TopoDS_Shape`。
    - 嚴格執行 `AGENTS.md` §3.5（2026-12-17）：逐格位姿變換一律使用 `Located(TopLoc_Location)` 共用 `TShape`，以世界包圍盒 AABB 粗篩 + `BRepExtrema_DistShapeShape` 為主路徑，`BRepAlgoAPI_Common` 僅在確有接觸且需計算干涉體積時觸發。
    - 以 `rayon` 平行化影格距離檢測，並透過 Tauri Event 即時回傳 `progress(value)`。
-3. **`KernelApi.readStepAssembly`**：原生 64-bit `STEPCAFControl_Reader` 解析大型組件樹、產品名稱（含 Big5 / Windows-1252 非 UTF-8 舊檔相容轉碼）、sRGB 面／本體色彩與非剛體變換攔截。
+3. **`KernelApi.readStepAssembly`**：原生 64-bit `STEPCAFControl_Reader` 解析大型組件樹、產品名稱（含 Big5 / Windows-1252 非 UTF-8 舊檔相容轉碼）、sRGB 面／本體色彩與非剛體變換攔截。**2026-12-23 已接線**（[ADR 1004](adr/1004-native-step-assembly.md)）：計畫與 WASM 相同；116.5 MB／1951 個零件原生 32.3 s、WASM 39.6 s，WASM 也讀得完，所以 Go／No-Go 第 3 項「> 100 MB」的前提尚未被證明。
 4. ~~**`JobApi.recognizeFeatures`**：移植匯入實體特徵辨識與近似重建管線（含 `approximateSplines` 與 `BudgetError` 守門）。~~ **依 Q11 移到 M4b 之後**：它反覆呼叫 `regen.rebuild()`，需要完整特徵再生；與 M4b 決策點一起評估。
 
 #### Go / No-Go 量化驗收指標

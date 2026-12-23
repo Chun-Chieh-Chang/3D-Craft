@@ -145,6 +145,49 @@ pub mod ffi {
         pub valid_after: bool,
     }
 
+    /// A component of an assembly read from STEP: `StepAssemblyNode` in packages/kernel/src/types.ts.
+    #[derive(Clone, Debug)]
+    pub struct FfiStepAsmChild {
+        /// Empty when the component has no name.
+        pub name: String,
+        pub prototype: u32,
+        /// Row-major 3 x 3.
+        pub rotation: [f64; 9],
+        pub translation: [f64; 3],
+    }
+
+    /// A product of a STEP file: `StepAssemblyPrototype` in packages/kernel/src/types.ts.
+    #[derive(Clone, Debug)]
+    pub struct FfiStepAsmProto {
+        /// Empty when the product has no name.
+        pub name: String,
+        pub assembly: bool,
+        pub children: Vec<FfiStepAsmChild>,
+        /// Parts: the shape in the registry.
+        pub handle: u64,
+        /// Parts: "#rrggbb" or empty for each face, or no entries when no face has a color.
+        pub face_colors: Vec<String>,
+        /// Parts: the color of the whole product, or empty.
+        pub color: String,
+    }
+
+    #[derive(Clone, Debug)]
+    pub struct FfiStepAsmOut {
+        pub status: FfiStatus,
+        pub prototypes: Vec<FfiStepAsmProto>,
+        pub root: u32,
+    }
+
+    #[derive(Clone, Debug)]
+    pub struct FfiStepPartOut {
+        pub status: FfiStatus,
+        pub bytes: Vec<u8>,
+        /// Faces of the shape given (before closed faces are cut in two).
+        pub faces: u32,
+        /// The closed faces could not be cut, and the shape was written as it is.
+        pub seam_kept: bool,
+    }
+
     #[derive(Clone, Debug)]
     pub struct FfiTriangulationOut {
         pub status: FfiStatus,
@@ -216,6 +259,8 @@ pub mod ffi {
         fn read_iges_file(path: &str) -> FfiIgesReadOut;
         fn import_iges_file(reg: &OcctRegistry, path: &str, sew_tolerance: f64)
             -> FfiIgesImportOut;
+        fn read_step_assembly(reg: &OcctRegistry, path: &str) -> FfiStepAsmOut;
+        fn write_step_part(reg: &OcctRegistry, handle: u64, product_name: &str) -> FfiStepPartOut;
         fn write_to_stdout(count: usize);
         fn bintools_write_bytes(reg: &OcctRegistry, handle: u64) -> FfiBytesOut;
         fn bintools_read_bytes(reg: &OcctRegistry, bytes: &[u8]) -> FfiShapeOut;

@@ -22,8 +22,10 @@
  */
 
 import * as Comlink from 'comlink';
+import { getLocale, LEGACY_ENCODING, t } from '@3db/i18n';
+import type { StepAssemblyPlan } from '@3db/io';
 import type { KernelApi } from './protocol';
-import { FLAG_ERROR, FLAG_RESPONSE, blobOf, blobRef, decodeFrame, encodeFrame, DType, type BlobInput } from './frame';
+import { FLAG_ERROR, FLAG_RESPONSE, asBlobRef as asBlobIndex, blobOf, blobRef, decodeFrame, encodeFrame, DType, type BlobInput } from './frame';
 import { exchange, type TauriInvoke } from './nativeExchange';
 
 /** Master switch for native routing (roadmap §4 M1b; on since 2026-12-22, see the header). */
@@ -132,6 +134,60 @@ function within<T>(answer: Promise<T>, ms: number): Promise<T> {
   let timer: ReturnType<typeof setTimeout>;
   const late = new Promise<never>((_, reject) => (timer = setTimeout(() => reject(new TimeoutError()), ms)));
   return Promise.race([answer, late]).finally(() => clearTimeout(timer));
+}
+
+/**
+ * A native `readStepAssembly` answer as the plan the WASM worker gives (`StepAssemblyPlan`): each part's `step` is the index of its blob. Anything else
+ * throws, so that WASM reads the file instead.
+ */
+export function stepAssemblyPlanOf(reply: RpcReply): StepAssemblyPlan {
+  const bad = (what: string): never => {
+    throw new Error(`readStepAssembly answer: ${what}`);
+  };
+  const get = (v: unknown, k: string) => metaGet(v, k);
+  const name = (v: unknown) => (v === null || v === undefined ? null : typeof v === 'string' ? v : bad('a name is not text'));
+  const numbers = (v: unknown, n: number) => (Array.isArray(v) && v.length === n && v.every((x) => typeof x === 'number' && Number.isFinite(x)) ? (v as number[]) : bad('a motion is not numbers'));
+  const color = (v: unknown) => (typeof v === 'string' && /^#[0-9a-f]{6}$/.test(v) ? v : bad('a color is not #rrggbb'));
+  const list = get(reply.result, 'prototypes');
+  if (!Array.isArray(list)) bad('no products');
+  const count = (list as unknown[]).length;
+  const prototypes: StepAssemblyPlan['prototypes'] = (list as unknown[]).map((p) => {
+    const children = get(p, 'children');
+    const part = get(p, 'part');
+    if ((children === undefined) === (part === undefined)) bad('a product is not a part or an assembly');
+    if (children !== undefined) {
+      if (!Array.isArray(children)) bad('the components are not a list');
+      return {
+        name: name(get(p, 'name')),
+        children: (children as unknown[]).map((c) => {
+          const prototype = get(c, 'prototype');
+          if (typeof prototype !== 'number' || !Number.isInteger(prototype) || prototype < 0 || prototype >= count) bad('a component points at no product');
+          const tr = numbers(get(c, 'translation'), 3);
+          return { name: name(get(c, 'name')), prototype: prototype as number, rotation: numbers(get(c, 'rotation'), 9), translation: [tr[0]!, tr[1]!, tr[2]!] as [number, number, number] };
+        }),
+      };
+    }
+    const step = asBlobIndex(get(part, 'step'));
+    const faceCount = get(part, 'faceCount');
+    if (step === null || step >= reply.blobs.length) bad('a part has no file');
+    if (typeof faceCount !== 'number' || !Number.isInteger(faceCount) || faceCount < 0) bad('a part has no face count');
+    const faceColors = get(part, 'faceColors');
+    const whole = get(part, 'color');
+    return {
+      name: name(get(p, 'name')),
+      part: {
+        step: reply.blobs[step!]!,
+        faceCount: faceCount as number,
+        ...(faceColors !== undefined ? { faceColors: Array.isArray(faceColors) && faceColors.length === faceCount ? faceColors.map((c) => (c === null ? null : color(c))) : bad('the face colors are not one a face') } : {}),
+        ...(whole !== undefined ? { color: color(whole) } : {}),
+      },
+    };
+  });
+  const root = get(reply.result, 'root');
+  if (typeof root !== 'number' || !Number.isInteger(root) || root < 0 || root >= count) bad('the top is no product');
+  const encoding = get(reply.result, 'nameEncoding');
+  if (encoding !== undefined && typeof encoding !== 'string') bad('the code page is not text');
+  return { prototypes, root: root as number, ...(encoding !== undefined ? { nameEncoding: encoding as string } : {}) };
 }
 
 export interface TransportOptions {
@@ -266,24 +322,50 @@ export class EngineTransport {
    */
   async tryIges(data: Uint8Array, limitMs: number): Promise<'reads' | 'stalled' | 'unsure'> {
     if (!this.nativeActive) return 'unsure';
+    try {
+      await this.inFileJob('probeIges', [blobRef(0)], data, limitMs);
+      return 'reads';
+    } catch (e) {
+      return e instanceof TimeoutError ? 'stalled' : 'unsure';
+    }
+  }
+
+  /**
+   * The structure of an assembly STEP file read in a native job of its own (F2.8, M2), each part's shape written out as STEP: what `readStepAssembly`
+   * of the WASM worker gives, without loading the file into WASM memory. `null` when the native engine cannot say (refused, crashed, not started, an
+   * answer that is not a plan): WASM then reads the file and words any refusal. There is no time limit, as there is none for WASM.
+   */
+  async readStepAssembly(data: Uint8Array): Promise<StepAssemblyPlan | null> {
+    if (!this.nativeActive) return null;
+    try {
+      const reply = await this.inFileJob('readStepAssembly', [blobRef(0), LEGACY_ENCODING[getLocale()], t('stepasm.unnamed', { n: '{n}' })], data, null);
+      return stepAssemblyPlanOf(reply);
+    } catch {
+      return null;
+    }
+  }
+
+  /**
+   * One call in a native file job of its own (ADR 1002), which is ended after, whatever happened; a `TimeoutError` after `limitMs`. A file that ends the
+   * job says nothing about native routing, which stays on.
+   */
+  private async inFileJob(method: string, args: unknown[], data: Uint8Array, limitMs: number | null): Promise<RpcReply> {
     const invoke = tauriInvoke()!;
     const end = (job: unknown) => void invoke('craft_job_cancel', { job }).catch(() => undefined);
     const starting = invoke('craft_job_spawn', { kind: 'readsFiles' });
     let job: unknown;
     try {
       job = await within(starting, JOB_START_MS);
-    } catch {
+    } catch (e) {
       starting.then(end, () => undefined); // one that starts after all
-      return 'unsure';
+      throw e instanceof TimeoutError ? new Error('the file job did not start') : e;
     }
     try {
       const id = this.nextId++;
-      const frame = encodeFrame({ id, method: 'probeIges', args: [blobRef(0)] }, [blobOf(data)], 0);
-      const reply = (await within(invoke('craft_job_call', frame, { headers: { 'craft-job': String(job) } }), limitMs)) as ArrayBuffer | Uint8Array;
-      readReply(reply instanceof Uint8Array ? reply : new Uint8Array(reply), id);
-      return 'reads';
-    } catch (e) {
-      return e instanceof TimeoutError ? 'stalled' : 'unsure';
+      const frame = encodeFrame({ id, method, args }, [blobOf(data)], 0);
+      const answer = invoke('craft_job_call', frame, { headers: { 'craft-job': String(job) } }) as Promise<ArrayBuffer | Uint8Array>;
+      const reply = await (limitMs === null ? answer : within(answer, limitMs));
+      return readReply(reply instanceof Uint8Array ? reply : new Uint8Array(reply), id);
     } finally {
       end(job);
     }

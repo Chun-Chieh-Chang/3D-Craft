@@ -13,3 +13,4 @@ path = "src/main.rs"
 craft-protocol = { path = "../craft-protocol" }
 craft-kernel = { path = "../craft-kernel" }
 rmpv.workspace = true
+encoding_rs = { version = "0.8.44", default-features = false, features = ["alloc"] }

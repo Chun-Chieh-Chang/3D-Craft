@@ -7,7 +7,7 @@
 | 項目 | 程式來源值 |
 |---|---|
 | 零件／組合件／工程圖 Schema | 98／9／51 |
-| ADR 文件 | 307 |
+| ADR 文件 | 308 |
 | 瀏覽器檔案／可執行腳本／呼叫 | 249／244／306 |
 | 實機清單項目 | 101 |
 | 本地 wiki/ | 不存在；未假定另有遠端 wiki |
@@ -76,7 +76,7 @@
 
 npm lock條目：236，其中production標記129、development標記107。此處按lockfile記錄，不等同本機安裝數或實際bundle包含數。
 
-Cargo.lock：423個package條目（含本專案）；`native/Cargo.lock`：44個package條目。Rust授權未由lockfile提供，不能套用舊人工掃描結論。
+Cargo.lock：423個package條目（含本專案）；`native/Cargo.lock`：51個package條目。Rust授權未由lockfile提供，不能套用舊人工掃描結論。
 
 | npm套件 | 鎖定版本 | lockfile授權欄 | 分類 |
 |---|---|---|---|
@@ -681,6 +681,7 @@ Cargo.lock：423個package條目（含本專案）；`native/Cargo.lock`：44個
 - [ADR 1001：worker 的回覆通道與 stdout 分離](<adr/1001-worker-reply-channel.md>)
 - [ADR 1002：讀檔 job 的 AppContainer 降權與 CraftFrame fuzz](<adr/1002-file-job-sandbox-and-fuzz.md>)
 - [ADR 1003：IGES 先由原生引擎試讀，重建失敗就撤回匯入](<adr/1003-native-iges-probe-on-trial.md>)
+- [ADR 1004：組件 STEP 由原生讀檔 job 解析](<adr/1004-native-step-assembly.md>)
 
 ### 架構路線圖
 

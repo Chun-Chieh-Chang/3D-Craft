@@ -4315,10 +4315,12 @@ class AppStore {
    */
   private async importStepAssemblyNow(): Promise<void> {
     try {
+      this.transport.prepareFileJob();
       const picked = await pickStepFile();
       if (!picked) return;
       this.notify(t('stepasm.reading', { name: picked.name }));
-      const plan = await this.api.readStepAssembly(picked.bytes);
+      // natively on the desktop (M2): a large file does not have to fit in WASM memory; WASM reads it when the native engine cannot say
+      const plan = (await this.transport.readStepAssembly(picked.bytes)) ?? (await this.api.readStepAssembly(picked.bytes));
       const parts = plan.prototypes.filter((p) => p.part).length;
       const folder = await this.askForFolder(t('stepasm.askFolder', { name: picked.name, parts, subs: plan.prototypes.filter((p) => p.children).length - 1 }), true, picked.handle);
       if (!folder) return;

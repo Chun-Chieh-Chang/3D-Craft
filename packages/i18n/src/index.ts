@@ -26,6 +26,12 @@ const listeners = new Set<() => void>();
 
 export const getLocale = (): Locale => current;
 
+/**
+ * The code page text written as raw bytes is read in when it is not UTF-8 and does not say (a WHATWG encoding label): the one Windows uses for the
+ * language (F2.8: SolidWorks 2020 writes a STEP file's names so). Both engines read STEP names with it.
+ */
+export const LEGACY_ENCODING: Record<Locale, string> = { 'zh-TW': 'big5', en: 'windows-1252' };
+
 /** Switches the language of every text produced from now on. Texts already produced keep the language they had. */
 export function setLocale(locale: Locale): void {
   if (locale === current) return;

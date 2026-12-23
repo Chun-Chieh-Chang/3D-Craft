@@ -27,6 +27,8 @@ struct FfiBytesOut;
 struct FfiTriangulationOut;
 struct FfiIgesReadOut;
 struct FfiIgesImportOut;
+struct FfiStepAsmOut;
+struct FfiStepPartOut;
 struct FfiMessages;
 struct FfiFrame;
 struct FfiThreadSpec;
@@ -109,6 +111,13 @@ FfiIgesReadOut read_iges_file(rust::Str path);
 // Reads an IGES file and makes solids of it with the steps and the tolerance of `importIges` in packages/kernel/src/kernel.ts,
 // which has to give the same answer.
 FfiIgesImportOut import_iges_file(const OcctRegistry& reg, rust::Str path, double sew_tolerance);
+// The structure of an assembly STEP file through XCAF, as `readAssemblyStep` in packages/kernel/src/kernel.ts reads it: every
+// product once, a part with its shape (in the registry: the caller releases it) and the colors of its faces, an assembly with its
+// components. A component whose motion is not rigid is refused.
+FfiStepAsmOut read_step_assembly(const OcctRegistry& reg, rust::Str path);
+// A part's shape as a STEP file of its own, as `exportStep` writes it (AP214, millimetres, closed tori and spheres cut in two), with
+// the names as raw UTF-8: the caller escapes them.
+FfiStepPartOut write_step_part(const OcctRegistry& reg, std::uint64_t handle, rust::Str product_name);
 // Writes `count` bytes with std::cout and as many with printf (test of the reply channel).
 void write_to_stdout(std::size_t count);
 FfiBytesOut bintools_write_bytes(const OcctRegistry& reg, std::uint64_t handle);

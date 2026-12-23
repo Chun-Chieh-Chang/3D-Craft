@@ -286,6 +286,61 @@ pub struct IgesImportResult {
     pub valid_after: bool,
 }
 
+/// A component of an assembly read from STEP (`StepAssemblyNode` in packages/kernel/src/types.ts).
+#[derive(Clone, Debug, PartialEq)]
+pub struct StepAssemblyChild {
+    pub name: Option<String>,
+    /// Index of [`StepAssembly::prototypes`].
+    pub prototype: u32,
+    /// Row-major 3 x 3: a rotation (mirrors and scales are refused).
+    pub rotation: [f64; 9],
+    pub translation: [f64; 3],
+}
+
+/// What a product of a STEP file is.
+#[derive(Debug)]
+pub enum StepProduct {
+    Part {
+        shape: ShapeHandle,
+        /// "#rrggbb" or `None` for each face in `TopExp::MapShapes` order; `None` when no face has a color.
+        face_colors: Option<Vec<Option<String>>>,
+        /// The color of the whole product.
+        color: Option<String>,
+    },
+    Assembly {
+        children: Vec<StepAssemblyChild>,
+    },
+}
+
+/// A product of a STEP file, listed once however many components use it (`StepAssemblyPrototype`).
+#[derive(Debug)]
+pub struct StepAssemblyProduct {
+    pub name: Option<String>,
+    pub product: StepProduct,
+}
+
+/// What an assembly STEP holds: the products, and which one is the top (`StepAssemblyContents`).
+#[derive(Debug)]
+pub struct StepAssembly {
+    pub prototypes: Vec<StepAssemblyProduct>,
+    pub root: u32,
+}
+
+/// A part written as a STEP file of its own.
+#[derive(Debug)]
+pub struct StepPart {
+    /// The file, with names as raw UTF-8 (OCCT writes them so); ISO 10303-21 wants them escaped.
+    pub bytes: Vec<u8>,
+    /// Faces of the shape given, before closed tori and spheres are cut in two.
+    pub faces: u32,
+    /// The closed faces could not be cut, and the shape was written as it is.
+    pub seam_kept: bool,
+}
+
+fn non_empty(s: String) -> Option<String> {
+    (!s.is_empty()).then_some(s)
+}
+
 /// A message OCCT sent while it worked, in English as OCCT words it.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct KernelMessage {
@@ -486,6 +541,60 @@ impl KernelContext {
             healed: out.healed,
             sewn: out.sewn,
             valid_after: out.valid_after,
+        })
+    }
+
+    /// The structure of an assembly STEP file, as `readAssemblyStep` in packages/kernel/src/kernel.ts reads it.
+    pub fn read_step_assembly(&self, path: &str) -> Result<StepAssembly, KernelError> {
+        let out = ffi::read_step_assembly(self.inner.occt(), path);
+        check_status(out.status)?;
+        // every handle is owned from here on, whatever follows
+        let prototypes = out
+            .prototypes
+            .into_iter()
+            .map(|p| StepAssemblyProduct {
+                name: non_empty(p.name),
+                product: if p.assembly {
+                    StepProduct::Assembly {
+                        children: p
+                            .children
+                            .into_iter()
+                            .map(|c| StepAssemblyChild {
+                                name: non_empty(c.name),
+                                prototype: c.prototype,
+                                rotation: c.rotation,
+                                translation: c.translation,
+                            })
+                            .collect(),
+                    }
+                } else {
+                    StepProduct::Part {
+                        shape: ShapeHandle::new(p.handle, Arc::clone(&self.inner)),
+                        face_colors: (!p.face_colors.is_empty())
+                            .then(|| p.face_colors.into_iter().map(non_empty).collect()),
+                        color: non_empty(p.color),
+                    }
+                },
+            })
+            .collect();
+        Ok(StepAssembly {
+            prototypes,
+            root: out.root,
+        })
+    }
+
+    /// A part's shape as a STEP file of its own, as `exportStep` in packages/kernel/src/kernel.ts writes it.
+    pub fn write_step_part(
+        &self,
+        shape: &ShapeHandle,
+        product_name: &str,
+    ) -> Result<StepPart, KernelError> {
+        let out = ffi::write_step_part(self.inner.occt(), shape.raw_id(), product_name);
+        check_status(out.status)?;
+        Ok(StepPart {
+            bytes: out.bytes,
+            faces: out.faces,
+            seam_kept: out.seam_kept,
         })
     }
 

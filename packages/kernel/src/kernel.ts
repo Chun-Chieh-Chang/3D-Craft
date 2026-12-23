@@ -1,11 +1,10 @@
-import { getLocale, t, type Locale } from '@3db/i18n';
+import { getLocale, LEGACY_ENCODING, t } from '@3db/i18n';
 import type { BRepBuilderAPI_MakeShape, Geom_BSplineCurve, Geom_OffsetCurve, GProp_GProps, NCollection_Array1_gp_Pnt2d, NCollection_List_TopoDS_Shape, TopoDS_Shape, TopoDS_Wire } from 'libcascade/single/init';
 import { anyHit, buildBvh, nearestHitAt, triangleNormal } from './rays';
 import { forEachSample } from './sampling';
 import { escapeStepText, stepBytesAsAscii } from './stepText';
 
 /** The code page a STEP file's raw non-ASCII bytes are read in when they are not UTF-8 (the file does not say): that of the user's language. */
-const LEGACY_ENCODING: Record<Locale, string> = { 'zh-TW': 'big5', en: 'windows-1252' };
 import { inheritBodySurface, sameSurface } from './sameSurface';
 import { planSectionPath } from './sectionPath';
 import { chainEnds, loopPoints, sweepCurveVolumeFloor, sweepVolumeFloor } from './sweepFloor';

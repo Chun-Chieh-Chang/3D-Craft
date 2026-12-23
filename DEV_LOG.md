@@ -1,5 +1,27 @@
 # 3D-Craft 開發日誌 (DEV_LOG.md)
 
+## 2026-12-23 — 組件 STEP 由原生讀檔 job 解析（ADR 1004）
+
+**改動**：桌面版的「輸入 STEP 組件」先由沙箱內的讀檔 job 讀出產品樹、每個零件寫成自己的 STEP（`readStepAssembly`）；原生無法回答時由 WASM 讀。零件 STEP 照 WASM 的 `exportStep` 寫（含環面、球面切分），舊檔名稱的 Big5／Windows-1252 轉碼與 `\X2\` 跳脫移植到 Rust（`encoding_rs`）。語言對應的編碼表移到 `@3db/i18n` 的 `LEGACY_ENCODING`，兩個引擎共用。做法見 [ADR 1004](docs/adr/1004-native-step-assembly.md)。
+
+**驗證**：
+- 雙引擎比對 22 個情況（兩種語言）：計畫相同；零件 STEP 匯回 WASM 後面數、體積、面積都相同；DATA 段 40 個中 38 個逐字相同，另 2 個是整圈環面的一個座標在第 13 位有效數字不同。
+- 突變 4 項（sRGB 取整、不切環面、不去 BOM、平移分量對調）都轉紅。第一輪突變有一項結果作廢：還原檔案用 `mv` 保留了舊的修改時間，cargo 沒有重建 C++，跑到的是上一個突變；改為還原後 `touch` 再重跑。
+- 116.5 MB、1951 個零件產品：原生 32.3 s（讀檔 job 峰值私有位元組 959 MiB），WASM 39.6 s（Heap 128 → 1520 MiB）；計畫相同，1950 個零件 STEP 的 DATA 段全部相同。檔案以 `BRepBuilderAPI_Copy` 複製三個金樣零件產生（`Kernel.copy` 共用形狀，XCAF 會合併成同一個產品，第一次只得到 4 個產品、213 KB）。
+- `native-step-assembly.test.ts`（11 項）、`sandbox_jobs.rs` 新增讀 Big5 組件的讀檔 job 測試、`step_text.rs` 單元測試、clippy、fmt、typecheck；既有 STEP 組件三個測試檔與 `transport.test.ts`。
+
+**過程中發現**：
+- **WASM 也讀得完 116.5 MB 的組件**：roadmap「> 100 MB 無崩潰」的前提（WASM 讀不了）在這個樣本上不成立，原生只快約 19%。
+- **兩個引擎共有的顏色缺陷**（既有）：零件的面顏色依切開前的面順序記錄，零件 STEP 卻是切開後的形狀；完整環面或球面上了色時顏色落錯面。未修。
+
+**未做**：真實殼層（經 Tauri 傳整個檔案）的大檔案量測；帶鏡射元件與多個頂層形狀的檔案沒有樣本。
+
+**紅隊四問**：
+1. 輸入：截斷、非 STEP、Big5／Windows-1252／UTF-8／BOM、未知編碼名稱、8 種格式錯誤的回覆都有測試。
+2. 幾何：環面、球面切分照 WASM；切不成或切完無效時照原樣寫，與 WASM 相同。
+3. 依賴鏈：`readStepAssembly` 列入 `reads_files`，常駐 worker 與 compute job 會拒絕（有測試）；新增連結 TKCAF、TKLCAF、TKCDF。
+4. 真實性：比對用真正的讀檔 job 與真正的 WASM，量的是匯回後的體積、面積與面數，不是自報值。
+
 ## 2026-12-23 — 開發殼層跑到舊的原生 worker（`stage-native.mjs --dev`）
 
 **問題**：`dev:before` 把剛建好的 debug worker 放進 `src-tauri/target/debug`，但 Tauri 建置隨後把 `resources/native/`（bundle 資源）複製過去。那裡若留著先前 `tauri build` 的 release worker，開發殼層就會跑舊的 worker，而且不報錯：原生路由照開，新方法不存在時退回 WASM，看起來一切正常。本日另一個工作階段的 probeIges 驗證就曾因此跑到 12-20 的 worker。

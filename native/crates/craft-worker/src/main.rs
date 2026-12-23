@@ -13,11 +13,12 @@
 
 mod channel;
 mod shared;
+mod step_text;
 
 use std::io::{self, BufReader, BufWriter, Read, Write};
 
 use craft_kernel::mem::{process_memory, ProcessMemory};
-use craft_kernel::{BoolOp, Frame, Hand, KernelContext, ThreadSpec};
+use craft_kernel::{BoolOp, Frame, Hand, KernelContext, StepProduct, ThreadSpec};
 use craft_protocol::frame::{
     self, as_blob_ref, decode, decode_shared, encode, encode_into, Blob, FrameError, OwnedBlob,
     FLAG_ERROR, FLAG_PROGRESS, FLAG_RESPONSE,
@@ -323,6 +324,20 @@ impl Worker {
                 let measure = req.args.get(1).and_then(Value::as_bool).unwrap_or(false);
                 Ok((probe_iges(incoming[blob].data, measure)?, vec![]))
             }
+            method::READ_STEP_ASSEMBLY => {
+                let blob = arg_index(req.args.first(), incoming, 0)?;
+                let legacy = req.args.get(1).and_then(Value::as_str).ok_or_else(|| {
+                    RpcError::invalid_input(
+                        "readStepAssembly needs the code page of the user's language",
+                    )
+                })?;
+                let unnamed = req.args.get(2).and_then(Value::as_str).ok_or_else(|| {
+                    RpcError::invalid_input(
+                        "readStepAssembly needs the name of a product without one",
+                    )
+                })?;
+                Ok(read_step_assembly(incoming[blob].data, legacy, unnamed)?)
+            }
             method::IGES_READ_PROBE => {
                 let blob = arg_index(req.args.first(), incoming, 0)?;
                 Ok((iges_read_probe(incoming[blob].data)?, vec![]))
@@ -520,10 +535,19 @@ fn with_iges_file<T>(
     bytes: &[u8],
     read: impl FnOnce(&str) -> Result<T, craft_kernel::KernelError>,
 ) -> Result<T, RpcError> {
+    with_job_file("input.igs", bytes, read)
+}
+
+/// The bytes as a file in the job's own folder while `read` reads it.
+fn with_job_file<T>(
+    name: &str,
+    bytes: &[u8],
+    read: impl FnOnce(&str) -> Result<T, craft_kernel::KernelError>,
+) -> Result<T, RpcError> {
     // No other folder will do: the usual temporary one is shared by all file jobs (ADR 1002).
     let folder = std::env::var_os(craft_protocol::rpc::JOB_FOLDER)
         .ok_or_else(|| RpcError::new("SandboxError", "this worker has no folder of its own"))?;
-    let path = std::path::Path::new(&folder).join("input.igs");
+    let path = std::path::Path::new(&folder).join(name);
     std::fs::write(&path, bytes).map_err(|e| RpcError::crash(e.to_string()))?;
     let read = read(&path.to_string_lossy());
     let _ = std::fs::remove_file(&path);
@@ -553,6 +577,95 @@ fn probe_iges(bytes: &[u8], measure: bool) -> Result<Value, RpcError> {
         found.push((Value::from("volume"), Value::from(props.volume)));
     }
     Ok(Value::Map(found))
+}
+
+fn key(name: &str) -> Value {
+    Value::from(name)
+}
+
+fn name_value(name: &Option<String>) -> Value {
+    name.as_deref().map_or(Value::Nil, Value::from)
+}
+
+/// `readStepAssembly` (F2.8): the structure of an assembly STEP file, each part's shape written out as a STEP file of its own
+/// (a blob), as `stepAssemblyPlan` in packages/io/src/stepAssembly.ts makes it. `legacy` is the code page names written as raw
+/// bytes are read in when they are not UTF-8; `unnamed` names a part without a name, `{n}` standing for its number.
+fn read_step_assembly(bytes: &[u8], legacy: &str, unnamed: &str) -> Handled {
+    let (ascii, encoding) =
+        step_text::bytes_as_ascii(bytes, legacy).map_err(RpcError::invalid_input)?;
+    let kernel = KernelContext::new();
+    let contents = with_job_file("input.step", &ascii, |path| kernel.read_step_assembly(path))?;
+    drop(ascii);
+    let failed = |e: craft_kernel::KernelError| RpcError::new("KernelError", e.to_string());
+    let mut blobs = Vec::new();
+    let mut prototypes = Vec::with_capacity(contents.prototypes.len());
+    for (i, product) in contents.prototypes.into_iter().enumerate() {
+        let mut entry = vec![(key("name"), name_value(&product.name))];
+        match product.product {
+            StepProduct::Assembly { children } => {
+                let children = children
+                    .iter()
+                    .map(|c| {
+                        Value::Map(vec![
+                            (key("name"), name_value(&c.name)),
+                            (key("prototype"), Value::from(c.prototype)),
+                            (
+                                key("rotation"),
+                                Value::Array(c.rotation.iter().map(|&v| Value::from(v)).collect()),
+                            ),
+                            (
+                                key("translation"),
+                                Value::Array(
+                                    c.translation.iter().map(|&v| Value::from(v)).collect(),
+                                ),
+                            ),
+                        ])
+                    })
+                    .collect();
+                entry.push((key("children"), Value::Array(children)));
+            }
+            StepProduct::Part {
+                shape,
+                face_colors,
+                color,
+            } => {
+                let name = product
+                    .name
+                    .clone()
+                    .unwrap_or_else(|| unnamed.replace("{n}", &(i + 1).to_string()));
+                let written = kernel.write_step_part(&shape, &name).map_err(failed)?;
+                drop(shape);
+                let step = step_text::escape(&String::from_utf8_lossy(&written.bytes)).into_bytes();
+                let mut part = vec![
+                    (key("step"), frame::blob_ref(blobs.len())),
+                    (key("faceCount"), Value::from(written.faces)),
+                ];
+                blobs.push(OwnedBlob {
+                    dtype: frame::DType::U8,
+                    data: step,
+                });
+                if let Some(colors) = face_colors {
+                    part.push((
+                        key("faceColors"),
+                        Value::Array(colors.iter().map(name_value).collect()),
+                    ));
+                }
+                if let Some(color) = color {
+                    part.push((key("color"), Value::from(color)));
+                }
+                entry.push((key("part"), Value::Map(part)));
+            }
+        }
+        prototypes.push(Value::Map(entry));
+    }
+    let mut plan = vec![
+        (key("prototypes"), Value::Array(prototypes)),
+        (key("root"), Value::from(contents.root)),
+    ];
+    if let Some(encoding) = encoding.filter(|e| e != "utf-8") {
+        plan.push((key("nameEncoding"), Value::from(encoding)));
+    }
+    Ok((Value::Map(plan), blobs))
 }
 
 fn iges_read_probe(bytes: &[u8]) -> Result<Value, RpcError> {

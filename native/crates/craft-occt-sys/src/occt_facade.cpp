@@ -70,6 +70,21 @@
 #include <Poly_Triangle.hxx>
 #include <Poly_Triangulation.hxx>
 #include <STEPControl_Reader.hxx>
+#include <STEPCAFControl_Reader.hxx>
+#include <STEPCAFControl_Writer.hxx>
+#include <ShapeBuild_ReShape.hxx>
+#include <ShapeUpgrade_ClosedFaceDivide.hxx>
+#include <BRepAdaptor_Surface.hxx>
+#include <Interface_Static.hxx>
+#include <Quantity_Color.hxx>
+#include <TCollection_AsciiString.hxx>
+#include <TCollection_ExtendedString.hxx>
+#include <TDF_Label.hxx>
+#include <TDataStd_Name.hxx>
+#include <TDocStd_Document.hxx>
+#include <XCAFDoc_ColorTool.hxx>
+#include <XCAFDoc_DocumentTool.hxx>
+#include <XCAFDoc_ShapeTool.hxx>
 #include <ShapeFix_Shape.hxx>
 #include <ShapeFix_Solid.hxx>
 #include <ShapeUpgrade_UnifySameDomain.hxx>
@@ -1036,6 +1051,230 @@ FfiIgesImportOut import_iges_file(const OcctRegistry& reg, rust::Str path, doubl
     if (!out.sewn && current_faces > out.faces_after) out.loose_faces = current_faces - out.faces_after;
     out.valid_after = check_valid(result);
     out.handle = reg.impl()->insert(result);
+  OCCT_GUARD_END(out)
+  return out;
+}
+
+namespace {
+// "#rrggbb" of a color XCAF gives in linear light: the file's numbers are sRGB. The formula and the rounding of
+// `readAssemblyStep` in packages/kernel/src/kernel.ts (Math.round is floor(x + 0.5)), so both engines give the same text.
+std::string hex_of(const Quantity_Color& c) {
+  const auto srgb = [](double v) { return v <= 0.0031308 ? 12.92 * v : 1.055 * std::pow(v, 1.0 / 2.4) - 0.055; };
+  static const char* digits = "0123456789abcdef";
+  std::string out = "#";
+  for (double v : {c.Red(), c.Green(), c.Blue()}) {
+    const int n = static_cast<int>(std::floor(std::min(1.0, std::max(0.0, srgb(v))) * 255.0 + 0.5));
+    out += digits[(n >> 4) & 15];
+    out += digits[n & 15];
+  }
+  return out;
+}
+
+// The name of a label as UTF-8; empty when it has none (the TS side's null).
+std::string name_of(const TDF_Label& label) {
+  occ::handle<TDataStd_Name> name;
+  if (!label.FindAttribute(TDataStd_Name::GetID(), name)) return std::string();
+  const TCollection_AsciiString utf8(name->Get());
+  return std::string(utf8.ToCString(), static_cast<std::size_t>(utf8.Length()));
+}
+
+bool color_of(const occ::handle<XCAFDoc_ColorTool>& tool, const TopoDS_Shape& shape, std::string& hex) {
+  for (const XCAFDoc_ColorType type : {XCAFDoc_ColorSurf, XCAFDoc_ColorGen}) {
+    Quantity_Color c;
+    if (tool->GetColor(shape, type, c)) {
+      hex = hex_of(c);
+      return true;
+    }
+  }
+  return false;
+}
+
+struct AssemblyReader {
+  const OcctRegistry& reg;
+  occ::handle<XCAFDoc_ColorTool> colors;
+  std::vector<TDF_Label> labels;
+  rust::Vec<FfiStepAsmProto> prototypes;
+  std::vector<std::uint64_t> made;
+
+  // `protoOf` of `readAssemblyStep`: every product once, in the order first reached; a product is listed before its
+  // components, so a loop in a broken file ends at a product already known.
+  std::uint32_t proto_of(const TDF_Label& label) {
+    for (std::size_t i = 0; i < labels.size(); ++i) {
+      if (labels[i].IsEqual(label)) return static_cast<std::uint32_t>(i);
+    }
+    const std::uint32_t index = static_cast<std::uint32_t>(labels.size());
+    labels.push_back(label);
+    {
+      FfiStepAsmProto proto{};
+      proto.name = rust::String(name_of(label));
+      proto.assembly = XCAFDoc_ShapeTool::IsAssembly(label);
+      prototypes.push_back(std::move(proto));
+    }
+    if (prototypes[index].assembly) {
+      NCollection_Sequence<TDF_Label> components;
+      XCAFDoc_ShapeTool::GetComponents(label, components, false);
+      for (int i = 1; i <= components.Length(); ++i) {
+        const TDF_Label component = components.Value(i);
+        TDF_Label referred;
+        XCAFDoc_ShapeTool::GetReferredShape(component, referred);
+        const gp_Trsf trsf = XCAFDoc_ShapeTool::GetLocation(component).Transformation();
+        const std::string component_name = name_of(component);
+        if (trsf.IsNegative() || std::abs(trsf.ScaleFactor() - 1.0) > 1e-9) {
+          const std::string shown = component_name.empty() ? name_of(referred) : component_name;
+          throw InputError("the component " + shown + " is mirrored or scaled");
+        }
+        FfiStepAsmChild child{};
+        child.name = rust::String(component_name);
+        for (int r = 1; r <= 3; ++r) {
+          for (int c = 1; c <= 3; ++c) child.rotation[(r - 1) * 3 + (c - 1)] = trsf.Value(r, c);
+        }
+        const gp_XYZ& t = trsf.TranslationPart();
+        child.translation = {t.X(), t.Y(), t.Z()};
+        child.prototype = proto_of(referred);
+        prototypes[index].children.push_back(std::move(child));
+      }
+    } else {
+      const TopoDS_Shape shape = XCAFDoc_ShapeTool::GetShape(label);
+      const std::uint64_t handle = reg.impl()->insert(shape);
+      made.push_back(handle);
+      prototypes[index].handle = handle;
+      ShapeIndexedMap faces;
+      TopExp::MapShapes(shape, TopAbs_FACE, faces);
+      std::vector<std::string> face_colors(static_cast<std::size_t>(faces.Extent()));
+      bool any = false;
+      NCollection_Sequence<TDF_Label> subs;
+      XCAFDoc_ShapeTool::GetSubShapes(label, subs);
+      for (int i = 1; i <= subs.Length(); ++i) {
+        const TopoDS_Shape sub = XCAFDoc_ShapeTool::GetShape(subs.Value(i));
+        std::string hex;
+        if (!color_of(colors, sub, hex)) continue;
+        // a colored face, or a shell or solid whose faces all take the color
+        ShapeIndexedMap inside;
+        TopExp::MapShapes(sub, TopAbs_FACE, inside);
+        for (int k = 1; k <= inside.Extent(); ++k) {
+          const int at = faces.FindIndex(inside.FindKey(k));
+          if (at > 0) {
+            face_colors[static_cast<std::size_t>(at - 1)] = hex;
+            any = true;
+          }
+        }
+      }
+      if (any) {
+        for (const auto& hex : face_colors) prototypes[index].face_colors.push_back(rust::String(hex));
+      }
+      std::string whole;
+      if (color_of(colors, shape, whole)) prototypes[index].color = rust::String(whole);
+    }
+    return index;
+  }
+};
+
+// The shape as it is written to STEP: every closed torus or sphere face cut in two (`seamless` in packages/kernel/src/kernel.ts,
+// which says why). The shape as it is when the cut fails or makes an invalid shape.
+TopoDS_Shape seamless(const TopoDS_Shape& shape, bool& kept) {
+  kept = false;
+  occ::handle<ShapeBuild_ReShape> context = new ShapeBuild_ReShape();
+  TopoDS_Shape cut;
+  try {
+    bool any = false;
+    for (TopExp_Explorer ex(shape, TopAbs_FACE); ex.More(); ex.Next()) {
+      const TopoDS_Face face = TopoDS::Face(ex.Current());
+      const GeomAbs_SurfaceType type = BRepAdaptor_Surface(face, true).GetType();
+      if (type != GeomAbs_Torus && type != GeomAbs_Sphere) continue;
+      ShapeUpgrade_ClosedFaceDivide divide(face);
+      divide.SetNbSplitPoints(1);
+      divide.SetContext(context);
+      if (!divide.Perform()) continue; // not closed: a fillet that is not a whole turn
+      context->Replace(face, divide.Result());
+      any = true;
+    }
+    if (!any) return shape;
+    cut = context->Apply(shape, TopAbs_SHAPE);
+  } catch (const Standard_Failure&) {
+    kept = true;
+    return shape;
+  }
+  if (cut.IsNull() || !BRepCheck_Analyzer(cut, true, false, false).IsValid()) {
+    kept = true;
+    return shape;
+  }
+  return cut;
+}
+}  // namespace
+
+FfiStepAsmOut read_step_assembly(const OcctRegistry& reg, rust::Str path) {
+  FfiStepAsmOut out{status_ok(), rust::Vec<FfiStepAsmProto>(), 0};
+  std::vector<std::uint64_t> made;
+  OCCT_GUARD_BEGIN
+    ensure_occt_signals_disabled();
+    std::lock_guard<std::mutex> lock(g_exchange_mutex);
+    occ::handle<TDocStd_Document> doc = new TDocStd_Document("MDTV-XCAF");
+    STEPCAFControl_Reader reader;
+    reader.SetNameMode(true);
+    reader.SetColorMode(true);
+    if (reader.ReadFile(std::string(path).c_str()) != IFSelect_RetDone) throw InputError("not a STEP file, or a broken one");
+    if (!reader.Transfer(doc, Message_ProgressRange())) throw InputError("the STEP file could not be transferred");
+    const occ::handle<XCAFDoc_ShapeTool> tool = XCAFDoc_DocumentTool::ShapeTool(doc->Main());
+    AssemblyReader read{reg, XCAFDoc_DocumentTool::ColorTool(doc->Main()), {}, {}, {}};
+    try {
+      NCollection_Sequence<TDF_Label> roots;
+      tool->GetFreeShapes(roots);
+      if (roots.Length() == 0) throw InputError("the STEP file has no shapes");
+      if (roots.Length() == 1) {
+        out.root = read.proto_of(roots.Value(1));
+      } else {
+        // several free shapes: they are the components of an assembly the file does not name
+        FfiStepAsmProto top{};
+        top.assembly = true;
+        for (int i = 1; i <= roots.Length(); ++i) {
+          FfiStepAsmChild child{};
+          child.name = rust::String(name_of(roots.Value(i)));
+          child.prototype = read.proto_of(roots.Value(i));
+          child.rotation = {1, 0, 0, 0, 1, 0, 0, 0, 1};
+          child.translation = {0, 0, 0};
+          top.children.push_back(std::move(child));
+        }
+        read.prototypes.push_back(std::move(top));
+        out.root = static_cast<std::uint32_t>(read.prototypes.size() - 1);
+      }
+    } catch (...) {
+      made = std::move(read.made);
+      throw;
+    }
+    out.prototypes = std::move(read.prototypes);
+  OCCT_GUARD_END(out)
+  if (!out.status.ok) {
+    for (const std::uint64_t h : made) reg.release(h);
+  }
+  return out;
+}
+
+FfiStepPartOut write_step_part(const OcctRegistry& reg, std::uint64_t handle, rust::Str product_name) {
+  FfiStepPartOut out{status_ok(), rust::Vec<std::uint8_t>(), 0, false};
+  OCCT_GUARD_BEGIN
+    const TopoDS_Shape shape = reg.impl()->get(handle);
+    out.faces = count_subshapes(shape, TopAbs_FACE);
+    std::lock_guard<std::mutex> lock(g_exchange_mutex);
+    occ::handle<TDocStd_Document> doc = new TDocStd_Document("XmlXCAF");
+    // The writer makes the library's STEP settings exist (before the first one is made, setting them does nothing), so it comes first.
+    STEPCAFControl_Writer writer;
+    Interface_Static::SetCVal("write.step.unit", "MM");
+    Interface_Static::SetCVal("write.step.schema", "AP214IS");
+    const occ::handle<XCAFDoc_ShapeTool> tool = XCAFDoc_DocumentTool::ShapeTool(doc->Main());
+    bool kept = false;
+    const TopoDS_Shape written = seamless(shape, kept);
+    out.seam_kept = kept;
+    const TDF_Label label = tool->AddShape(written, false, true);
+    const std::string name(product_name);
+    TDataStd_Name::Set(label, TCollection_ExtendedString(name.c_str(), true));
+    writer.SetNameMode(true);
+    writer.SetColorMode(true);
+    if (!writer.Transfer(doc, STEPControl_AsIs, nullptr, Message_ProgressRange())) throw InputError("the part could not be written as STEP");
+    std::ostringstream stream(std::ios::out | std::ios::binary);
+    if (writer.WriteStream(stream) != IFSelect_RetDone || !stream) throw InputError("the part could not be written as STEP");
+    const std::string data = stream.str();
+    out.bytes.reserve(data.size());
+    for (unsigned char c : data) out.bytes.push_back(c);
   OCCT_GUARD_END(out)
   return out;
 }

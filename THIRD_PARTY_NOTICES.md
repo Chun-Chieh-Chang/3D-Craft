@@ -398,6 +398,10 @@
 
 </details>
 
+### 原生引擎（`native/`，`craft-worker`）新增的 crate（2026-12-23，ADR 1004）
+
+`readStepAssembly` 解碼舊檔名稱用 `encoding_rs` 0.8.44，授權 `(Apache-2.0 OR MIT) AND BSD-3-Clause`（BSD-3-Clause 部分是 WHATWG 編碼規格的資料）。它帶進 cfg-if 1.0.5、core_detect 1.0.0、multiversion_no_op 1.0.0、scopeguard 1.2.0、simdutf8 0.1.5，皆為 MIT 或 Apache-2.0。原生引擎其餘 crate 與 OCCT 動態庫的授權聲明仍待 roadmap M2「THIRD_PARTY_NOTICES」一項補上，本節只記這次新增的。
+
 ## 5. 版本庫裡的其他資產
 
 | 項目 | 狀況 |
