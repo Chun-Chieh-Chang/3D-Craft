@@ -43,13 +43,13 @@
   - **原生路由 2026-12-22 起開啟**（使用者裁決）：只在桌面版生效。`init`／`setLocale`／`setBlobs`／`addBlob` 雙寫（回傳 WASM 的答案），`echoBlobs` 走原生；任何原生失敗即在本次執行退回 WASM 並提示一次。
   - **未勾選**（roadmap §4 M1 Go／No-Go）：(1) 高水位重啟——host 端整合測試以較小門檻注入驗過；(2) 崩潰與強殺韌性——host 端 13 項整合測試全綠，頁面端只以假 IPC 驗過。兩項都還沒在真實殼層驗。
   - Native CI 各次執行結果（含曾經的失敗與修正）見第 0 節與 `DEV_LOG.md`。
-- **M2：依計畫的原生化已全部完成或移出。** Go／No-Go 還有「> 100 MB」一項待使用者裁決。
+- **M2：依計畫的原生化已全部完成或移出。** Go／No-Go「> 100 MB」一項 2026-12-23 已在真實桌面版通過（ADR 1004 §3.1）。
   - day-1 `BinTools` 跨引擎互通探針通過（2026-12-20，提交 `978fa5a5`）：6/6 樣本體積／表面積差 `0`，質心最大差 `4.72e-18` mm。
   - 開工前提：資料通道與 stdout 分離（[ADR 1001](docs/adr/1001-worker-reply-channel.md)）、讀檔 job 的 AppContainer 降權與 fuzz（[ADR 1002](docs/adr/1002-file-job-sandbox-and-fuzz.md)）。
   - `probeIges` 已接線（[ADR 1003](docs/adr/1003-native-iges-probe-on-trial.md)）；`readStepAssembly` 已接線（[ADR 1004](docs/adr/1004-native-step-assembly.md)），整圈環面／球面的面顏色錯位已於同日修正。
   - `motionSweep` **移到 M4**（[ADR 1005](docs/adr/1005-motion-sweep-native-deferred.md)）：每一步都依賴上一格的距離，只能逐格呼叫；原生單次距離只快約 1.6 倍。M4 目標已由使用者改為 ≥ 1.5x。
   - `recognizeFeatures` 移到 M4b 之後（裁決 Q11）。
-  - **「> 100 MB 大型組件 STEP」這一項的前提沒有被證明**：116.5 MB 的檔案 WASM 也讀得完（原生 32.3 s、WASM 39.6 s），要怎麼改待使用者裁決（ADR 1004）。
+  - **「> 100 MB 大型組件 STEP」已裁決並通過**：116.5 MB 在真實桌面版讀完 10 次、取消 3 次，無崩潰；常駐 worker −0.04 MiB；殼層第一個 job 算暖機，之後每次最多 +1.09 MiB 且持平（使用者裁決的判法）。「突破 WASM 上限」從條文拿掉：WASM 也讀得完，兩邊都限 4 GiB（ADR 1004 §3.1、§5）。
 - **Windows release package：暫緩**（使用者 2026-12-20 指示，待專案完成後再按需求處理；細節見第 3 節）。
 
 ### M1／M1b 交付（`CraftFrame` 二進位協議、`EngineTransport` 與子行程監理器）
@@ -110,7 +110,7 @@ M2 依計畫的原生化已收尾（第 1 節）。接下來依序：
 1. **M1 剩下兩項 Go，在真實殼層驗證**（roadmap §4 M1「Go / No-Go 量化驗收指標」）：
    - **高水位重啟**：host 端整合測試已以較小門檻注入驗過；要在真實殼層確認頁面端看得到替換，替換後的呼叫照常成功。
    - **崩潰與強殺韌性**：host 端已驗；頁面端目前只用假 IPC 驗過。要在真實殼層確認頁面精確收到 `KernelCrash`／`JobStopped`，且強殺主宿主行程後沒有殘留的 worker。
-2. **待使用者裁決：M2 的「> 100 MB 大型組件 STEP」一項**。116.5 MB 的檔案 WASM 也讀得完，這一項的前提沒有被證明（ADR 1004）。要改成什麼、或是否移除，由使用者決定，不要自行改門檻。
+2. ~~**待使用者裁決：M2 的「> 100 MB 大型組件 STEP」一項**~~ 2026-12-23 已裁決並在真實桌面版通過（ADR 1004 §3.1）。重量：`node scripts/measure-desktop-step-assembly.mjs --file <大檔>`，前置條件寫在腳本開頭。
 3. **安全待辦（roadmap §4 M2「不可信檔案的隔離」）**：
    - Tauri 自訂命令以 capability 限制允許的視窗來源，並重新評估 `tauri.conf.json` 的 `csp: null`。
    - 「BinTools 隔離」：常駐 worker 目前只存放 BinTools、不解析。第一個會解析它的常駐方法動工前，先量「把解碼移進沙箱」對 M1 延遲的影響。

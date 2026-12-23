@@ -1,5 +1,17 @@
 # 3D-Craft 開發日誌 (DEV_LOG.md)
 
+## 2026-12-23 — M2「> 100 MB」：真實桌面版通過（ADR 1004 §3.1）
+
+**裁決**（使用者）：量完剩下的再結案；「突破 WASM 上限」從條文拿掉；PrivateUsage 以「第一個 job 算暖機，之後逐次 < 2 MiB 且不再上升」判。
+
+**做法**：新腳本 `scripts/measure-desktop-step-assembly.mjs`。debug `desktop.exe`（`TAURI_CONFIG` 把 devUrl 改成 5491，因 5391 被 3D-Builder 的 dev server 佔用），頁面呼叫商店的 `EngineTransport.readStepAssembly`，每次之後讀殼層底下每個行程的 `PrivatePageCount`。
+
+**結果**：116.5 MB 讀完 10 次（有記憶體紀錄的兩次執行；35.1～41.4 s，debug worker），取消 3 次（約 50 ms 結束），無崩潰、無退回 WASM。常駐 worker −0.04 MiB。殼層 5.01 → 6.35 → 7.44 → 7.05 → 7.55 → 7.79 → 8.07 → 7.00 → 7.02 → 7.13 MiB；另一次執行第一個 job +2.13。
+
+**過程中**：
+- 從頁面拿不到 job 編號：`window.__TAURI_INTERNALS__` 不能重新定義，包住 `invoke` 也沒有作用（第一次的「取消」其實都讀完了）。改用 host 由 1 起編號、對不存在的編號回 NotFound 的特性，逐一試取消，接受的那個就是正在跑的 job。
+- 一次執行在寫出記憶體結果前就因上面的錯誤中止，那一次的 6 次讀取不計入記憶體判定。
+
 ## 2026-12-23 — M2 `motionSweep`：前提不成立，移到 M4（ADR 1005）
 
 **開工第一步的檢查**（roadmap 要求）：`sweepMotion` 的 `march` 每一步都用上一格的距離決定步長、是否退回、是否在接觸處二分停止，所以姿態序列依賴逐格碰撞結果，不能整批或分段批次送原生。
