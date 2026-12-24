@@ -8,7 +8,10 @@
 
 [ADR 1002](1002-file-job-sandbox-and-fuzz.md) 的 AppContainer 讀不到使用者檔案、沒有網路、不能開其他行程。Node、TS 引擎與原生綁定在裡面能不能跑？
 
-**可以，沙箱的權限沒有放寬。** 只遇到一個障礙：Node 會逐層檢查檔案路徑上的每個資料夾，讀 `D:\` 被拒（`EPERM lstat 'D:\'`）。以 `--preserve-symlinks-main` 與 `--preserve-symlinks` 略過這一步即可。
+**可以，沙箱的權限沒有放寬。** 遇到兩個障礙，都是 Node 往上層資料夾找東西：
+
+1. 它逐層檢查檔案路徑上的每個資料夾，讀 `D:\` 被拒（`EPERM lstat 'D:\'`）。以 `--preserve-symlinks-main` 與 `--preserve-symlinks` 略過。
+2. 它往上找最近的 `package.json`，找到沙箱不准讀的那一份。Node 22 會略過；**Node 24 與 26 直接結束**（`ERR_INVALID_PACKAGE_CONFIG`）。引擎資料夾裡放一份自己的 `package.json`，搜尋就停在那裡。本機用 Node 22 沒有發現，CI 第一次執行（Node 26）才抓到；之後以 Node 24 在本機重現並確認修正。
 
 量測（i3-12100，同一個孔零件，各 10 次取中位數）：
 

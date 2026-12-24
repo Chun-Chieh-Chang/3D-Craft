@@ -2,7 +2,7 @@
  * Bundles the engine process and stages everything it opens into native/target/engine: engine.mjs, the binding, OCCT's DLLs and node.exe. craft-host lets
  * the AppContainer read the files of that folder and nothing else. Run: npm run native:engine (after npm run native:binding).
  */
-import { copyFileSync, existsSync, mkdirSync, readdirSync, rmSync, statSync } from 'node:fs';
+import { copyFileSync, existsSync, mkdirSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { build } from 'vite';
@@ -44,5 +44,7 @@ const dlls = readdirSync(SDK).filter((n) => n.toLowerCase().endsWith('.dll'));
 if (!dlls.some((n) => /^tk/i.test(n)) || !dlls.includes('tbb12.dll')) throw new Error(`OCCT's DLLs are missing in ${SDK}`);
 for (const name of dlls) copyFileSync(join(SDK, name), join(OUT, name));
 copyFileSync(process.execPath, join(OUT, 'node.exe'));
+// Node looks for the nearest package.json in the folders above; one that the sandbox may not read ends Node 26 (Node 22 goes on)
+writeFileSync(join(OUT, 'package.json'), '{ "private": true, "type": "module" }\n');
 const files = readdirSync(OUT);
 console.log(`staged ${files.length} files, ${(files.reduce((n, f) => n + statSync(join(OUT, f)).size, 0) / 2 ** 20).toFixed(0)} MiB, Node ${process.version} -> ${OUT}`);
