@@ -484,7 +484,7 @@ C++ 例外一旦穿透 `extern "C"` / `cxx` 邊界進入 Rust stack frame 即屬
 3. **崩潰與重開**：原生崩潰會結束整個行程，所以 ADR 0242 的「換模組」改為「換行程」。量重開後恢復文件的時間；查清只有原生才崩的 `BRepOffsetAPI_MakeOffset.Perform`；補原生版的崩潰測試。
 4. **記憶體**：定義原生的指標（`PrivateUsage`）與高水位條件，對應 174 項 WASM 堆積斷言的用意，不刪那些斷言。
 5. **差異**：查 `loft` 一項，以及 `sds-plus-bit` 的網格數與隱藏線段數。
-6. **切換路由**（路由已寫好，預設關閉；要先量產品路徑的速度與記憶體，才決定打開）：`drawingViews`、`drawingPreviewMesh`、`drawingFeatures`、`drawingAssemblyEdges`、`drawingElements`、`outlineContours`、`analyzeDraft`、`analyzeUndercut`、`analyzeThickness`、`interference`、`clearance`、`sweep`、`collisions`。
+6. **切換路由**（路由已寫好；**2026-12-24 量過產品路徑，決定維持關閉**：編輯到視圖更新為 0.69x，多數方法較慢，大型組件的記憶體較多，見 ADR 1008 §8。是否繼續投入待使用者決定）：`drawingViews`、`drawingPreviewMesh`、`drawingFeatures`、`drawingAssemblyEdges`、`drawingElements`、`outlineContours`、`analyzeDraft`、`analyzeUndercut`、`analyzeThickness`、`interference`、`clearance`、`sweep`、`collisions`。
 7. **視圖分工**：把獨立的視圖分給多個引擎行程（驗收項需要，2026-12-24 起不再是選做）。行程數與常駐或臨時，依記憶體成本決定。
 
 8. **熱點個別改寫（使用者裁決 2026-12-24；產品接上原生引擎之後才做）**：不整個重寫引擎，只把在產品路徑上量到的熱點，個別改成 Rust 或 C++。
@@ -492,9 +492,10 @@ C++ 例外一旦穿透 `extern "C"` / `cxx` 邊界進入 Rust stack frame 即屬
    - 改寫後的答案要與改寫前的 TS 版對照，並附前後的時間；沒有變快就不換。
    - 候選（尚未量測）：DFM 厚度與倒扣取樣。
 
-工期未估：第 1、2 項完成後，依實際花費再估，不沿用原本的「3～5 週」。
+工期未估：第 1、2 項已完成，但產品路徑量不出加速，先決定 M3 是否繼續，再估工期。
 
 #### 待使用者決策
+0. **M3 是否繼續（2026-12-24 新增）**：原生的倍數是對 Node 裡的 WASM 量的；對產品實際使用的 WebView2，引擎大多較慢（ADR 1008 §8）。可以縮短最慢的單一視圖（**建議**；已剖析，見 ADR 1008 §10：主因是 B-spline 面的遮蔽計算，不換引擎就能讓壓床側視圖約快 4 倍；答案不變的兩項已於 2026-12-24 寫進產品，見 §11）、只留隱藏線等個別熱點，或停在這裡。「WASM 視圖分工」已在 WebView2 量過（ADR 1008 §9）：編輯到五個視圖平均 1.25～1.30x，未達門檻，且每多一個 worker 至少多 0.3 GB，不建議做。
 1. ~~**「多視圖 ≥ 3x」**~~ **已裁決（2026-12-24）**：改驗分工後的倍數，平均 ≥ 1.8x、最低 ≥ 1.4x（見下方驗收指標）。
 2. **DFM「≥ 4x」**：這個倍數假設以 Rust 多執行緒重寫光線分析，新路線不整個重寫，目前沒有任何實測支持。它是工作項目 8 的候選熱點；門檻仍待裁決。
 
