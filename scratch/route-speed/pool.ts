@@ -7,7 +7,7 @@ import { Kernel } from '@3db/kernel';
 import { readPartFile } from '@3db/io';
 import { Regenerator } from '@3db/regen';
 import { PlaneGcsSolver } from '@3db/sketch';
-import { loadNativeOc } from './native-oc';
+import { loadNativeOc } from '../../native/binding/native-oc';
 const [engine, role, only] = process.argv.slice(2) as [string, string, string?];
 const kernel: any = engine === 'native' ? new (Kernel as any)(loadNativeOc().oc) : await Kernel.load();
 const JOBS = 5;

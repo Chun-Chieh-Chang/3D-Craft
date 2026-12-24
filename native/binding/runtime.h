@@ -1,7 +1,8 @@
-// Q12 probe, approach B: the hand-written runtime under the generated binding (gen.cpp). Plain Node-API (C).
+// The hand-written runtime under the generated binding (gen.cpp, ADR 1006). Plain Node-API (C).
 #pragma once
 #include <node_api.h>
 #include <cmath>
+#include <cstdlib>
 #include <cstring>
 #include <functional>
 #include <string>
@@ -30,14 +31,15 @@ struct Holder {
 };
 
 enum Kind { CTOR, STATIC, METHOD };
-struct Member { int type; const char* name; Kind kind; napi_callback fn; };
+/** `arities`: the argument counts it takes, as "0,2". */
+struct Member { int type; const char* name; Kind kind; napi_callback fn; const char* arities; };
 
 /** A JS exception is pending; unwinds to `guard`. */
 struct Pending {};
 
-/** The member last entered, printed if the process dies of an access violation (probe diagnostics). */
+/** The member last entered, printed if the process dies of an access violation. */
 inline const char*& last() { static const char* l = ""; return l; }
-/** The last 16 members entered, oldest first (probe diagnostics). */
+/** The last 16 members entered, oldest first. */
 inline const char** ring() { static const char* r[16] = {}; return r; }
 inline unsigned& ringAt() { static unsigned i = 0; return i; }
 inline void enter(const char* m) { last() = m; ring()[ringAt()++ & 15] = m; }
@@ -66,8 +68,9 @@ inline napi_value from(napi_env env, size_t i) { napi_value v; napi_create_doubl
 inline napi_value from(napi_env env, bool b) { napi_value v; napi_get_boolean(env, b, &v); return v; }
 inline napi_value fromStr(napi_env env, const char* s) { napi_value v; napi_create_string_utf8(env, s, NAPI_AUTO_LENGTH, &v); return v; }
 
-/** Probe: every binding error is also written to q12-binding-errors.txt, as the kernel swallows some of them. */
-inline void logBinding(const std::string& m) { if (FILE* f = std::fopen("q12-binding-errors.txt", "a")) { std::fprintf(f, "%s\n", m.c_str()); std::fclose(f); } }
+/** With OCCT_BINDING_LOG=<file>, binding errors and crashes are also written there: the kernel swallows some errors, and a crash ends the process. */
+inline const char* logFile() { static const char* f = std::getenv("OCCT_BINDING_LOG"); return f; }
+inline void logBinding(const std::string& m) { if (!logFile()) return; if (FILE* f = std::fopen(logFile(), "a")) { std::fprintf(f, "%s\n", m.c_str()); std::fclose(f); } }
 inline napi_value throwType(napi_env env, const std::string& what) {
   logBinding("expected " + what + " (in " + last() + ")");
   napi_throw_type_error(env, nullptr, ("BindingError: expected " + what + " (in " + last() + ")").c_str());

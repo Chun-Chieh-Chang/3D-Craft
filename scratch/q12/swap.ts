@@ -1,6 +1,6 @@
 /** Q12 probe: every Kernel.load in the test file gets the native `oc` (approach B). */
 import { Kernel } from '@3db/kernel';
-import { loadNativeOc } from './native-oc';
+import { loadNativeOc } from '../../native/binding/native-oc';
 
 const { oc, loadMs } = loadNativeOc();
 console.log(`[q12] native oc loaded in ${loadMs.toFixed(1)} ms`);

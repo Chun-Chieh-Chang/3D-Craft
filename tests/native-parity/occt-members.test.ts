@@ -33,7 +33,7 @@ describe('the OCCT members the native binding offers', () => {
   it('cover every call in packages/kernel/src', () => {
     expect(found.calls.length).toBeGreaterThan(3000);
     const own = [...missing].filter(([, at]) => !inProbe(at)).map(([k, at]) => `${k} (${at})`);
-    expect(own, 'run: node scripts/occt-members.mjs --write, then rebuild the binding (scratch/route-speed/setup.mjs)').toEqual([]);
+    expect(own, 'run: node scripts/occt-members.mjs --write, then rebuild the binding (npm run native:binding)').toEqual([]);
   });
 
   it('are all found: nothing in the source is written in a way the reading cannot follow', () => {
@@ -59,7 +59,7 @@ describe('the OCCT members the native binding offers', () => {
   });
 
   it('include the hand-written ones of the native wrapper', () => {
-    const wrapper = readFileSync('scratch/route-speed/native-oc.ts', 'utf8');
+    const wrapper = readFileSync('native/binding/native-oc.ts', 'utf8');
     for (const [name, members] of Object.entries(BY_HAND as Record<string, string[]>)) {
       const body = new RegExp(`oc\\.${name} = \\{([\\s\\S]*?)\\n  \\};`).exec(wrapper)?.[1] ?? '';
       for (const m of members) expect(body, `${name}.${m}`).toMatch(new RegExp(`\\b${m}:`));

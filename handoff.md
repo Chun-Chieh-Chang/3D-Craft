@@ -26,14 +26,16 @@
 3. **DFM「≥ 4x」**：原本假設以 Rust 多執行緒重寫，新路線不重寫，沒有實測支持。
 4. **上游的凍結點**（Q13：自 M4 開工起上游只收缺陷修正）：原本為 Rust 移植而設，是否取消。
 
-### 接著做（依序；第 1、2 項不必等上面的決定）
+**綁定已完成**（2026-12-24，ADR 1006 §11、§12）：成員補齊、有守門測試，正式位置在 `native/binding/`，由 CI 建置。kernel 新用成員而守門轉紅時：`node scripts/occt-members.mjs --write`，再 `npm run native:binding`、`npm run verify:binding`。
 
-1. **綁定納入正式建置**：成員已補齊並有守門測試（2026-12-24，ADR 1006 §11）；剩下把產生器移出 `scratch/`，在 CI 建置綁定。kernel 新用成員而守門轉紅時：`node scripts/occt-members.mjs --write`，再跑 `setup.mjs`。
-2. **引擎行程**：在沙箱內跑 Node、TS 引擎與綁定，接上 `EngineTransport` 與監理器。做完這兩項再估 M3 工期。
-3. **崩潰與重開**：4 個測試檔會讓原生行程崩潰，其中 `BRepOffsetAPI_MakeOffset.Perform` 只有原生會；量重開後恢復文件的時間。
-4. **記憶體**：定義原生的指標與高水位條件（對應 174 項 WASM 堆積斷言），以及原生版的崩潰測試。
-5. **查差異**：`loft` 一項、`sds-plus-bit` 的網格數與隱藏線段數。
-6. 切換路由，順序見 roadmap M3。
+### 接著做（依序；第 1 項不必等上面的決定）
+
+1. **引擎行程**：在沙箱內跑 Node、TS 引擎與綁定，接上 `EngineTransport` 與監理器。做完再估 M3 工期。
+2. **崩潰與重開**：4 個測試檔會讓原生行程崩潰，其中 `BRepOffsetAPI_MakeOffset.Perform` 只有原生會；量重開後恢復文件的時間。
+3. **記憶體**：定義原生的指標與高水位條件（對應 174 項 WASM 堆積斷言），以及原生版的崩潰測試。
+4. **查差異**：`loft` 一項、`sds-plus-bit` 的網格數與隱藏線段數。
+5. 切換路由，順序見 roadmap M3。
+6. **產品接上原生引擎之後**（使用者裁決 2026-12-24）：不整個重寫引擎，只把在產品路徑上量到的熱點，個別改成 Rust 或 C++。做法見 roadmap M3 工作項目 8。
 
 ### 其他待辦
 
@@ -50,7 +52,7 @@
 ### 重跑探針／換電腦
 
 1. 需要 Windows、Node 22（量測用 22.22.2）、Rust、Visual Studio Build Tools（C++）。`npm ci`、`npm run setup:hooks`、`node scripts/setup-native-deps.mjs`，再跑 `npm run prepush`。
-2. `node scratch/route-speed/setup.mjs` 產生綁定並建置。`scratch/q12/addon/build.cmd` 寫死 VS 18 Build Tools 的路徑。綁定的成員清單是 `tests/native-parity/occt-members.json`。
+2. `node scratch/route-speed/setup.mjs` 建置綁定（同 `npm run native:binding`）並打包探針。綁定的成員清單是 `tests/native-parity/occt-members.json`。
 3. 視圖分工：`node scratch/route-speed/pool.mjs <native|wasm> <輸出.json> [零件,零件]`，列表用 `pool-tab.mjs`。改了 `pool.ts` 或 `native-oc.ts` 要重跑第 2 步。
 4. `bench:agent` 重播：`node scratch/route-speed/build-server.mjs`，再 `node scratch/route-speed/replay.mjs <wasm|native> <輸出.json> <嘗試資料夾>…`，列表用 `replay-tab.mjs`。起始工作區要放在執行資料夾旁的 `_start/<題目>`，`npm run bench:agent` 不會自己留。這次的逐字稿在 `out/agent-bench/`，不在版本庫。
 5. 倍數只能在同一台電腦上比較。`scratch/` 仍被忽略，新增檔案要用 `git add -f`。

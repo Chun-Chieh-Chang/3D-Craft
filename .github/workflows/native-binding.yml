@@ -1,0 +1,71 @@
+name: Native binding
+
+# The Node-API binding of OCCT (ADR 1006): generated from tests/native-parity/occt-members.json, compiled, and checked to bind exactly that list and
+# to answer as libcascade's WASM. That the list covers the kernel's source is checked on every push by Repository integrity
+# (tests/native-parity/occt-members.test.ts); this one needs the native OCCT, and runs apart from Native CI so that a kernel change does not run the
+# whole Rust side.
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'native/binding/**'
+      - 'native/deps/**'
+      - 'packages/kernel/src/**'
+      - 'tests/native-parity/occt-members*'
+      - 'tests/native-parity/binding.probe.ts'
+      - 'tests/native-parity/vitest.probe.config.ts'
+      - 'scripts/occt-members.mjs'
+      - 'scripts/setup-native-deps.mjs'
+      - 'package-lock.json'
+      - '.github/workflows/native-binding.yml'
+  pull_request:
+    paths:
+      - 'native/binding/**'
+      - 'native/deps/**'
+      - 'packages/kernel/src/**'
+      - 'tests/native-parity/occt-members*'
+      - 'tests/native-parity/binding.probe.ts'
+      - 'tests/native-parity/vitest.probe.config.ts'
+      - 'scripts/occt-members.mjs'
+      - 'scripts/setup-native-deps.mjs'
+      - 'package-lock.json'
+      - '.github/workflows/native-binding.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build-and-check:
+    runs-on: windows-latest
+    # As in Native CI: without the cached SDK, OCCT is built from source first (25-45 min).
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '26'
+          cache: npm
+      - run: npm ci
+      # the same key as Native CI, which usually has saved it
+      - name: Restore cached pinned OCCT SDK
+        id: occt-cache
+        uses: actions/cache/restore@v4
+        with:
+          path: native/.deps
+          key: occt-deps-${{ runner.os }}-${{ hashFiles('native/deps/deps-lock.json', 'native/deps/build-occt.cmake', 'scripts/setup-native-deps.mjs') }}
+      - name: Provision pinned native deps (OCCT 8.0.1 + oneTBB)
+        env:
+          OCCT_PREBUILT_URL: ${{ vars.OCCT_PREBUILT_URL }}
+        run: node scripts/setup-native-deps.mjs
+      - name: Save cached pinned OCCT SDK
+        if: success() && steps.occt-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: native/.deps
+          key: occt-deps-${{ runner.os }}-${{ hashFiles('native/deps/deps-lock.json', 'native/deps/build-occt.cmake', 'scripts/setup-native-deps.mjs') }}
+      - name: Build the binding
+        run: npm run native:binding
+      - name: Check it against the list and WASM
+        run: npm run verify:binding

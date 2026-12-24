@@ -1,6 +1,6 @@
 // Every OCCT member packages/kernel can call, from its source, for the native binding (ADR 1006): what the tests happen to reach is not all of it.
 //   node scripts/occt-members.mjs            compare with the binding's list and report the gaps
-//   node scripts/occt-members.mjs --write    add the gaps to the list (then rebuild the binding: node scratch/route-speed/setup.mjs)
+//   node scripts/occt-members.mjs --write    add the gaps to the list (then rebuild the binding: npm run native:binding)
 // The TypeScript language server says which class declares each member called. Where a receiver is `any`, every bound class with a member of that name
 // and argument count is asked for: more than needed, but nothing is guessed away.
 import { spawn } from 'node:child_process';
@@ -17,7 +17,7 @@ export const LIST = join(ROOT, 'tests/native-parity/occt-members.json');
 const NOT_OCCT = new Set(['wasmMemory', 'HEAPU8', 'getExceptionMessage']);
 /** Members libcascade lists but cannot call (its embind has no char16_t: "unbound types"), so the kernel cannot be calling them. */
 const NOT_CALLABLE = new Set(['TCollection_ExtendedString.Value(?)']);
-/** What scratch/route-speed/native-oc.ts writes by hand instead of the generated binding. */
+/** What native/binding/native-oc.ts writes by hand instead of the generated binding. */
 export const BY_HAND = { FS: ['writeFile', 'readFile', 'unlink', 'readdir'], BinTools: ['Write', 'Read'] };
 /** What embind puts on every object, and libcascade on every handle. */
 const RUNTIME = new Set(['delete', 'isDeleted', 'clone', 'isAliasOf', 'deleteLater', 'isNull', 'nullify']);

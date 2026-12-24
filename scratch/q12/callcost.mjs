@@ -2,7 +2,7 @@
 import { createRequire } from 'node:module';
 import { join } from 'node:path';
 process.env.PATH = `${join(process.cwd(), 'native/.deps/occt-8.0.1/bin')};${process.env.PATH}`;
-const nat = createRequire(import.meta.url)(join(process.cwd(), 'scratch/q12/addon/build/occt_napi.node'));
+const nat = createRequire(import.meta.url)(join(process.cwd(), 'native/target/binding/occt_napi.node'));
 const { createInstance } = await import('libcascade/single/init');
 const wasm = await createInstance({ print() {}, printErr() {} });
 const N = 1_000_000;

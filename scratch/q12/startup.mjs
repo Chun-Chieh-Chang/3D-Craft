@@ -6,7 +6,7 @@ const t0 = performance.now();
 const out = { mode, node: process.version };
 if (mode === 'native') {
   process.env.PATH = `${join(process.cwd(), 'native/.deps/occt-8.0.1/bin')};${process.env.PATH}`;
-  createRequire(import.meta.url)(join(process.cwd(), 'scratch/q12/addon/build/occt_napi.node'));
+  createRequire(import.meta.url)(join(process.cwd(), 'native/target/binding/occt_napi.node'));
 } else if (mode === 'wasm') {
   const { createInstance } = await import('libcascade/single/init');
   await createInstance({ print() {}, printErr() {} });

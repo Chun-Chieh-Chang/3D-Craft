@@ -1,7 +1,8 @@
-// Q12 probe, approach B: defines one JS class per bound OCCT class from the generated tables (included at the end of gen.cpp).
-#include "approach_a.inc"
+// Defines one JS class per bound OCCT class from the generated tables (included at the end of gen.cpp).
+#include <BinTools.hxx>
 #include <windows.h>
 #include <cstdio>
+#include <sstream>
 
 namespace {
 
@@ -44,9 +45,9 @@ napi_value setRoot(napi_env env, napi_callback_info info) {
 }
 
 LONG WINAPI onCrash(EXCEPTION_POINTERS* e) {
-  std::fprintf(stderr, "[q12] native crash 0x%08lx in %s\n", e->ExceptionRecord->ExceptionCode, rt::last());
+  std::fprintf(stderr, "[occt] native crash 0x%08lx in %s\n", e->ExceptionRecord->ExceptionCode, rt::last());
   std::fflush(stderr);
-  if (FILE* f = std::fopen("q12-crash.txt", "a")) {
+  if (FILE* f = rt::logFile() ? std::fopen(rt::logFile(), "a") : nullptr) {
     std::fprintf(f, "0x%08lx %s\n", e->ExceptionRecord->ExceptionCode, rt::last());
     for (unsigned k = 0; k < 16; k++) { const char* m = rt::ring()[(rt::ringAt() + k) & 15]; if (m) std::fprintf(f, "  %s\n", m); }
     std::fclose(f);
@@ -54,16 +55,28 @@ LONG WINAPI onCrash(EXCEPTION_POINTERS* e) {
   return EXCEPTION_CONTINUE_SEARCH;
 }
 
-/** Probe: the same 2 x 3 surface built in plain C++, to tell the binding from OCCT. */
-napi_value bssSelfTest(napi_env env, napi_callback_info) {
-  return rt::guard(env, [&]() -> napi_value {
-    NCollection_Array2<gp_Pnt> P(1, 2, 1, 3); NCollection_Array2<double> W(1, 2, 1, 3);
-    for (int i = 1; i <= 2; i++) for (int j = 1; j <= 3; j++) { P.SetValue(i, j, gp_Pnt(i, j, 0)); W.SetValue(i, j, 1.0); }
-    NCollection_Array1<double> UK(1, 2), VK(1, 2); NCollection_Array1<int> UM(1, 2), VM(1, 2);
-    UK.SetValue(1, 0); UK.SetValue(2, 1); VK.SetValue(1, 0); VK.SetValue(2, 1); UM.SetValue(1, 2); UM.SetValue(2, 2); VM.SetValue(1, 3); VM.SetValue(2, 3);
-    occ::handle<Geom_BSplineSurface> s = new Geom_BSplineSurface(P, W, UK, VK, UM, VM, 1, 2, false, false);
-    return rt::from(env, s->NbUPoles() * 10 + s->NbVPoles());
-  });
+napi_value binWrite(napi_env env, napi_callback_info info) {
+  return rt::guard(env, [&]() -> napi_value { size_t n = 1; napi_value a[1]; napi_get_cb_info(env, info, &n, a, nullptr, nullptr);
+    TopoDS_Shape* s = gen::as_TopoDS_Shape(rt::holder(env, a[0])); if (!s) return rt::throwType(env, "TopoDS_Shape");
+    std::ostringstream o(std::ios::binary); BinTools::Write(*s, o); if (!o.good()) return rt::null(env);
+    const std::string b = o.str(); napi_value out; napi_create_buffer_copy(env, b.size(), b.data(), nullptr, &out); return out; });
+}
+napi_value binRead(napi_env env, napi_callback_info info) {
+  return rt::guard(env, [&]() -> napi_value { size_t n = 2; napi_value a[2]; napi_get_cb_info(env, info, &n, a, nullptr, nullptr);
+    TopoDS_Shape* s = gen::as_TopoDS_Shape(rt::holder(env, a[0])); if (!s) return rt::throwType(env, "TopoDS_Shape");
+    void* d = nullptr; size_t len = 0; if (napi_get_buffer_info(env, a[1], &d, &len) != napi_ok) return rt::throwType(env, "Buffer");
+    std::istringstream i(std::string(static_cast<const char*>(d), len), std::ios::binary); BinTools::Read(*s, i); return rt::from(env, !s->IsNull()); });
+}
+
+/** What this build binds, as "class|new, static or inst|name|argument counts": checked against tests/native-parity/occt-members.json. */
+napi_value boundMembers(napi_env env, napi_callback_info) {
+  napi_value out; napi_create_array_with_length(env, gen::MEMBER_COUNT, &out);
+  for (size_t i = 0; i < gen::MEMBER_COUNT; i++) {
+    const auto& m = gen::MEMBERS[i];
+    const std::string s = std::string(gen::NAMES[m.type]) + "|" + (m.kind == rt::CTOR ? "new" : m.kind == rt::STATIC ? "static" : "inst") + "|" + m.name + "|" + m.arities;
+    napi_set_element(env, out, (uint32_t)i, rt::fromStr(env, s.c_str()));
+  }
+  return out;
 }
 
 napi_value Init(napi_env env, napi_value exports) {
@@ -110,12 +123,13 @@ napi_value Init(napi_env env, napi_value exports) {
     napi_call_function(env, objectCtor, setProto, 2, args, &r);
   }
   napi_value fn;
+  if (std::getenv("OCCT_PARALLEL")) BOPAlgo_Options::SetParallelMode(true);
+  napi_create_function(env, "binWrite", NAPI_AUTO_LENGTH, binWrite, nullptr, &fn); napi_set_named_property(env, exports, "binWrite", fn);
+  napi_create_function(env, "binRead", NAPI_AUTO_LENGTH, binRead, nullptr, &fn); napi_set_named_property(env, exports, "binRead", fn);
   napi_create_function(env, "setRoot", NAPI_AUTO_LENGTH, setRoot, nullptr, &fn);
   napi_set_named_property(env, exports, "setRoot", fn);
-  napi_create_function(env, "massPropsA", NAPI_AUTO_LENGTH, approach_a::massProps, nullptr, &fn);
-  napi_set_named_property(env, exports, "massPropsA", fn);
-  napi_create_function(env, "bssSelfTest", NAPI_AUTO_LENGTH, bssSelfTest, nullptr, &fn);
-  napi_set_named_property(env, exports, "bssSelfTest", fn);
+  napi_create_function(env, "boundMembers", NAPI_AUTO_LENGTH, boundMembers, nullptr, &fn);
+  napi_set_named_property(env, exports, "boundMembers", fn);
   return exports;
 }
 

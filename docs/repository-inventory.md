@@ -46,6 +46,8 @@
 | `typecheck` | `tsc -p tsconfig.json` |
 | `test` | `vitest run` |
 | `test:watch` | `vitest` |
+| `native:binding` | `node native/binding/build.mjs` |
+| `verify:binding` | `vitest run --config tests/native-parity/vitest.probe.config.ts binding.probe` |
 | `setup:git` | `git config diff.3dbx.textconv "node scripts/3dbx.mjs cat"` |
 | `doctor` | `node scripts/doctor.mjs` |
 | `setup:hooks` | `node scripts/install-git-hooks.mjs` |
@@ -74,7 +76,7 @@
 
 ## 鎖定依賴（含跨平台可選套件）
 
-npm lock條目：236，其中production標記129、development標記107。此處按lockfile記錄，不等同本機安裝數或實際bundle包含數。
+npm lock條目：237，其中production標記129、development標記108。此處按lockfile記錄，不等同本機安裝數或實際bundle包含數。
 
 Cargo.lock：423個package條目（含本專案）；`native/Cargo.lock`：51個package條目。Rust授權未由lockfile提供，不能套用舊人工掃描結論。
 
@@ -258,6 +260,7 @@ Cargo.lock：423個package條目（含本專案）；`native/Cargo.lock`：51個
 | nanoid | 3.3.19 | MIT | development |
 | negotiator | 1.1.0 | MIT | production |
 | content-type | 2.1.0 | MIT | production |
+| node-api-headers | 1.9.0 | MIT | development |
 | node-gyp-build-optional-packages | 5.2.2 | MIT | production／optional |
 | object-assign | 4.1.1 | MIT | production |
 | object-inspect | 1.13.4 | MIT | production |

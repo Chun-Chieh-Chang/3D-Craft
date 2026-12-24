@@ -1,11 +1,13 @@
 /**
- * Calls members the recording never reached (found by scripts/occt-members.mjs) on both engines and compares the answers, and checks that the built
- * binding has every member of tests/native-parity/occt-members.json. Run: npx vitest run --config scratch/route-speed/members.config.ts
+ * The built native binding (npm run native:binding, ADR 1006): it binds exactly tests/native-parity/occt-members.json, and members no test had reached
+ * answer as on WASM. Run: npm run verify:binding. CI builds the binding first (.github/workflows/native-binding.yml).
  */
 import { readFileSync } from 'node:fs';
 import { createInstance } from 'libcascade/single/init';
 import { expect, it } from 'vitest';
-import { loadNativeOc } from './native-oc';
+// @ts-expect-error a plain script, without types
+import { readList } from '../../scripts/occt-members.mjs';
+import { loadNativeOc } from '../../native/binding/native-oc';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 function answers(oc: any): Record<string, unknown> {
@@ -41,15 +43,15 @@ function answers(oc: any): Record<string, unknown> {
 
 const list = (JSON.parse(readFileSync('tests/native-parity/occt-members.json', 'utf8')) as { members: string[] }).members;
 
-it('the built binding has every member of the list', () => {
+it('the built binding binds the list, no less and no more', () => {
   const oc = loadNativeOc().oc as any;
-  const without = list.filter((k) => {
-    const m = /^(?:new (\w+)|(\w+)(::|\.)(\w+))\(/.exec(k);
-    if (!m) { const n = /^oc\.(\w+)$/.exec(k)?.[1]; return n !== undefined && !(n in oc); }
-    if (m[1]) return typeof oc[m[1]] !== 'function';
-    return typeof (m[3] === '::' ? oc[m[2]!]?.[m[4]!] : oc[m[2]!]?.prototype?.[m[4]!]) !== 'function';
-  });
-  expect(without).toEqual([]);
+  const built = (oc.boundMembers() as string[]).flatMap((m) => { const [cls, kind, name, arities] = m.split('|'); return arities!.split(',').map((n) => `${cls}|${kind}|${name}|${n}`); }).sort();
+  // isNull and nullify are the runtime's, on every handle class
+  const listed = [...(readList(list) as { m: Map<string, Set<number>> }).m].filter(([id]) => !/\|inst\|(isNull|nullify)$/.test(id)).flatMap(([id, ns]) => [...ns].map((n) => `${id}|${n}`)).sort();
+  expect(built.length).toBeGreaterThan(900);
+  expect(built, 'the binding is older than the list: npm run native:binding').toEqual(listed);
+  // and each is really there under its name, not only in the table
+  expect(built.filter((k) => { const [cls, kind, name] = k.split('|') as [string, string, string]; return typeof (kind === 'new' ? oc[cls] : kind === 'static' ? oc[cls]?.[name] : oc[cls]?.prototype?.[name]) !== 'function'; })).toEqual([]);
 });
 
 it('members no test had reached answer as on WASM', async () => {

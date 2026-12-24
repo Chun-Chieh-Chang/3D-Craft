@@ -1,5 +1,5 @@
 {
- "about": "The OCCT members the native binding offers (ADR 1006), read by scratch/q12/gen.mjs: those the tests were recorded to reach, and those found in the source by scripts/occt-members.mjs --write.",
+ "about": "The OCCT members the native binding offers (ADR 1006), read by native/binding/generate.mjs: those the tests were recorded to reach, and those found in the source by scripts/occt-members.mjs --write.",
  "members": [
   "Adaptor2d_Curve2d.D1(?,?,?)",
   "Adaptor2d_Curve2d.D2(?,?,?,?)",

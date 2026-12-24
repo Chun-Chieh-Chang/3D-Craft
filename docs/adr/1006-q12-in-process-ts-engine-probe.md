@@ -313,11 +313,21 @@ roadmap §4 M4 第 6 條（裁決 Q12）：M4a 之前以 1 週為上限，探「
 ### 11.3 驗證
 
 - **守門測試** `tests/native-parity/occt-members.test.ts`（約 5 秒，隨一般測試在 CI 跑，不需要原生建置）：原始碼多用一個清單沒有的成員就轉紅。測試內附反例，證明各種寫法都抓得到。
-- **兩個引擎對照** `scratch/route-speed/new-members.test.ts`：建好的綁定具備清單的每一個成員；抽 14 組新補的呼叫實際執行，答案完全相同。其餘新成員只確認存在，沒有逐一比對答案。
+- **兩個引擎對照**（現為 `tests/native-parity/binding.probe.ts`）：建好的綁定具備清單的每一個成員；抽 14 組新補的呼叫實際執行，答案完全相同。其餘新成員只確認存在，沒有逐一比對答案。
 - **原生重跑 66 個測試檔**（kernel 全部，加上圓角、倒角、螺牙、疊層拉伸、拔模、空腔）：556 通過、23 失敗、10 略過，13 項因行程崩潰沒跑完。失敗中 22 項是量 WASM 堆積（原生沒有），1 項是 §7 已記的 `loft` 差異；崩潰是 §7 已記的 `exact-round-fuzz-5`。用補齊前的綁定重跑這 18 個檔，失敗與崩潰完全相同，所以沒有新增退步。
 
 ### 11.4 限制
 
-- 守門比的是清單，不是建好的 `.node`；清單更新後要重跑 `setup.mjs`。CI 還沒有建置綁定。
+- 守門比的是清單，不是建好的 `.node`；清單更新後要重跑建置。建好的綁定由 §12 的檢查負責。
 - 只看成員與參數數，不看參數型別；同參數數的多載由產生器全部納入。有 20 個多載因參數類別沒有綁定，走到時會明確丟錯（見 `gen-meta.json` 的 `unbindable`）。
-- 產生器仍在 `scratch/`，移入正式建置是 M3 的後續工作。
+- ~~產生器仍在 `scratch/`，移入正式建置是 M3 的後續工作。~~ 已完成，見 §12。
+
+## 12. 綁定納入正式建置與 CI（2026-12-24）
+
+- **位置**：`native/binding/` 收產生器 `generate.mjs`、執行層 `runtime.h` 與 `register.inc`、`CMakeLists.txt`、建置指令 `build.mjs`，以及換上原生 `oc` 的 `native-oc.ts`。產物在 `native/target/binding/`，不入庫。
+- **指令**：`npm run native:binding` 產生並編譯（本機從頭約 15 秒），`npm run verify:binding` 檢查。Visual Studio 用 vswhere 找，不再寫死版本與路徑。
+- **檢查什麼**：綁定自己報出它綁了哪些成員與參數數，必須和清單完全相同，多一個或少一個都轉紅；再抽 14 組呼叫與 WASM 對照。實際把清單換掉一個成員而不重建，檢查會轉紅並指出是哪一個。
+- **CI**：`.github/workflows/native-binding.yml`（Windows），在綁定、清單、kernel 原始碼或相依版本變更時執行，沿用 Native CI 的 OCCT 快取。
+- **沒帶過來的**：A 方案的 `massPropsA`、自我測試、每次都寫的 `q12-crash.txt` 與 `q12-binding-errors.txt`（改為設 `OCCT_BINDING_LOG=<檔案>` 才寫）。`node-addon-api` 沒有用到，已移除；`node-api-headers` 1.9.0 固定版本，只用於建置。
+- **§2～§6 的探針**：B 的測試設定仍可執行，改用正式的綁定。A 的對照（`approach-a.probe.test.ts`）要取出提交 `35f6f530` 才能重跑。
+- **還沒做**：綁定沒有接上產品，也沒有打包進安裝檔；只在 Windows 建置，Linux 屬 M5。CI 不在原生綁定上跑 kernel 的完整測試。
