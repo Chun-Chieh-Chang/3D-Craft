@@ -14,6 +14,7 @@ const SWEEP_CURVE_SAMPLES = 200;
 import { chainBoundary, signedLoopArea, type Seg } from './section-loops';
 import { certifyOffset, type Seg2 } from './section-envelope';
 import { outerContoursFromLines } from './outline';
+import { lyingOn } from './overlap';
 import { approximateSection } from './section-approximation';
 import { chainCurve, deviation, exactify, setRoundDeadline, supportOf, type Support } from './exactRound';
 import { arcSections, distancesToEdge, rollingBall, sharpCurve } from './roundRecognition';
@@ -346,31 +347,6 @@ function smoothNormals(positions: number[], indices: number[], faceRanges: numbe
     n[i + 2] = n[i + 2]! / len;
   }
   return n;
-}
-
-/** The distance from a point to a polyline (x, y, x, y …). */
-function distanceToPolyline(x: number, y: number, line: readonly number[]): number {
-  let best = Infinity;
-  for (let i = 0; i + 3 < line.length; i += 2) {
-    const ax = line[i]!;
-    const ay = line[i + 1]!;
-    const dx = line[i + 2]! - ax;
-    const dy = line[i + 3]! - ay;
-    const len2 = dx * dx + dy * dy;
-    const s = len2 > 0 ? Math.max(0, Math.min(1, ((x - ax) * dx + (y - ay) * dy) / len2)) : 0;
-    best = Math.min(best, Math.hypot(x - (ax + s * dx), y - (ay + s * dy)));
-  }
-  return best;
-}
-
-/** Whether a polyline lies wholly on others (within `eps`): its points, and the middle of each of its pieces, are on one of them. */
-function lyingOn(line: readonly number[], others: readonly (readonly number[])[], eps: number): boolean {
-  const samples: [number, number][] = [];
-  for (let i = 0; i < line.length; i += 2) {
-    samples.push([line[i]!, line[i + 1]!]);
-    if (i + 3 < line.length) samples.push([(line[i]! + line[i + 2]!) / 2, (line[i + 1]! + line[i + 3]!) / 2]);
-  }
-  return samples.every(([x, y]) => others.some((o) => distanceToPolyline(x, y, o) <= eps));
 }
 
 /**
@@ -6176,13 +6152,14 @@ export class Kernel {
       };
       const visible = [...polylines(lines.VCompound()), ...polylines(lines.OutLineVCompound())];
       // a hidden edge that lies wholly on a visible one (the back of the box under its front) is not drawn twice: the visible line is the one to see
-      const hidden = [...polylines(lines.HCompound()), ...polylines(lines.OutLineHCompound())].filter((h) => !lyingOn(h, visible, Math.max(2 * tolerance, 1e-4)));
+      const onVisible = lyingOn(visible, Math.max(2 * tolerance, 1e-4));
+      const hidden = [...polylines(lines.HCompound()), ...polylines(lines.OutLineHCompound())].filter((h) => !onVisible(h));
       // the tangent edges (B2.3): the smooth lines where two faces meet (a fillet meeting a face), apart from the lines above so that a view can leave
       // them out (showTangentEdges). The seen ones and the hidden ones apart (ADR 0146 §7): the hidden ones lie behind the material and are drawn only
       // where hidden lines are (dashed), never as lines on the faces in front of them; one that lies wholly on a seen line is not drawn twice
       const tangent = polylines(lines.Rg1LineVCompound());
-      const seenLines = [...visible, ...tangent];
-      const tangentHidden = polylines(lines.Rg1LineHCompound()).filter((h) => !lyingOn(h, seenLines, Math.max(2 * tolerance, 1e-4)));
+      const onSeen = lyingOn([...visible, ...tangent], Math.max(2 * tolerance, 1e-4));
+      const tangentHidden = polylines(lines.Rg1LineHCompound()).filter((h) => !onSeen(h));
       let min: [number, number] | null = null;
       let max: [number, number] | null = null;
       for (const line of visible) {

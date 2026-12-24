@@ -95,11 +95,14 @@ export function rasterizeShade(mesh: ShadeMesh, px: number, color: readonly [num
   const y1 = minY - 1 / d + h / d;
   const rgba = new Uint8ClampedArray(w * h * 4);
   const depth = new Float32Array(w * h).fill(-Infinity);
+  // which triangle each pixel shows, from 1 (0: none). Only the nearest one is coloured, once all are in.
+  const owner = new Int32Array(w * h);
   const sx = new Float64Array(3);
   const sy = new Float64Array(3);
   const sz = new Float64Array(3);
   const vi = [0, 0, 0];
-  for (let t = 0; t + 2 < I.length; t += 3) {
+  /** Puts triangle t's corners on the image; the answer is twice its area, in pixels. */
+  const place = (t: number): number => {
     for (let k = 0; k < 3; k++) {
       const i = I[t + k]! * 3;
       vi[k] = i;
@@ -107,17 +110,38 @@ export function rasterizeShade(mesh: ShadeMesh, px: number, color: readonly [num
       sy[k] = (y1 - P[i + 1]!) * d;
       sz[k] = P[i + 2]!;
     }
-    // twice the area, in pixels: an edge-on triangle covers nothing
-    const area = (sx[1]! - sx[0]!) * (sy[2]! - sy[0]!) - (sx[2]! - sx[0]!) * (sy[1]! - sy[0]!);
+    return (sx[1]! - sx[0]!) * (sy[2]! - sy[0]!) - (sx[2]! - sx[0]!) * (sy[1]! - sy[0]!);
+  };
+  // the most that rounding can move an edge sideways is this over the edge's height: the products below are at most w × h, and 1e-14 is 45 times their precision
+  const slack = w * h * 1e-14;
+  for (let t = 0; t + 2 < I.length; t += 3) {
+    const area = place(t);
+    // an edge-on triangle covers nothing
     if (Math.abs(area) < 1e-12) continue;
     const i0 = Math.max(0, Math.floor(Math.min(sx[0]!, sx[1]!, sx[2]!)));
     const i1 = Math.min(w - 1, Math.ceil(Math.max(sx[0]!, sx[1]!, sx[2]!)));
     const j0 = Math.max(0, Math.floor(Math.min(sy[0]!, sy[1]!, sy[2]!)));
     const j1 = Math.min(h - 1, Math.ceil(Math.max(sy[0]!, sy[1]!, sy[2]!)));
     const inv = 1 / area;
+    const side = area > 0 ? 1 : -1;
+    const past = 1e-6 * Math.abs(area);
     for (let j = j0; j <= j1; j++) {
       const py = j + 0.5;
-      for (let i = i0; i <= i1; i++) {
+      // the part of the row between the triangle's edges, a pixel wider at each end: a long thin triangle fills little of its box. It only saves looking at
+      // pixels that are outside; which ones are inside is still decided by the weights below
+      let from = i0;
+      let to = i1;
+      for (let k = 0; k < 3; k++) {
+        const a = k === 2 ? 0 : k + 1;
+        const b = k === 0 ? 2 : k - 1;
+        const rise = side * (sy[a]! - sy[b]!);
+        if (Math.abs(rise) < 1e-9) continue; // a level edge bounds no part of a row
+        const x = -(past + side * (sx[a]! * (sy[b]! - py) - sx[b]! * (sy[a]! - py))) / rise;
+        const wider = 1 + slack / Math.abs(rise);
+        if (rise > 0) from = Math.max(from, Math.floor(x - wider));
+        else to = Math.min(to, Math.ceil(x + wider));
+      }
+      for (let i = from; i <= to; i++) {
         const pxc = i + 0.5;
         // barycentric weights of the pixel's middle; a little past the edges, so that two triangles that share one leave no gap between them
         const b0 = ((sx[1]! - pxc) * (sy[2]! - py) - (sx[2]! - pxc) * (sy[1]! - py)) * inv;
@@ -128,26 +152,44 @@ export function rasterizeShade(mesh: ShadeMesh, px: number, color: readonly [num
         const p = j * w + i;
         if (!(z > depth[p]!)) continue;
         depth[p] = z;
-        let nx = b0 * N[vi[0]!]! + b1 * N[vi[1]!]! + b2 * N[vi[2]!]!;
-        let ny = b0 * N[vi[0]! + 1]! + b1 * N[vi[1]! + 1]! + b2 * N[vi[2]! + 1]!;
-        let nz = b0 * N[vi[0]! + 2]! + b1 * N[vi[1]! + 2]! + b2 * N[vi[2]! + 2]!;
-        const nl = Math.hypot(nx, ny, nz) || 1;
-        nx /= nl;
-        ny /= nl;
-        nz /= nl;
-        if (nz < 0) {
-          nx = -nx;
-          ny = -ny;
-          nz = -nz;
-        }
-        const diffuse = Math.max(0, nx * L[0] + ny * L[1] + nz * L[2]);
-        const spec = Math.pow(Math.max(0, nx * H[0] + ny * H[1] + nz * H[2]), 24) * 0.18;
-        const lit = 0.38 + 0.62 * diffuse;
-        rgba[p * 4] = Math.round((color[0] * lit + spec) * 255);
-        rgba[p * 4 + 1] = Math.round((color[1] * lit + spec) * 255);
-        rgba[p * 4 + 2] = Math.round((color[2] * lit + spec) * 255);
-        rgba[p * 4 + 3] = 255;
+        owner[p] = t + 1;
       }
+    }
+  }
+  let placed = -1;
+  let inv = 0;
+  for (let j = 0, p = 0; j < h; j++) {
+    const py = j + 0.5;
+    for (let i = 0; i < w; i++, p++) {
+      const t = owner[p]! - 1;
+      if (t < 0) continue;
+      if (t !== placed) {
+        inv = 1 / place(t);
+        placed = t;
+      }
+      const pxc = i + 0.5;
+      const b0 = ((sx[1]! - pxc) * (sy[2]! - py) - (sx[2]! - pxc) * (sy[1]! - py)) * inv;
+      const b1 = ((sx[2]! - pxc) * (sy[0]! - py) - (sx[0]! - pxc) * (sy[2]! - py)) * inv;
+      const b2 = 1 - b0 - b1;
+      let nx = b0 * N[vi[0]!]! + b1 * N[vi[1]!]! + b2 * N[vi[2]!]!;
+      let ny = b0 * N[vi[0]! + 1]! + b1 * N[vi[1]! + 1]! + b2 * N[vi[2]! + 1]!;
+      let nz = b0 * N[vi[0]! + 2]! + b1 * N[vi[1]! + 2]! + b2 * N[vi[2]! + 2]!;
+      const nl = Math.sqrt(nx * nx + ny * ny + nz * nz) || 1;
+      nx /= nl;
+      ny /= nl;
+      nz /= nl;
+      if (nz < 0) {
+        nx = -nx;
+        ny = -ny;
+        nz = -nz;
+      }
+      const diffuse = Math.max(0, nx * L[0] + ny * L[1] + nz * L[2]);
+      const spec = Math.pow(Math.max(0, nx * H[0] + ny * H[1] + nz * H[2]), 24) * 0.18;
+      const lit = 0.38 + 0.62 * diffuse;
+      rgba[p * 4] = Math.round((color[0] * lit + spec) * 255);
+      rgba[p * 4 + 1] = Math.round((color[1] * lit + spec) * 255);
+      rgba[p * 4 + 2] = Math.round((color[2] * lit + spec) * 255);
+      rgba[p * 4 + 3] = 255;
     }
   }
   return { width: w, height: h, px: d, box: { min: [x0, y1 - h / d], max: [x0 + w / d, y1] }, rgba, depth };
