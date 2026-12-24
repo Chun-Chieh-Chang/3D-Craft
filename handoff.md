@@ -30,7 +30,7 @@
 
 ### 接著做（依序；第 1 項不必等上面的決定）
 
-1. **引擎接上桌面版**：引擎行程已能在沙箱內跑，並由監理器管理（2026-12-24，[ADR 1008](docs/adr/1008-engine-process.md)；`npm run native:engine`、`npm run verify:engine`）。還差：打包進桌面版（共用 `mcp/node.exe`）、`EngineTransport` 路由、量大型資料走管道的時間。做完再估 M3 工期。
+1. **引擎接上桌面版**：引擎行程已能在沙箱內跑，並由監理器管理（2026-12-24，[ADR 1008](docs/adr/1008-engine-process.md)；`npm run native:engine`、`npm run verify:engine`）。還差：打包進桌面版（共用 `mcp/node.exe`）、`EngineTransport` 路由。大型資料已量（ADR 1008 §6）：引擎不需要共用記憶體；之後可由殼層把頁面的共用緩衝區接到管道，不是前提。做完再估 M3 工期。
 2. **崩潰與重開**：4 個測試檔會讓原生行程崩潰，其中 `BRepOffsetAPI_MakeOffset.Perform` 只有原生會；量重開後恢復文件的時間。
 3. **記憶體**：定義原生的指標與高水位條件（對應 174 項 WASM 堆積斷言），以及原生版的崩潰測試。
 4. **查差異**：`loft` 一項、`sds-plus-bit` 的網格數與隱藏線段數。
