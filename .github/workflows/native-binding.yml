@@ -3,13 +3,20 @@ name: Native binding
 # The Node-API binding of OCCT (ADR 1006): generated from tests/native-parity/occt-members.json, compiled, and checked to bind exactly that list and
 # to answer as libcascade's WASM. That the list covers the kernel's source is checked on every push by Repository integrity
 # (tests/native-parity/occt-members.test.ts); this one needs the native OCCT, and runs apart from Native CI so that a kernel change does not run the
-# whole Rust side.
+# whole Rust side. It also stages the engine process (ADR 1008) and runs it in the sandbox under the supervisor.
 
 on:
   push:
     branches: [main]
     paths:
       - 'native/binding/**'
+      - 'native/engine/**'
+      - 'native/crates/craft-host/**'
+      - 'native/crates/craft-worker/**'
+      - 'native/crates/craft-protocol/**'
+      - 'apps/web/src/worker/frame.ts'
+      - 'apps/web/src/worker/kernel.worker.ts'
+      - 'tests/native-parity/engine.probe.ts'
       - 'native/deps/**'
       - 'packages/kernel/src/**'
       - 'tests/native-parity/occt-members*'
@@ -22,6 +29,13 @@ on:
   pull_request:
     paths:
       - 'native/binding/**'
+      - 'native/engine/**'
+      - 'native/crates/craft-host/**'
+      - 'native/crates/craft-worker/**'
+      - 'native/crates/craft-protocol/**'
+      - 'apps/web/src/worker/frame.ts'
+      - 'apps/web/src/worker/kernel.worker.ts'
+      - 'tests/native-parity/engine.probe.ts'
       - 'native/deps/**'
       - 'packages/kernel/src/**'
       - 'tests/native-parity/occt-members*'
@@ -69,3 +83,9 @@ jobs:
         run: npm run native:binding
       - name: Check it against the list and WASM
         run: npm run verify:binding
+      - name: Stage the engine process
+        run: npm run native:engine
+      - name: Check its answers against WASM, and run it in the sandbox under the supervisor
+        env:
+          CRAFT_WORKER_STDERR: "1"
+        run: npm run verify:engine

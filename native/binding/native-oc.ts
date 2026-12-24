@@ -1,21 +1,22 @@
 /**
  * An `oc` object made of the Node-API binding (npm run native:binding, ADR 1006) in place of libcascade's WASM instance, with libcascade's string enums
- * and the file-system calls the kernel makes (its files live in a real temporary folder). Not used by the product yet.
+ * and the file-system calls the kernel makes (its files live in a real temporary folder). The engine process uses it (native/engine).
  */
 import { mkdtempSync, readdirSync, readFileSync, rmSync, unlinkSync, writeFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
-const built = join(process.cwd(), 'native/target/binding');
-process.env.PATH = `${join(process.cwd(), 'native/.deps/occt-8.0.1/bin')};${process.env.PATH}`;
-
-export function loadNativeOc(): { oc: Record<string, unknown>; loadMs: number } {
+/** `dir`: the folder with the binding, its gen-meta.json and the OCCT DLLs, else the ones of this repository; `temp`: where the kernel's files go. */
+export function loadNativeOc({ dir, temp = tmpdir() }: { dir?: string; temp?: string } = {}): { oc: Record<string, unknown>; loadMs: number } {
+  const built = dir ?? join(process.cwd(), 'native/target/binding');
+  const sdk = join(process.cwd(), 'native/.deps/occt-8.0.1/bin');
+  if (!dir && !process.env.PATH?.startsWith(sdk)) process.env.PATH = `${sdk};${process.env.PATH}`;
   const t0 = performance.now();
   const addon = createRequire(import.meta.url)(join(built, 'occt_napi.node')) as Record<string, unknown> & { setRoot(dir: string): void };
   const loadMs = performance.now() - t0;
   const meta = JSON.parse(readFileSync(join(built, 'gen-meta.json'), 'utf8')) as { enums: Record<string, string[]> };
-  const root = mkdtempSync(join(tmpdir(), 'occt-fs-'));
+  const root = mkdtempSync(join(temp, 'occt-fs-'));
   process.on('exit', () => rmSync(root, { recursive: true, force: true }));
   addon.setRoot(root);
   const at = (p: string) => join(root, p);

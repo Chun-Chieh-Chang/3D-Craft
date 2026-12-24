@@ -79,6 +79,11 @@ impl WorkerKiller {
             .map_err(|_| io::Error::other("worker child lock poisoned"))?;
         child.kill()
     }
+    pub fn has_exited(&self) -> bool {
+        self.child
+            .lock()
+            .map_or(true, |mut child| !matches!(child.try_wait(), Ok(None)))
+    }
     /// Hard-kill and reap the process (idempotent: a process that already exited is just reaped).
     pub fn kill_and_wait(&self) {
         if let Ok(mut child) = self.child.lock() {
@@ -143,8 +148,8 @@ impl WorkerChannel {
     /// `process_memory` bytes. Its temporary files go to a folder under `folder_root` that no other
     /// job can open and that is removed when it ends. It is created in `host_job` (dies with the host).
     #[cfg(windows)]
-    pub fn spawn_sandboxed(
-        exe: &std::path::Path,
+    pub(crate) fn spawn_sandboxed(
+        program: &crate::program::Program,
         generation: u64,
         host_job: &crate::job_object::JobGuard,
         process_memory: usize,
@@ -158,7 +163,7 @@ impl WorkerChannel {
             let _guard = SPAWN_LOCK
                 .lock()
                 .map_err(|_| io::Error::other("spawn lock poisoned"))?;
-            crate::sandbox::spawn_suspended(exe, folder, &jobs)?
+            crate::sandbox::spawn_suspended(program, folder, &jobs)?
         };
         let (process, stdin, stdout) = suspended.resume();
         let pid = process.id();
@@ -174,8 +179,8 @@ impl WorkerChannel {
     }
 
     #[cfg(not(windows))]
-    pub fn spawn_sandboxed(
-        _exe: &std::path::Path,
+    pub(crate) fn spawn_sandboxed(
+        _program: &crate::program::Program,
         _generation: u64,
         _host_job: &crate::job_object::JobGuard,
         _process_memory: usize,

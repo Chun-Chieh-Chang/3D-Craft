@@ -21,6 +21,7 @@
 //!   stops recycling and reports `swap_exhausted` (mirrors the page's `recycledFor`, ADR 0271).
 
 use std::collections::HashMap;
+use std::ffi::OsString;
 use std::io;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
@@ -35,6 +36,7 @@ use craft_protocol::rpc::{method, RpcError, RpcProgress, RpcRequest, RpcResponse
 
 use crate::job_object::JobGuard;
 use crate::pipe_shm::{init_worker, RpcOutcome, WorkerChannel, WorkerKiller};
+use crate::program::Program;
 use crate::shared::{SharedBuffers, SharedOutcome, SharedReply};
 
 /// Default high-water growth limit: 512 MiB (roadmap §2.3). Injectable for tests.
@@ -109,8 +111,10 @@ struct WorkerSlot {
 }
 
 impl WorkerSlot {
+    /// Also when it ended by itself between calls, which nothing else notices: a standby like that must
+    /// not be promoted.
     fn is_dead(&self) -> bool {
-        self.dead.load(Ordering::SeqCst)
+        self.dead.load(Ordering::SeqCst) || self.killer.has_exited()
     }
 
     fn memory(&self) -> u64 {
@@ -195,8 +199,42 @@ pub struct Supervisor {
     shared: Arc<Shared>,
 }
 
+/// The engine process (ADR 1006, roadmap M3): Node with the TypeScript engine and the native OCCT
+/// binding, staged into one folder by `npm run native:engine`.
+#[derive(Clone, Debug)]
+pub struct EngineProgram {
+    pub node: PathBuf,
+    /// Holds [`EngineProgram::ENTRY`] and all it opens; the sandbox lets it read these files.
+    pub folder: PathBuf,
+}
+
+impl EngineProgram {
+    pub const ENTRY: &str = "engine.mjs";
+
+    /// The engine in `folder`, with the `node.exe` staged there.
+    pub fn in_folder(folder: PathBuf) -> Self {
+        Self {
+            node: folder.join("node.exe"),
+            folder,
+        }
+    }
+
+    /// Node looks at every folder above a file to resolve links, which the sandbox refuses ("EPERM
+    /// lstat 'D:\\'"); the first two options leave that out, for the entry and for what it loads.
+    fn args(&self) -> [OsString; 3] {
+        [
+            "--preserve-symlinks-main".into(),
+            "--preserve-symlinks".into(),
+            self.folder.join(Self::ENTRY).into(),
+        ]
+    }
+}
+
 struct Shared {
+    /// Runs the jobs, and answers the resident calls unless there is an `engine`.
     worker_exe: PathBuf,
+    /// Answers the resident calls, in the sandbox: it parses the files in a document (ADR 1008).
+    engine: Option<EngineProgram>,
     heap_growth_limit: u64,
     state: Mutex<Inner>,
     /// The current page load's shared buffers.
@@ -245,6 +283,17 @@ pub enum JobKind {
 /// limit; the host's cancel and timeout already stop a job that spins).
 pub const FILE_JOB_MEMORY_LIMIT: usize = 4 << 30;
 
+/// Memory the engine process may commit: what the WASM kernel can address at most.
+pub const ENGINE_MEMORY_LIMIT: usize = 4 << 30;
+
+/// Which program a new process runs, and with which rights.
+#[derive(Clone, Copy)]
+enum Role {
+    /// Answers the page's calls and is replaced when it dies or grows.
+    Resident,
+    Job(JobKind),
+}
+
 enum SwapDecision {
     None,
     Scheduled,
@@ -263,6 +312,29 @@ impl Supervisor {
         heap_growth_limit: u64,
         swap_budget: u32,
     ) -> io::Result<Self> {
+        Self::build(worker_exe, None, heap_growth_limit, swap_budget)
+    }
+
+    /// As [`new`], with the resident calls answered by the engine process; jobs stay with `worker_exe`.
+    pub fn with_engine(
+        worker_exe: PathBuf,
+        engine: EngineProgram,
+        heap_growth_limit: u64,
+    ) -> io::Result<Self> {
+        Self::build(
+            worker_exe,
+            Some(engine),
+            heap_growth_limit,
+            DEFAULT_SWAP_BUDGET,
+        )
+    }
+
+    fn build(
+        worker_exe: PathBuf,
+        engine: Option<EngineProgram>,
+        heap_growth_limit: u64,
+        swap_budget: u32,
+    ) -> io::Result<Self> {
         let job = JobGuard::install()?;
         #[cfg(windows)]
         let file_job_folders = crate::job_folder::default_root();
@@ -273,6 +345,7 @@ impl Supervisor {
         Ok(Self {
             shared: Arc::new(Shared {
                 worker_exe,
+                engine,
                 heap_growth_limit,
                 state: Mutex::new(Inner {
                     next_generation: 0,
@@ -695,15 +768,31 @@ impl Shared {
     /// Spawn one worker, assign it to the Job Object and run `init` (returns its post-init
     /// baseline from the piggybacked `PrivateUsage`).
     fn spawn_slot(&self) -> io::Result<Arc<WorkerSlot>> {
-        self.spawn_slot_as(JobKind::Compute)
+        self.spawn_slot_as(Role::Resident)
     }
 
-    /// As [`spawn_slot`]; a `ReadsFiles` worker starts sandboxed and is already in the host job
-    /// when it first runs.
-    fn spawn_slot_as(&self, kind: JobKind) -> io::Result<Arc<WorkerSlot>> {
+    /// As [`spawn_slot`]; a `ReadsFiles` worker and the engine start sandboxed and are already in
+    /// the host job when they first run.
+    fn spawn_slot_as(&self, role: Role) -> io::Result<Arc<WorkerSlot>> {
         let generation = self.next_generation()?;
-        let mut channel = match kind {
-            JobKind::Compute => {
+        let sandboxed = |program: &Program, memory: usize| {
+            let folders = self
+                .file_job_folders
+                .lock()
+                .map_err(|_| io::Error::other("folder lock poisoned"))?
+                .clone();
+            WorkerChannel::spawn_sandboxed(program, generation, &self._job, memory, &folders)
+        };
+        let mut channel = match (role, &self.engine) {
+            (Role::Resident, Some(engine)) => sandboxed(
+                &Program {
+                    exe: &engine.node,
+                    args: &engine.args(),
+                    folder: Some(&engine.folder),
+                },
+                ENGINE_MEMORY_LIMIT,
+            )?,
+            (Role::Resident | Role::Job(JobKind::Compute), _) => {
                 let mut channel = WorkerChannel::spawn(&self.worker_exe, generation)?;
                 if let Err(e) = self._job.assign(channel.pid()) {
                     let _ = channel.kill();
@@ -712,16 +801,9 @@ impl Shared {
                 }
                 channel
             }
-            JobKind::ReadsFiles => WorkerChannel::spawn_sandboxed(
-                &self.worker_exe,
-                generation,
-                &self._job,
+            (Role::Job(JobKind::ReadsFiles), _) => sandboxed(
+                &Program::plain(&self.worker_exe),
                 self.file_job_memory.load(Ordering::SeqCst),
-                &self
-                    .file_job_folders
-                    .lock()
-                    .map_err(|_| io::Error::other("folder lock poisoned"))?
-                    .clone(),
             )?,
         };
         let killer = channel.killer();
@@ -829,6 +911,9 @@ impl Shared {
                         SwapDecision::BudgetExhausted => reply.swap_exhausted = true,
                         SwapDecision::None => {}
                     }
+                } else if self.engine.is_some() && reports_crash(&reply) {
+                    // The engine lives on after its sketch solver (WASM) broke, but cannot be used.
+                    self.replace_after_failure(&slot);
                 }
                 Ok(reply)
             }
@@ -1179,7 +1264,7 @@ impl Shared {
         };
         let slot = match ready {
             Some(slot) => slot,
-            None => self.spawn_slot_as(kind)?,
+            None => self.spawn_slot_as(Role::Job(kind))?,
         };
         let id = {
             let mut state = self.lock_state()?;
@@ -1229,7 +1314,7 @@ impl Shared {
         }
         let shared = Arc::clone(self);
         thread::spawn(move || {
-            let result = shared.spawn_slot_as(JobKind::ReadsFiles);
+            let result = shared.spawn_slot_as(Role::Job(JobKind::ReadsFiles));
             let Ok(mut state) = shared.lock_state() else {
                 return;
             };
@@ -1386,6 +1471,11 @@ fn reply_from_outcome(outcome: RpcOutcome) -> RoutedReply {
             .unwrap_or_else(|| RpcError::crash("unknown worker error"));
         RoutedReply::error(RpcResponse::err(outcome.response.id, err))
     }
+}
+
+fn reports_crash(reply: &RoutedReply) -> bool {
+    let error = reply.response.error.as_ref();
+    error.is_some_and(|e| e.name == "KernelCrash")
 }
 
 fn expect_ok(outcome: RpcOutcome, what: &str) -> io::Result<()> {

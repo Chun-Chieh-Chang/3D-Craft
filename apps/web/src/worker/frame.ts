@@ -184,6 +184,40 @@ export function blobOf(value: ArrayBufferView): BlobInput {
   return { dtype, bytes };
 }
 
+/**
+ * `value` with every typed array in it, however deep, moved to `blobs` and replaced by its `$blob` marker: what a whole argument or answer of
+ * `KernelApi` needs. The same view met twice is one blob.
+ */
+export function packBlobs(value: unknown, blobs: BlobInput[], seen: Map<unknown, unknown> = new Map()): unknown {
+  if (value === null || typeof value !== 'object' || value instanceof Date) return value;
+  if (ArrayBuffer.isView(value)) {
+    let marker = seen.get(value);
+    if (!marker) {
+      marker = blobRef(blobs.length);
+      blobs.push(blobOf(value));
+      seen.set(value, marker);
+    }
+    return marker;
+  }
+  if (value instanceof Map) return new Map([...value].map(([k, v]) => [packBlobs(k, blobs, seen), packBlobs(v, blobs, seen)]));
+  if (Array.isArray(value)) return value.map((v) => packBlobs(v, blobs, seen));
+  return Object.fromEntries(Object.entries(value).map(([k, v]) => [k, packBlobs(v, blobs, seen)]));
+}
+
+/** Inverse of `packBlobs`: each marker replaced by the typed array it stands for, a view of the frame. */
+export function unpackBlobs(value: unknown, blobs: BlobView[]): unknown {
+  if (value === null || typeof value !== 'object' || value instanceof Date) return value;
+  const index = asBlobRef(value);
+  if (index !== null) {
+    const blob = blobs[index];
+    if (!blob) throw new RangeError(`the frame has no blob ${index}`);
+    return blob.view;
+  }
+  if (value instanceof Map) return new Map([...value].map(([k, v]) => [unpackBlobs(k, blobs), unpackBlobs(v, blobs)]));
+  if (Array.isArray(value)) return value.map((v) => unpackBlobs(v, blobs));
+  return Object.fromEntries(Object.entries(value).map(([k, v]) => [k, unpackBlobs(v, blobs)]));
+}
+
 const align8 = (n: number): number => (n + 7) & ~7;
 
 /**

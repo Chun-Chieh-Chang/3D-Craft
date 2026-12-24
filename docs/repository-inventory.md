@@ -7,7 +7,7 @@
 | 項目 | 程式來源值 |
 |---|---|
 | 零件／組合件／工程圖 Schema | 98／9／51 |
-| ADR 文件 | 311 |
+| ADR 文件 | 312 |
 | 瀏覽器檔案／可執行腳本／呼叫 | 249／244／306 |
 | 實機清單項目 | 101 |
 | 本地 wiki/ | 不存在；未假定另有遠端 wiki |
@@ -48,6 +48,8 @@
 | `test:watch` | `vitest` |
 | `native:binding` | `node native/binding/build.mjs` |
 | `verify:binding` | `vitest run --config tests/native-parity/vitest.probe.config.ts binding.probe` |
+| `native:engine` | `node native/engine/build.mjs` |
+| `verify:engine` | `vitest run --config tests/native-parity/vitest.probe.config.ts engine.probe && cargo build --manifest-path native/Cargo.toml -p craft-worker && cargo test --manifest-path native/Cargo.toml -p craft-host --test engine_process -- --ignored --test-threads=2` |
 | `setup:git` | `git config diff.3dbx.textconv "node scripts/3dbx.mjs cat"` |
 | `doctor` | `node scripts/doctor.mjs` |
 | `setup:hooks` | `node scripts/install-git-hooks.mjs` |
@@ -688,6 +690,7 @@ Cargo.lock：423個package條目（含本專案）；`native/Cargo.lock`：51個
 - [ADR 1005：運動研究的距離計算不在 M2 原生化，延到 M4](<adr/1005-motion-sweep-native-deferred.md>)
 - [ADR 1006：Q12 探針——同行程 TS 引擎＋原生 OCCT（兩種做法都量）](<adr/1006-q12-in-process-ts-engine-probe.md>)
 - [ADR 1007：桌面版的命令權限與內容安全政策（CSP）](<adr/1007-desktop-command-acl-and-csp.md>)
+- [ADR 1008：引擎行程（沙箱內的 Node、TS 引擎與原生綁定）](<adr/1008-engine-process.md>)
 
 ### 架構路線圖
 

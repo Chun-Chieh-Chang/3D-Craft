@@ -477,7 +477,9 @@ C++ 例外一旦穿透 `extern "C"` / `cxx` 邊界進入 Rust stack frame 即屬
 1. **補齊綁定**：
    - ~~比對 `packages/kernel` 原始碼用到的全部 OCCT 成員與綁定清單，補齊並用守門測試鎖住。~~ **完成（2026-12-24）**：補 198 個成員，kernel 新用一個成員而清單沒有就轉紅（ADR 1006 §11）。
    - ~~綁定產生器移出 `scratch/`，納入正式建置與 CI。~~ **完成（2026-12-24）**：`native/binding/`，`npm run native:binding`；CI 建置並檢查它與清單完全一致（ADR 1006 §12）。
-2. **引擎行程**：在沙箱內跑 Node、TS 引擎與綁定，接上現有的 `EngineTransport` 與監理器。決定 Node 的來源（桌面版已隨附 `mcp/node.exe`）。
+2. **引擎行程**（[ADR 1008](adr/1008-engine-process.md)）：
+   - ~~在沙箱內跑 Node、TS 引擎與綁定，接上監理器。~~ **完成（2026-12-24）**：沙箱權限沒有放寬，啟動約 0.24 秒；崩潰、取消、強殺與高水位後都會換行程並保留 session。
+   - 接上 `EngineTransport` 並打包進桌面版。Node 用桌面版已隨附的 `mcp/node.exe`；大型資料先量管道是否夠快，再決定要不要補共用記憶體。
 3. **崩潰與重開**：原生崩潰會結束整個行程，所以 ADR 0242 的「換模組」改為「換行程」。量重開後恢復文件的時間；查清只有原生才崩的 `BRepOffsetAPI_MakeOffset.Perform`；補原生版的崩潰測試。
 4. **記憶體**：定義原生的指標（`PrivateUsage`）與高水位條件，對應 174 項 WASM 堆積斷言的用意，不刪那些斷言。
 5. **差異**：查 `loft` 一項，以及 `sds-plus-bit` 的網格數與隱藏線段數。

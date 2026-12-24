@@ -27,8 +27,8 @@
    - 超過上限的配置會失敗。
    - CPU 時間交給 host 既有的取消（強殺）與逾時，避免大型合法 STEP 被 CPU 上限誤殺。
    - 上限是參數（`Supervisor::set_file_job_memory_limit`），讓測試能實際碰到它（AGENTS.md §3.2）；產品維持 `FILE_JOB_MEMORY_LIMIT` = 4 GiB。
-5. **只繼承兩條管道**：
-   - `PROC_THREAD_ATTRIBUTE_HANDLE_LIST` 只列 stdin 與 stdout 兩端。
+5. **只繼承標準輸入與輸出的管道**（2026-12-24 起也一律有 stderr，見 [ADR 1008](1008-engine-process.md) 第 2 節）：
+   - `PROC_THREAD_ATTRIBUTE_HANDLE_LIST` 只列這幾條管道端。
    - `std::process::Command` 沒有這個限制，所以兩條啟動路徑共用 `SPAWN_LOCK`，避免同時啟動的常駐 worker 繼承讀檔 job 的管道端，導致 host 永遠等不到 EOF。
 6. **非 Windows 平台直接拒絕讀檔 job**（`Unsupported`），不以完整權限照跑。
 7. **Fuzz**（使用者選 A）：

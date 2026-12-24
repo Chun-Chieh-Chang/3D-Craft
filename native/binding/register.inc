@@ -1,7 +1,12 @@
 // Defines one JS class per bound OCCT class from the generated tables (included at the end of gen.cpp).
 #include <BinTools.hxx>
 #include <windows.h>
+#include <psapi.h>
+#include <fcntl.h>
+#include <io.h>
+#include <thread>
 #include <cstdio>
+#include <iostream>
 #include <sstream>
 
 namespace {
@@ -68,6 +73,42 @@ napi_value binRead(napi_env env, napi_callback_info info) {
     std::istringstream i(std::string(static_cast<const char*>(d), len), std::ios::binary); BinTools::Read(*s, i); return rt::from(env, !s->IsNull()); });
 }
 
+/**
+ * Leaves standard output to the caller alone (ADR 1001): OCCT and the C++ runtime print to file descriptor 1 of the shared C runtime, which goes to a pipe
+ * that a thread drains, not NUL (some Windows versions refuse it in an AppContainer). node.exe has a C runtime of its own, whose descriptor 1 stays the
+ * pipe of the host: it holds the same handle, so that handle must not be closed here.
+ */
+napi_value silenceStdout(napi_env env, napi_callback_info) {
+  const HANDLE host = GetStdHandle(STD_OUTPUT_HANDLE);
+  HANDLE read = nullptr, write = nullptr;
+  if (!CreatePipe(&read, &write, nullptr, 0)) { napi_throw_error(env, nullptr, "silenceStdout: no pipe"); return nullptr; }
+  std::thread([read] { char b[4096]; DWORD n; while (ReadFile(read, b, sizeof b, &n, nullptr) && n) {} }).detach();
+  const int sink = _open_osfhandle(reinterpret_cast<intptr_t>(write), _O_WRONLY | _O_BINARY);
+  SetHandleInformation(host, HANDLE_FLAG_PROTECT_FROM_CLOSE, HANDLE_FLAG_PROTECT_FROM_CLOSE);
+  const int replaced = sink < 0 ? -1 : _dup2(sink, 1);
+  SetHandleInformation(host, HANDLE_FLAG_PROTECT_FROM_CLOSE, 0);
+  if (sink >= 0) _close(sink);
+  if (replaced != 0 || !SetStdHandle(STD_OUTPUT_HANDLE, reinterpret_cast<HANDLE>(_get_osfhandle(1)))) { napi_throw_error(env, nullptr, "silenceStdout: cannot redirect"); return nullptr; }
+  return rt::undefined(env);
+}
+/** What this process has committed (PrivateUsage, AGENTS.md §3.1), in bytes. */
+napi_value privateBytes(napi_env env, napi_callback_info) {
+  PROCESS_MEMORY_COUNTERS_EX m = {};
+  if (!GetProcessMemoryInfo(GetCurrentProcess(), reinterpret_cast<PROCESS_MEMORY_COUNTERS*>(&m), sizeof m) || !m.PrivateUsage) { napi_throw_error(env, nullptr, "privateBytes: cannot read"); return nullptr; }
+  return rt::from(env, static_cast<double>(m.PrivateUsage));
+}
+/** For the host's tests: prints as OCCT does, and ends the process by a real access violation. */
+napi_value printProbe(napi_env env, napi_callback_info) {
+  std::printf("printed by C\n"); std::fflush(stdout);
+  std::cout << "printed by C++" << std::endl;
+  return rt::undefined(env);
+}
+napi_value crashProbe(napi_env env, napi_callback_info) {
+  volatile int* nowhere = nullptr;
+  *nowhere = 1;
+  return rt::undefined(env);
+}
+
 /** What this build binds, as "class|new, static or inst|name|argument counts": checked against tests/native-parity/occt-members.json. */
 napi_value boundMembers(napi_env env, napi_callback_info) {
   napi_value out; napi_create_array_with_length(env, gen::MEMBER_COUNT, &out);
@@ -130,6 +171,10 @@ napi_value Init(napi_env env, napi_value exports) {
   napi_set_named_property(env, exports, "setRoot", fn);
   napi_create_function(env, "boundMembers", NAPI_AUTO_LENGTH, boundMembers, nullptr, &fn);
   napi_set_named_property(env, exports, "boundMembers", fn);
+  for (const auto& [name, cb] : { std::pair<const char*, napi_callback>{ "silenceStdout", silenceStdout }, { "privateBytes", privateBytes }, { "printProbe", printProbe }, { "crashProbe", crashProbe } }) {
+    napi_create_function(env, name, NAPI_AUTO_LENGTH, cb, nullptr, &fn);
+    napi_set_named_property(env, exports, name, fn);
+  }
   return exports;
 }
 

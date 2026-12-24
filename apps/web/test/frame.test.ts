@@ -2,6 +2,8 @@ import { describe, expect, it } from 'vitest';
 import {
   asBlobRef,
   blobOf,
+  packBlobs,
+  unpackBlobs,
   blobRef,
   decodeFrame,
   DType,
@@ -211,5 +213,32 @@ describe('CraftFrame zero-copy round-trip', () => {
     const withTrailing = new Uint8Array(good.length + 1);
     withTrailing.set(good);
     expect(() => decodeFrame(withTrailing), 'trailing bytes').toThrow();
+  });
+});
+
+describe('typed arrays inside a whole argument or answer', () => {
+  const through = (value: unknown) => {
+    const blobs: ReturnType<typeof blobOf>[] = [];
+    const metadata = packBlobs(value, blobs);
+    const frame = decodeFrame(encodeFrame(metadata, blobs));
+    return { back: unpackBlobs(frame.metadata, frame.blobs), blobs: frame.blobs.length };
+  };
+  it('come back at any depth, in maps, lists and objects, with their type', () => {
+    const mesh = { positions: new Float32Array([1.5, -2]), indices: new Uint32Array([0, 1, 2]) };
+    const value = { list: [mesh, null, undefined, 'x', true], map: new Map<unknown, unknown>([['k', { f: new Float64Array([1e-9]) }], [3, new Uint8Array(0)]]), plain: { $: 1 } };
+    expect(through(value)).toEqual({ back: value, blobs: 4 });
+  });
+  it('sends an array that is there twice once, and leaves the value alone', () => {
+    const a = new Float32Array([1, 2]);
+    const value = { a, b: [a] };
+    expect(through(value)).toEqual({ back: value, blobs: 1 });
+    expect(value.b[0]).toBe(a);
+  });
+  it('sends only the part of a buffer that a view shows', () => {
+    expect(through(new Uint16Array(new Uint16Array([1, 2, 3, 4]).buffer, 2, 2)).back).toEqual(new Uint16Array([2, 3]));
+  });
+  it('refuses a marker without its blob, and a kind of array the frame does not have', () => {
+    expect(() => unpackBlobs([{ $blob: 1 }], [])).toThrow('no blob 1');
+    expect(() => packBlobs(new BigInt64Array(1), [])).toThrow('unsupported');
   });
 });

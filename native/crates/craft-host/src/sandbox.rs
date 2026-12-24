@@ -7,7 +7,7 @@
 //! unless their DACL names the container (or ALL APPLICATION PACKAGES).
 //!
 //! The worker needs exactly two things from the file system: its own executable and the DLLs
-//! beside it (OCCT, oneTBB, the C runtime when deployed app-local). [`grant_worker_files`] adds
+//! beside it (OCCT, oneTBB, the C runtime when deployed app-local). [`grant_files`] adds
 //! one non-inherited ACE for the container SID on those files and nothing else; everything the
 //! job reads comes as bytes through the pipe from the host.
 //!
@@ -16,7 +16,7 @@
 
 #![cfg(windows)]
 
-use std::ffi::{c_void, OsStr};
+use std::ffi::{c_void, OsStr, OsString};
 use std::fs::File;
 use std::io;
 use std::os::windows::ffi::OsStrExt;
@@ -27,9 +27,10 @@ use std::process::ExitStatus;
 use std::sync::{Mutex, OnceLock};
 
 use crate::job_folder::JobFolder;
+use crate::program::Program;
 
 /// Name of the AppContainer profile. One profile for every file-reading job: the profile carries
-/// no state, and a fixed name keeps the ACEs added by [`grant_worker_files`] valid across runs.
+/// no state, and a fixed name keeps the ACEs added by [`grant_files`] valid across runs.
 pub const CONTAINER_NAME: &str = "3DCraft.FileReader";
 
 type Handle = isize;
@@ -78,8 +79,44 @@ fn container_sid() -> io::Result<Psid> {
     }
 }
 
+impl Program<'_> {
+    /// What it must be able to open.
+    fn files(&self) -> io::Result<Vec<PathBuf>> {
+        let mut files = worker_files(self.exe)?;
+        if let Some(folder) = self.folder {
+            for entry in std::fs::read_dir(folder)? {
+                let path = entry?.path();
+                if path.is_file() && !files.contains(&path) {
+                    files.push(path);
+                }
+            }
+        }
+        Ok(files)
+    }
+
+    /// The command line, each part quoted. Refuses what quoting does not carry as it is.
+    fn command_line(&self) -> io::Result<OsString> {
+        let mut line = OsString::new();
+        for part in
+            std::iter::once(self.exe.as_os_str()).chain(self.args.iter().map(|a| a.as_ref()))
+        {
+            let last = part.encode_wide().last();
+            if part.encode_wide().any(|c| c == u16::from(b'"')) || last == Some(u16::from(b'\\')) {
+                return Err(io::Error::new(
+                    io::ErrorKind::InvalidInput,
+                    format!("cannot pass {} on a command line", part.display()),
+                ));
+            }
+            line.push("\"");
+            line.push(part);
+            line.push("\" ");
+        }
+        Ok(line)
+    }
+}
+
 /// The files the worker must be able to open: its executable and every DLL beside it.
-pub fn worker_files(exe: &Path) -> io::Result<Vec<PathBuf>> {
+fn worker_files(exe: &Path) -> io::Result<Vec<PathBuf>> {
     let dir = exe
         .parent()
         .ok_or_else(|| io::Error::other(format!("worker path has no folder: {}", exe.display())))?;
@@ -96,24 +133,23 @@ pub fn worker_files(exe: &Path) -> io::Result<Vec<PathBuf>> {
     Ok(files)
 }
 
-/// Let the container read and execute the worker and its DLLs. Done once per folder per host
-/// process; the ACE is not inherited, so nothing else in the folder becomes readable.
+/// Let the container read and execute the program's files. Done once per file per host process; the
+/// ACE is not inherited, so nothing else in the folder becomes readable.
 ///
 /// A file whose DACL the user may not change (an install under Program Files) is skipped: such
 /// folders already let every AppContainer read them (ALL APPLICATION PACKAGES), and if one does
 /// not, the spawn fails with the loader's own error instead of a misleading one here.
-pub fn grant_worker_files(exe: &Path) -> io::Result<()> {
+fn grant_files(program: &Program) -> io::Result<()> {
     static DONE: OnceLock<Mutex<Vec<PathBuf>>> = OnceLock::new();
     let done = DONE.get_or_init(|| Mutex::new(Vec::new()));
-    let dir = exe.parent().map(Path::to_path_buf).unwrap_or_default();
     let mut done = done
         .lock()
         .map_err(|_| io::Error::other("sandbox grant lock poisoned"))?;
-    if done.contains(&dir) {
-        return Ok(());
-    }
     let sid = container_sid()?;
-    for file in worker_files(exe)? {
+    for file in program.files()? {
+        if done.contains(&file) {
+            continue;
+        }
         match grant_read_execute(&file, sid) {
             Ok(()) => {}
             Err(e) if e.kind() == io::ErrorKind::PermissionDenied => {
@@ -124,8 +160,8 @@ pub fn grant_worker_files(exe: &Path) -> io::Result<()> {
             }
             Err(e) => return Err(e),
         }
+        done.push(file);
     }
-    done.push(dir);
     Ok(())
 }
 
@@ -309,23 +345,18 @@ impl Drop for Suspended {
     }
 }
 
-/// Create `exe` suspended inside the AppContainer and inside `jobs` (an outer job before the ones nested
-/// in it), with only its stdin and stdout pipes inherited. It is in the jobs from the moment it exists:
+/// Create `program` suspended inside the AppContainer and inside `jobs` (an outer job before the ones nested
+/// in it), with only its three standard pipes inherited. It is in the jobs from the moment it exists:
 /// a host killed before it could assign them would leave a suspended process that nothing ends.
-pub fn spawn_suspended(exe: &Path, folder: JobFolder, jobs: &[Handle]) -> io::Result<Suspended> {
-    spawn_suspended_with_args(exe, "", folder, jobs)
-}
-
-/// As [`spawn_suspended`], appending `args` (already quoted) to the command line. Only the tests
-/// need arguments: they run their own executable in the container.
-fn spawn_suspended_with_args(
-    exe: &Path,
-    args: &str,
+pub fn spawn_suspended(
+    program: &Program,
     folder: JobFolder,
     jobs: &[Handle],
 ) -> io::Result<Suspended> {
     let sid = container_sid()?;
-    grant_worker_files(exe)?;
+    // CreateProcessW may write into the command line, so it gets its own buffer.
+    let mut command_line = wide(&program.command_line()?);
+    grant_files(program)?;
 
     let (child_in, host_in) = pipe(true)?; // child reads, host writes
     let (host_out, child_out) = match pipe(false) {
@@ -338,33 +369,28 @@ fn spawn_suspended_with_args(
             return Err(e);
         }
     };
-    // Diagnostics: with CRAFT_WORKER_STDERR set, the worker's standard error is forwarded to the
-    // host's, so a worker that exits before answering says why (CI sets it). Off by default.
-    let errors = if std::env::var_os("CRAFT_WORKER_STDERR").is_some() {
-        match pipe(false) {
-            Ok(p) => Some(p),
-            Err(e) => {
-                unsafe {
-                    CloseHandle(child_in);
-                    CloseHandle(host_in);
-                    CloseHandle(host_out);
-                    CloseHandle(child_out);
-                }
-                return Err(e);
+    // Always there: without it Node opens NUL in its place at start and gives up where the container may
+    // not (ADR 1008). It is read and dropped, or, with CRAFT_WORKER_STDERR set, forwarded to the
+    // host's, so a worker that exits before answering says why (CI sets it).
+    let (host_err, child_err) = match pipe(false) {
+        Ok(p) => p,
+        Err(e) => {
+            unsafe {
+                CloseHandle(child_in);
+                CloseHandle(host_in);
+                CloseHandle(host_out);
+                CloseHandle(child_out);
             }
+            return Err(e);
         }
-    } else {
-        None
     };
     let close_all = || unsafe {
         CloseHandle(child_in);
         CloseHandle(host_in);
         CloseHandle(host_out);
         CloseHandle(child_out);
-        if let Some((r, w)) = errors {
-            CloseHandle(r);
-            CloseHandle(w);
-        }
+        CloseHandle(host_err);
+        CloseHandle(child_err);
     };
 
     const PROC_THREAD_ATTRIBUTE_HANDLE_LIST: usize = 0x0002_0002;
@@ -392,8 +418,7 @@ fn spawn_suspended_with_args(
         capability_count: 1,
         reserved: 0,
     };
-    let inherit_all = [child_in, child_out, errors.map_or(0, |(_, w)| w)];
-    let inherit = &inherit_all[..if errors.is_some() { 3 } else { 2 }];
+    let inherit = [child_in, child_out, child_err];
     let ok = unsafe {
         UpdateProcThreadAttribute(
             list_ptr,
@@ -409,7 +434,7 @@ fn spawn_suspended_with_args(
                 0,
                 PROC_THREAD_ATTRIBUTE_HANDLE_LIST,
                 inherit.as_ptr() as *mut c_void,
-                std::mem::size_of_val(inherit),
+                std::mem::size_of_val(&inherit),
                 std::ptr::null_mut(),
                 std::ptr::null_mut(),
             ) != 0
@@ -440,12 +465,10 @@ fn spawn_suspended_with_args(
     startup.startup.flags = STARTF_USESTDHANDLES;
     startup.startup.std_input = child_in;
     startup.startup.std_output = child_out;
-    startup.startup.std_error = errors.map_or(0, |(_, w)| w); // none unless diagnosing
+    startup.startup.std_error = child_err;
     startup.attribute_list = list_ptr;
 
-    let application = wide(exe.as_os_str());
-    // CreateProcessW may write into the command line, so it gets its own buffer.
-    let mut command_line = wide(OsStr::new(&format!("\"{}\" {args}", exe.display())));
+    let application = wide(program.exe.as_os_str());
     let mut environment = environment(folder.path());
     let mut info: ProcessInformation = unsafe { std::mem::zeroed() };
     let created = unsafe {
@@ -472,17 +495,18 @@ fn spawn_suspended_with_args(
         // EOF propagates when the worker exits.
         CloseHandle(child_in);
         CloseHandle(child_out);
-        if let Some((_, w)) = errors {
-            CloseHandle(w);
-        }
+        CloseHandle(child_err);
     }
-    if let Some((r, _)) = errors {
-        // SAFETY: `r` is the host's own read end, owned from here on by the thread.
-        let mut from = unsafe { File::from_raw_handle(r as *mut c_void) };
-        std::thread::spawn(move || {
-            let _ = io::copy(&mut from, &mut io::stderr());
-        });
-    }
+    // SAFETY: the host's own read end, owned from here on by the thread, which ends with the process.
+    let mut from = unsafe { File::from_raw_handle(host_err as *mut c_void) };
+    let forward = std::env::var_os("CRAFT_WORKER_STDERR").is_some();
+    std::thread::spawn(move || {
+        let _ = if forward {
+            io::copy(&mut from, &mut io::stderr())
+        } else {
+            io::copy(&mut from, &mut io::sink())
+        };
+    });
     if created == 0 {
         unsafe {
             CloseHandle(host_in);
@@ -492,7 +516,7 @@ fn spawn_suspended_with_args(
             create_error.kind(),
             format!(
                 "start {} in the AppContainer: {create_error}",
-                exe.display()
+                program.exe.display()
             ),
         ));
     }
@@ -844,13 +868,19 @@ mod tests {
         let other_file = other_job.path().join("part.igs");
         std::fs::write(&other_file, b"another job's file").expect("write as the user");
         let limits = crate::job_object::LimitedJob::for_one_process(1 << 30).expect("job");
-        let suspended = spawn_suspended_with_args(
-            &exe,
-            "--exact sandbox::tests::child_probe --nocapture --test-threads=1",
-            folder,
-            &[limits.handle()],
-        )
-        .expect("spawn in the container");
+        let args = [
+            "--exact",
+            "sandbox::tests::child_probe",
+            "--nocapture",
+            "--test-threads=1",
+        ]
+        .map(OsString::from);
+        let program = Program {
+            args: &args,
+            ..Program::plain(&exe)
+        };
+        let suspended =
+            spawn_suspended(&program, folder, &[limits.handle()]).expect("spawn in the container");
         let (mut process, mut stdin, stdout) = suspended.resume();
         assert!(own_path.exists());
         writeln!(
@@ -901,7 +931,8 @@ mod tests {
             let limits = crate::job_object::LimitedJob::for_one_process(1 << 30).expect("job");
             let folder = JobFolder::create(&root).expect("folder");
             let jobs = [host.handle(), limits.handle()];
-            let mut suspended = spawn_suspended(&exe, folder, &jobs).expect("spawn");
+            let mut suspended =
+                spawn_suspended(&Program::plain(&exe), folder, &jobs).expect("spawn");
             let alive = suspended.process.try_wait().expect("state");
             assert!(alive.is_none(), "it waits to be resumed: {alive:?}");
             if host_dies {

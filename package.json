@@ -17,6 +17,8 @@
     "test:watch": "vitest",
     "native:binding": "node native/binding/build.mjs",
     "verify:binding": "vitest run --config tests/native-parity/vitest.probe.config.ts binding.probe",
+    "native:engine": "node native/engine/build.mjs",
+    "verify:engine": "vitest run --config tests/native-parity/vitest.probe.config.ts engine.probe && cargo build --manifest-path native/Cargo.toml -p craft-worker && cargo test --manifest-path native/Cargo.toml -p craft-host --test engine_process -- --ignored --test-threads=2",
     "setup:git": "git config diff.3dbx.textconv \"node scripts/3dbx.mjs cat\"",
     "doctor": "node scripts/doctor.mjs",
     "setup:hooks": "node scripts/install-git-hooks.mjs",
