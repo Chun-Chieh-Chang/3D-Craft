@@ -3,6 +3,7 @@
 #include <BinTools.hxx>
 #include <windows.h>
 #include <cstdio>
+#include <sstream>
 
 namespace {
 
@@ -68,14 +69,16 @@ napi_value bssSelfTest(napi_env env, napi_callback_info) {
 }
 
 napi_value binWrite(napi_env env, napi_callback_info info) {
-  return rt::guard(env, [&]() -> napi_value { size_t n = 2; napi_value a[2]; napi_get_cb_info(env, info, &n, a, nullptr, nullptr);
+  return rt::guard(env, [&]() -> napi_value { size_t n = 1; napi_value a[1]; napi_get_cb_info(env, info, &n, a, nullptr, nullptr);
     TopoDS_Shape* s = gen::as_TopoDS_Shape(rt::holder(env, a[0])); if (!s) return rt::throwType(env, "TopoDS_Shape");
-    return rt::from(env, BinTools::Write(*s, rt::path(rt::str(env, a[1])).c_str())); });
+    std::ostringstream o(std::ios::binary); BinTools::Write(*s, o); if (!o.good()) return rt::null(env);
+    const std::string b = o.str(); napi_value out; napi_create_buffer_copy(env, b.size(), b.data(), nullptr, &out); return out; });
 }
 napi_value binRead(napi_env env, napi_callback_info info) {
   return rt::guard(env, [&]() -> napi_value { size_t n = 2; napi_value a[2]; napi_get_cb_info(env, info, &n, a, nullptr, nullptr);
     TopoDS_Shape* s = gen::as_TopoDS_Shape(rt::holder(env, a[0])); if (!s) return rt::throwType(env, "TopoDS_Shape");
-    return rt::from(env, BinTools::Read(*s, rt::path(rt::str(env, a[1])).c_str())); });
+    void* d = nullptr; size_t len = 0; if (napi_get_buffer_info(env, a[1], &d, &len) != napi_ok) return rt::throwType(env, "Buffer");
+    std::istringstream i(std::string(static_cast<const char*>(d), len), std::ios::binary); BinTools::Read(*s, i); return rt::from(env, !s->IsNull()); });
 }
 
 napi_value Init(napi_env env, napi_value exports) {

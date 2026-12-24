@@ -25,11 +25,16 @@ export function loadNativeOc(): { oc: Record<string, unknown>; loadMs: number } 
     const Mesh = oc.BRepMesh_IncrementalMesh as any;
     oc.BRepMesh_IncrementalMesh = new Proxy(Mesh, { construct: (T, a) => new T(...(a.length === 5 ? [...a.slice(0, 4), true] : a)) });
   }
-  oc.BinTools = { Write: (s: unknown, f: string) => (addon as any).binWrite(s, f), Read: (s: unknown, f: string) => (addon as any).binRead(s, f) };
+  // a shape's bytes stay in memory, as they do in Emscripten's file system: a real file costs 6-9 ms here
+  const mem = new Map<string, Uint8Array>();
+  oc.BinTools = {
+    Write: (s: unknown, f: string) => { const b = (addon as any).binWrite(s); if (b) mem.set(f, b); return !!b; },
+    Read: (s: unknown, f: string) => (addon as any).binRead(s, mem.get(f)),
+  };
   oc.FS = {
-    writeFile: (p: string, data: string | Uint8Array) => writeFileSync(at(p), data),
-    readFile: (p: string, o?: { encoding?: string }) => (o?.encoding === 'utf8' ? readFileSync(at(p), 'utf8') : new Uint8Array(readFileSync(at(p)))),
-    unlink: (p: string) => unlinkSync(at(p)),
+    writeFile: (p: string, data: string | Uint8Array) => { if (/^\/shape-\d+\.bin$/.test(p)) mem.set(p, Buffer.from(data as Uint8Array)); else writeFileSync(at(p), data); },
+    readFile: (p: string, o?: { encoding?: string }) => (mem.has(p) ? mem.get(p)! : o?.encoding === 'utf8' ? readFileSync(at(p), 'utf8') : new Uint8Array(readFileSync(at(p)))),
+    unlink: (p: string) => { if (!mem.delete(p)) unlinkSync(at(p)); },
     // Emscripten lists . and .. too
     readdir: (p: string) => ['.', '..', ...readdirSync(at(p))],
   };
