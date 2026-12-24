@@ -123,7 +123,7 @@ M1 的 golden vectors 只覆蓋 `Map` 與少量數值，未覆蓋 Comlink（結�
 - **狀態與快取的擁有者**：凡需要在高水位熱替換後仍然存在的資料（`blobs`、`BuiltPartSnapshot`、`retainParts` 集合），一律由 **`craft-host`（父行程）**持有，worker 只持有可重建的工作集。
 - **M2 零耦合**：`ProbeApi`、`JobApi` 與 `readStepAssembly` 均為**自包含輸入（Stateless RPC）**。特別是 `JobApi.motionSweep` 已在 ADR 0301 §3.7 設計為接收 `KernelApi.motionParts(keys)` 產出的 `BinTools` 二進位 B-Rep（`Uint8Array`），故 M2 無需同步任何內部 Worker 狀態即可直接切至原生 `craft-worker`。
   - **更正（2026-12-21 第二輪審查）**：「零耦合」只成立於**狀態**，不成立於**程式碼**。`job.worker.ts` 的 `recognizeFeatures` 呼叫 `reconstructImported`，後者在 `packages/regen/src/recognize/reconstruct.ts` 第 665～776 行反覆執行 `regen.rebuild()`，也就是需要完整的特徵再生引擎、持久命名與草圖求解（M4 的範圍）。`motionSweep` 呼叫 `sweepAssemblyCollisions`（`packages/regen/src/motionClearance.ts`），其中姿態求解 `sweepAssemblyMotion` 與 `@3db/assembly` 求解器是純 TS、完全不碰幾何核心；碰撞與間隙部分只用 5 個核心方法（`transformed`、`bounds`、`located`、`distance`、`release`）。若照 M2 原文把整個 job 搬進原生，就必須先移植組件求解器（M4d 範圍）。範圍修訂見 M2「範圍更正」。
-- **M3 快取同步橋（`BuiltPartSnapshot`）**：在 M3（工程圖與組件干涉／匯出原生化）期間，若 `buildPart` 與 `rebuild` 仍由 WASM Worker 執行，`EngineTransport` 會在 WASM Worker 完成 `buildPart(key)` 或 `rebuild()` 後，按需提取一次 `BinTools` B-Rep 位元組流連同輕量元資料（`Topology`、`ElementNames`、`faceColors`、`HoleFeatures`、`SheetState`）寫入 **`craft-host`（父行程）持有**的 Content-Addressed 快取（以 SHA-256 `key` 索引，並隨 `retainParts` 同步釋放）。快取不得只存在 `craft-worker` 的行程記憶體，否則每次熱替換都會清空，與 §2.3 的替換承諾衝突。至 **M4d** `rebuild` 與 `buildPart` 原生化完成後，即移除此過渡橋接。
+- **M3 快取同步橋（`BuiltPartSnapshot`）——不做了（2026-12-24 註：採用 ADR 1006 的做法 B 後，重建與出圖在同一個原生行程；本項與下方補充只留作紀錄）**：在 M3（工程圖與組件干涉／匯出原生化）期間，若 `buildPart` 與 `rebuild` 仍由 WASM Worker 執行，`EngineTransport` 會在 WASM Worker 完成 `buildPart(key)` 或 `rebuild()` 後，按需提取一次 `BinTools` B-Rep 位元組流連同輕量元資料（`Topology`、`ElementNames`、`faceColors`、`HoleFeatures`、`SheetState`）寫入 **`craft-host`（父行程）持有**的 Content-Addressed 快取（以 SHA-256 `key` 索引，並隨 `retainParts` 同步釋放）。快取不得只存在 `craft-worker` 的行程記憶體，否則每次熱替換都會清空，與 §2.3 的替換承諾衝突。至 **M4d** `rebuild` 與 `buildPart` 原生化完成後，即移除此過渡橋接。
   - **補充（2026-12-21 第二輪審查）**：快照只涵蓋「已建好的形狀」。現行 `kernel.worker.ts` 的 `exportStep`／`exportIges`／`exportStl`／`exportMesh` 一進來就自己執行 `regen.rebuild(doc)`，不讀快取；`autoDrawing`／`mainViewChoices` 需要 `AutoDrawer`（`packages/autodraw` 加 `packages/drawing`，約 1.6 萬行，並依賴 `@3db/model`）。因此 M3 把這些方法切到原生之前，必須二擇一並寫進 M3：(a) 匯出改為「以 `doc` 的雜湊比對快照，命中才走原生，否則 WASM 先重建再同步快照」；(b) 這幾個方法留在 WASM，等 M4。`autoDrawing` 若在 M3 原生化，約 1.6 萬行的移植須算進 M3 時程，不能只算 HLR 本體。
 
 ---
@@ -450,97 +450,73 @@ C++ 例外一旦穿透 `extern "C"` / `cxx` 邊界進入 Rust stack frame 即屬
 
 #### Go / No-Go 量化驗收指標
 - [ ] **黃金對照 100% 一致**（依 Q11 修訂）：~~現有組件運動研究測試（每格每對的距離與接觸影格一致，最小間隙距離誤差 **≤ `1e-6` mm**）~~（2026-12-23 隨 `motionSweep` 移到 M4，門檻不變，ADR 1005）、IGES 匯入與殘缺檔拒絕測試、STEP 組件匯入測試，在 Native 與 WASM 雙跑對照下 **100% 通過**。特徵辨識全套（含 `recognize-approximate` 21 項）移到 `recognizeFeatures` 原生化時再驗。
-- [ ] **啟動與多核加速**：`probeIges` 冷啟動 + 探測延遲由 WASM 版 ~500 ms 降至 **< 40 ms**；~~60 影格含樣條零件之 `motionSweep` 總耗時較 WASM 版縮短 **≥ 4x**。依 Q11 拆分後，總耗時包含 TS 姿態求解與位姿轉送；未達標時先分解各段耗時再討論，不得在失敗後放寬門檻（§3.3）。~~ 2026-12-23 更正：此倍數由 M0 基準 3 的跨影格吞吐量推得，逐格依序的掃描單次距離原生只快約 1.6 倍，照現行算法不成立（ADR 1005 §3.2）；`motionSweep` 移到 M4，M4 的目標已由使用者改為 ≥ 1.5x（2026-12-23，見 M4d）。
+  — **2026-12-24 核對：未通過，維持未勾**（以目前原始碼重建 worker 後重跑兩份雙引擎比對）。組件 STEP 22 個情況全部一致（20 個計畫相同、體積與面積差 0，2 個壞檔兩邊都拒絕）。IGES 正常檔全部一致，體積差 0；但 334 個檔中有 10 個損壞檔的判定不同：1 個原生通過而 WASM 拒絕（`broken-047-v-block-brep`），4 個 WASM 通過而原生拒絕，5 個 WASM 無限迴圈而原生拒絕；另有 1 個兩邊都中斷。先前 920 個損壞檔的比對有 4 個原生通過而 WASM 拒絕（ADR 1003）。產品以「重建失敗就撤回」與「原生拒絕改由 WASM 試讀」處理這兩種差異，但使用者裁決（2026-12-24）：只要這些損壞檔仍然不同，就不算 100% 一致。
+- [x] **啟動與多核加速**：`probeIges` 冷啟動 + 探測延遲由 WASM 版 ~500 ms 降至 **< 40 ms**；~~60 影格含樣條零件之 `motionSweep` 總耗時較 WASM 版縮短 **≥ 4x**。依 Q11 拆分後，總耗時包含 TS 姿態求解與位姿轉送；未達標時先分解各段耗時再討論，不得在失敗後放寬門檻（§3.3）。~~ 2026-12-23 更正：此倍數由 M0 基準 3 的跨影格吞吐量推得，逐格依序的掃描單次距離原生只快約 1.6 倍，照現行算法不成立（ADR 1005 §3.2）；`motionSweep` 移到 M4，M4 的目標已由使用者改為 ≥ 1.5x（2026-12-23，見 M4 工作項 4）。
+  — **2026-12-24 補勾**：`probeIges` 在真實殼層（release）100 次中位數 19.0 ms、P95 24.5 ms（ADR 1003 §4，2026-12-23 量測），WASM 為 507 ms。量法是開工前經使用者同意修訂的「已有備用 job、小型檔案」；沒有備用時中位數 126.7 ms，302 面的檔案 324 ms。
 - [x] **~~突破 WASM 記憶體上限與~~ 0 殘留**：載入 > 100 MB 大型組件 STEP 無崩潰完成解析；每次 `JobApi` 任務結束（正常完成或中途按取消）後，Ephemeral 子行程退出，常駐宿主與 `KernelWorker` 的 `PrivateUsage` 淨增長 **< 2 MiB**。
   — **2026-12-23 通過**（[ADR 1004](adr/1004-native-step-assembly.md) §3.1，真實桌面版）：116.5 MB／1951 個零件讀完 10 次、中途取消 3 次，無崩潰；常駐 worker −0.04 MiB；殼層第一個 job 之後每次最多 +1.09 MiB、在 7～8 MiB 持平。依使用者裁決，第一個 job 算一次性暖機（兩次執行分別 +1.34、+2.13），之後逐次判。「突破 WASM 記憶體上限」拿掉：這個檔案 WASM 也讀得完（39.6 s），兩邊都只有 4 GiB 上限。
 
 ---
 
-### Milestone 3（M3）：第二批原生化 — 工程圖投影／剖面、DFM 光線分析與批次匯出（預估 3～5 週）
+### Milestone 3（M3）：原生引擎行程 — 工程圖、DFM 分析與匯出先上線
 
-> **開工裁決（使用者，2026-12-23）**：
-> 1. **先做 Q12 探針**（原定 M4a 之前，提前到 M3 開工）：同行程 TS 引擎＋原生核心若成立，重建本就在原生行程裡，下方的 `BuiltPartSnapshot` 快取橋與逐方法路由都不需要；不成立再照本節原計畫。
-> 2. **探針兩種做法都量**：B＝以 N-API 提供與 WASM 版相同的 OCCT 類別介面（由 `libcascade` 的 `api-reference.json` 產生，只含所需類別），`kernel.ts` 不改；A＝逐方法以原生重寫，手寫 1～2 個方法量工時。
-> 3. **終止條件**：`tests/phase3/thread.test.ts` 在 B 的原生後端下逐項結果（通過，或說明卡在哪裡）、A 的每方法工時、嵌入啟動成本都量到並寫進 ADR 與 `DEV_LOG.md`；上限 1 週（至 2026-12-30）。到期未完成也照實寫出停在哪裡，再由使用者裁決 M3／M4 路線。
-> 4. **§1.2 二擇一選 (b)**：匯出（`exportStep`／`exportIges`／`exportStl`／`exportMesh`）與 `autoDrawing`／`mainViewChoices` 留在 WASM，等 M4。
+> **路線（使用者裁決 2026-12-23，[ADR 1006](adr/1006-q12-in-process-ts-engine-probe.md) §8）**：沿用現有 TS 引擎，`kernel.ts` 不改，只把底層 OCCT 換成原生（Node-API 綁定，做法 B），放在可重開的行程。本節 2026-12-24 依此重寫；原本逐方法改寫成 Rust 的內容見 git 歷史。
 >
-> **探針結果（2026-12-23，[ADR 1006](adr/1006-q12-in-process-ts-engine-probe.md)）**：
-> - **使用者裁決（2026-12-23）：採用 B，沿用現有 TS 引擎，只換底層 OCCT**，放在可重開的 `craft-worker` 行程。M3、M4 的工作項與工期要依此重寫（未做）；在那之前，下方與 M4 的逐方法 Rust 改寫內容只作參考。
-> - **速度（ADR 1006 §8）**：真實零件上原生大多只快 1.2～1.5 倍，多執行緒幫助有限。M3「多視圖 ≥ 3x」只換底層達不到；M5「`bench:agent` ≥ 3x」還沒直接量（它含啟動時間，啟動快約 9 倍）；門檻未改，待並行探針或使用者裁決。
-> - **B 成立於 `thread.test.ts`**：Node-API 綁定由 OCCT 8.0.1 標頭產生，比照 libcascade 的多載分派。`kernel.ts` 不改，24/24 通過；96 個類別、165 個成員，手寫例外 5 項。
-> - **啟動**：91 ms 對 WASM 854 ms，RSS 59 對 311 MiB。小呼叫成本與 WASM 相同。
-> - **A**：這個測試的 kernel 閉包是 43 個方法、約 1,570 行；手寫 `massProps` 與 TS 逐位元相同。
-> - **擴大到全套件（同日，ADR 1006 §7）**：全量 256 類別、704 成員，手寫 2 項；除依設計不適用的 WASM 堆積（174 項）與 WASM 陷阱（6 項）、3 項純 WASM 也失敗、1 項 `loft` 行為差異外，原生跑通整個測試網。**前提要改**：OCCT 在 WASM 陷阱的地方（至少 3 處，另 1 處只有原生）原生是整個行程崩潰，所以同行程方案只能放在可重開的沙箱 worker，ADR 0242 的「換模組」要改為「換行程」。
-> - **並行量測做到一半**：把多個視圖分給多個行程，原生與 WASM 都要量。WASM 只試跑兩個小零件（1.3～1.4x，不能當結論）；原生因綁定缺成員還沒有數字。接手步驟見 [handoff.md](../handoff.md) 最前面。
-> - **綁定還不完整**：它依測試記錄到的呼叫產生，產品用到而測試沒走到的成員（`BinTools`、`TopoDS_Shape` 無參數建構子）不在內。接進產品前要比對 kernel 原始碼用到的全部成員。
-> - **探針程式**在 `scratch/q12/` 與 `scratch/route-speed/`，2026-12-23 起納入版本庫。
+> **因此不再需要**：`BuiltPartSnapshot` 快取同步橋（重建與出圖在同一行程），以及 `hlr.rs`、`section.rs`、`bvh_rays.rs`、`cad_export.rs` 等逐方法的 Rust 實作。
+>
+> **沿用的裁決（2026-12-23）**：匯出與 `autoDrawing`／`mainViewChoices` 在 M3 開工時裁定留在 WASM，等 M4。新路線下它們不需另外改寫，但上線時間仍照這項裁決放在 M4。
 
-**階段目標**：將工程圖多視圖 HLR 隱藏線投影、直線／階梯／對正剖面、模具拔模／底切／壁厚光線投射分析、組件干涉檢查與 STEP/IGES/STL/OBJ/GLB 匯出全面轉為原生多核執行。
+**階段目標**：桌面版有一個跑 TS 引擎加原生 OCCT 的行程，工程圖視圖與 DFM 分析由它回答；任何原生失敗照現有規則退回 WASM。
 
-#### 具體檔案改動點
-- **新增**：
-  - `native/crates/craft-kernel/src/{hlr.rs, section.rs, mesh_export.rs, bvh_rays.rs, cad_export.rs}`
-  - `native/crates/craft-engine/src/{drawing_views.rs, autodraw.rs, interference.rs}`
-  - `tests/native-parity/m3-drawing-export-parity.test.ts`
-- **修改**：
-  - `apps/web/src/worker/transport.ts`：實作過渡期 `BuiltPartSnapshot` 快取同步橋，並將 `drawingViews`、`drawingPreviewMesh`、`drawingFeatures`、`drawingAssemblyEdges`、`drawingElements`、`outlineContours`、`mainViewChoices`、`autoDrawing`、`analyzeDraft`、`analyzeUndercut`、`analyzeThickness`、`interference`、`clearance`、`sweep`、`collisions`、`exportStep`、`exportIges`、`exportAssemblyStep`、`exportStl`、`exportAssemblyStl`、`exportMesh`、`exportAssemblyMesh` 切向 Native。
+#### 已量到的事實（ADR 1006 §7～§9）
+- **相容**：全套件除依設計不適用的 WASM 堆積（174 項）與 WASM 陷阱（6 項）、3 項純 WASM 也失敗、1 項 `loft` 差異外都通過；另有 4 個檔會讓原生行程崩潰。
+- **啟動**：原生 OCCT 91 ms，WASM 854 ms。
+- **速度**：單項操作大多快 1.2～1.5 倍。五個視圖分給多個行程，與目前的 WASM 單行程相比快 **1.56～2.25 倍**；其中 WASM 只做分工就有 1.26～1.82 倍。
 
-#### 核心工作項目
-1. **平行 HLR 與剖面引擎**：原生 `HLRBRep_Algo`（可見線、隱藏線、相切邊 `tangent` / `tangentHidden`、外輪廓 `outline`）搭配 `rayon` 多視圖平行計算；實作直線、階梯與對正剖面（`sectionViewPath`）及塗彩視圖光柵化（`ShadeImage`）。
-2. **SAH BVH 多核光線分析**：以 Rust `rayon` 平行化 60,000 取樣點之拔模角（`analyzeDraft`）、雙向可見度底切（`analyzeUndercut`）與面積加權中位數壁厚（`analyzeThickness`，含 60° 對向面過濾，對齊 ADR 0074 / 0077）。
-3. **工業相容匯出**：原生 `STEPCAFControl_Writer` / `IGESCAFControl_Writer` 完整保留 `seamless` 雙向封閉環面／球面分割邏輯（確保 SolidWorks / eDrawings 2026 圓角顯示正確，對齊 `AGENTS.md` §4 2026-10-27）與 sRGB 面色彩映射；原生高速產生 Binary/ASCII STL、OBJ+MTL 與 GLB。
+#### 核心工作項目（依序）
+1. **補齊綁定**：比對 `packages/kernel` 原始碼用到的全部 OCCT 成員與綁定清單。綁定目前依測試記錄到的呼叫產生，測試沒走到的不在內（已發現 `BinTools` 與 `TopoDS_Shape` 無參數建構子）。用守門測試鎖住，之後 kernel 新用一個成員而綁定沒有就轉紅。綁定產生器移出 `scratch/`，納入正式建置與 CI。
+2. **引擎行程**：在沙箱內跑 Node、TS 引擎與綁定，接上現有的 `EngineTransport` 與監理器。決定 Node 的來源（桌面版已隨附 `mcp/node.exe`）。
+3. **崩潰與重開**：原生崩潰會結束整個行程，所以 ADR 0242 的「換模組」改為「換行程」。量重開後恢復文件的時間；查清只有原生才崩的 `BRepOffsetAPI_MakeOffset.Perform`；補原生版的崩潰測試。
+4. **記憶體**：定義原生的指標（`PrivateUsage`）與高水位條件，對應 174 項 WASM 堆積斷言的用意，不刪那些斷言。
+5. **差異**：查 `loft` 一項，以及 `sds-plus-bit` 的網格數與隱藏線段數。
+6. **切換路由**：`drawingViews`、`drawingPreviewMesh`、`drawingFeatures`、`drawingAssemblyEdges`、`drawingElements`、`outlineContours`、`analyzeDraft`、`analyzeUndercut`、`analyzeThickness`、`interference`、`clearance`、`sweep`、`collisions`。
+7. **視圖分工（選做，取決於下方決策 1）**：把獨立的視圖分給多個引擎行程。
 
-> **過渡橋接的風險與決策點（2026-12-20 審查新增）**：`BuiltPartSnapshot` 是全計畫中「寫了就註定拆除、又最容易出錯」的零件。
-> 1. 快取由 `craft-host` 持有（§1.2），熱替換不流失。
-> 2. 一致性以 SHA-256 鍵比對：任何原生方法呼叫前，先確認快照對應目前的 `rebuild` 結果，否則先同步。
-> 3. 驗收加入「**含快照同步成本**的端到端時間（編輯 → `drawingViews` 更新）不得慢於 WASM」，不得只量原生 HLR 本體；否則「原生化後反而更慢」會被本體加速倍率掩蓋。
-> 4. **M4b 結束時設決策點**：以 M2、M3 的實測速度重新估算 M4；若 `rebuild`／`buildPart` 的原生化可以提前，優先提前以拆除本橋，而不是擴充它。依 Q11，`recognizeFeatures` 何時原生化也在此一併決定（它需要的特徵再生到 M4b 才存在）。
+工期未估：第 1、2 項完成後，依實際花費再估，不沿用原本的「3～5 週」。
 
-#### Go / No-Go 量化驗收指標
-- [ ] 現有 `tests/phase5/`（工程圖全套）、`tests/phase6/`（DFM 分析）與 `tests/phase8/`（STEP/IGES/STL/OBJ/GLB 匯出）於 Native 模式下 **100% 通過**；HLR 投影包圍盒與折線端點誤差 **≤ `1e-5` mm**，DFM 各分類面數 100% 一致、面積誤差 **≤ `1e-4`**。
-- [ ] 多視圖工程圖（前／上／右／等角塗彩 + 階梯剖面）單次 `drawingViews` 批次計算時間較 WASM 版縮短 **≥ 3x**；60,000 取樣點之 `analyzeThickness` / `analyzeUndercut` 耗時縮短 **≥ 4x**。
-- [ ] 連續 1,000 次階梯剖面壓力測試：`craft-worker` 自動完成高水位無痛重啟，主控端無錯誤、最終 `PrivateUsage` 維持於單一水位週期內。
+#### 待使用者決策
+1. **「多視圖 ≥ 3x」**：換引擎加分工，六個零件都達不到（最高 2.25 倍，最重的 1.56 倍）。單一視圖就能佔整批的四分之三，再加行程沒有用。選項是改門檻、改驗收對象，或另外投入縮短單一視圖的隱藏線計算；最後一項能快多少沒有量過。
+2. **DFM「≥ 4x」**：這個倍數假設以 Rust 多執行緒重寫光線分析，新路線不重寫，目前沒有任何實測支持。
+
+#### Go / No-Go 量化驗收指標（門檻未改）
+- [ ] 現有 `tests/phase5/`（工程圖全套）與 `tests/phase6/`（DFM 分析）於 Native 模式下 **100% 通過**；HLR 投影包圍盒與折線端點誤差 **≤ `1e-5` mm**，DFM 各分類面數 100% 一致、面積誤差 **≤ `1e-4`**。`tests/phase8/` 的匯出隨匯出方法在 M4 驗。
+- [ ] 多視圖工程圖（前／上／右／等角塗彩 + 階梯剖面）單次 `drawingViews` 批次計算時間較 WASM 版縮短 **≥ 3x**；60,000 取樣點之 `analyzeThickness` / `analyzeUndercut` 耗時縮短 **≥ 4x**。 — 2026-12-24：視圖部分以核心層探針實測 1.56～2.25x，**未達**（ADR 1006 §9）；DFM 部分未量。見上方決策。
+- [ ] 含重建與傳輸的端到端時間（編輯 → `drawingViews` 更新）不得慢於 WASM。
+- [ ] 連續 1,000 次階梯剖面壓力測試：引擎行程自動完成高水位重啟，主控端無錯誤、最終 `PrivateUsage` 維持於單一水位週期內。
 
 ---
 
-### Milestone 4（M4）：核心參數化建模引擎全量下沉 — `naming`、`model`、`sketch`、`regen`（原估 6～10 週，**時程待實測重估**）
+### Milestone 4（M4）：其餘方法切到原生引擎，成為桌面版預設
 
-> **路線裁決（使用者，2026-12-23，[ADR 1006](adr/1006-q12-in-process-ts-engine-probe.md) §8）**：M4 不再把 `naming`／`model`／`sketch`／`regen` 改寫成 Rust；TS 引擎沿用，只換底層 OCCT。本節的子階段、時程與部分驗收項仍是舊路線的內容，**待重寫**；門檻未改。
+> **路線（使用者裁決 2026-12-23，ADR 1006 §8）**：不把 `naming`／`model`／`sketch`／`regen` 改寫成 Rust。本節 2026-12-24 依此重寫。原本 M4a～M4d 的「5.3 萬行移植」不做，「6～10 週」的估計隨之作廢；工期等 M3 第 1、2 項完成後再估。本文件其他章節提到的 M4a～M4d 是舊的子階段名，只當紀錄；M4a 開工一律讀作 M4 開工。
 >
-> **時程裁決（Q7，2026-12-20）**：M2、M3 依計畫推進；M4 的「6～10 週」標記為**待實測重估**，於 M4b 結束的決策點依 M2／M3 實際速度與 `rebuild`／`buildPart` 原生化可行性重新決定範圍與時程。
+> **是否值得做完，待使用者決策**：引擎本身只快 1.2～1.5 倍。已量到的好處主要是啟動（91 對 854 ms）與記憶體（RSS 59 對 311 MiB）。
 
-**階段目標**：按耦合度由低至高分四個子階段（M4a～M4d）將整個參數化建模核心移入 Rust，讓 `KernelApi` 全部 45 個方法在原生端獨立閉環執行，移除 M3 過渡橋接。
+**階段目標**：`KernelApi` 全部 45 個方法由引擎行程回答；桌面版平時不載入 WASM 核心，只在原生失敗時退回。
 
-#### 子階段拆解與檔案改動點
-1. **M4a — 拓樸持久命名、嚴格 Schema 模型與草圖即時求解（第 1～2 週）**：
-   - 依 Q11，PlaneGCS 原生建置（`native/vendor/planegcs/`、`craft-gcs-sys`）與 `craft-sketch` 不再於 M2 先行，改在此從零開始；下方「補齊」應讀為「新增」。若 Q12 探針後選擇同行程 TS 引擎，本子階段整段依該路線改寫。
-   - 新增：`native/crates/craft-naming/{src/names.rs, src/resolve.rs}`、`native/crates/craft-model/`（支援當時的 Part／Assembly／Drawing Schema 與歷史版本升級；2026-12-21 同步後為 Part v98、Assembly v9、Drawing v51，依 Q13 版號跟上游，開工時以 `packages/model` 的常數為準）、補齊 `native/crates/craft-sketch/` 全量約束（連動陣列 `patternPoint` 半角旋轉與弧規則精簡 ADR 0191、橢圓長軸種子播種 ADR 0195、插值／Bézier／NURBS 曲線端點 G1 導數、退化零長線段攔截 ADR 0211）。
-   - 路由切換：`solveSketch`。
-2. **M4b — 基準幾何與基礎實體特徵（第 3～5 週）**：
-   - 新增：`native/crates/craft-engine/src/features/{datum.rs, extrude.rs, revolve.rs, sweep.rs, loft.rs, hole.rs, fillet.rs, chamfer.rs, shell.rs, draft.rs, pattern.rs, mirror.rs, combine.rs}`。
-   - 嚴格實作：除料預設朝材料內、「保留輪廓內」有界範圍交集（ADR 0232）、面圓角／完整圓角與多本體布林管理。
-3. **M4c — 機械標準件、曲面、塑膠與鈑金特徵（第 6～8 週）**：
-   - 新增：`native/crates/craft-engine/src/features/{thread.rs, knurl.rs, gear_rack.rs, cosmetic_thread.rs, helix.rs, projected_curve.rs, split_line.rs, surface.rs, lip_groove.rs, rib.rs, section_clearance.rs, sheet_metal.rs, derived_body.rs}`。
-   - 嚴格實作：螺牙／齒輪前置自相交與整數邊界攔截（`AGENTS.md` §2.1）、線本體 `curve: true` 隔離（ADR 0168）、樣條面自適應高精度質量積分（體積 + 質心 + 慣量三量獨立驗證，ADR 0241）、鈑金展開與製造性檢查（`flatPattern`）。
-4. **M4d — 組件拘束求解與互動查詢全面收斂（第 9～10 週）**：
-   - 新增：`native/crates/craft-engine/src/{assembly_solver.rs, snap_convert.rs, measure.rs, cavity.rs}`。
-   - `JobApi.motionSweep`（2026-12-23 自 M2 移入，[ADR 1005](adr/1005-motion-sweep-native-deferred.md)）：掃描迴圈、姿態求解與距離在同一行程，逐格不經 IPC。若 Q12 改走「同行程 TS 引擎＋原生核心」，則 TS 的 `sweepMotion` 不動、`kernel.distance` 直接呼叫原生。驗收：每格每對距離與接觸影格與 WASM 一致（≤ `1e-6` mm）。速度：60 影格含樣條零件（`tests/native-parity/motion-heavy.probe.ts` 的 60 步掃描）的 `motionSweep` 總耗時較 WASM 版縮短 **≥ 1.5x**（使用者裁決 2026-12-23，取代原 ≥ 4x）；原 ≥ 4x 照現行逐格算法不成立，原生重算距離實測 1.58～1.77 倍（ADR 1005 §3.2）。以多輪中位數判定；輕的零件距離只佔 76–88%，達不到 1.5x，不在此項範圍。超過約 1.7 倍需改步進算法。以 `tests/native-parity/motion-profile.probe.ts`、`motion-heavy.probe.ts` 與 `motion_replay` 重量同一組掃描。
-   - 路由切換：`rebuild`、`buildPart`、`buildMirrorPart`、`solveAssembly`、`motionParts`、`motionDriverValue`、`convertReferences`、`sketchSnapItems`、`entranceTarget`、`measure`、`exactMass`、`cavityVolume`、`selectionVolumes`、`cavityGraphics`、`flatPattern`、`checkGeometry`；移除 M3 過渡期 `BuiltPartSnapshot` 橋接碼。
+#### 核心工作項目
+1. **重建與零件**：`rebuild`、`buildPart`、`buildMirrorPart`、`flatPattern`、`checkGeometry`、`measure`、`exactMass`、`cavityVolume`、`selectionVolumes`、`cavityGraphics`。命名由同一份 TS 計算，但仍要逐字串比對，因為原生拓樸的列舉順序可能不同。
+2. **草圖**：`solveSketch`、`convertReferences`、`sketchSnapItems`、`entranceTarget`。PlaneGCS 先沿用 WASM 版，在引擎行程內執行；量到往返 `< 2 ms` 做不到時才考慮原生化。
+3. **匯出與自動出圖**：`exportStep`、`exportIges`、`exportAssemblyStep`、`exportStl`、`exportAssemblyStl`、`exportMesh`、`exportAssemblyMesh`、`autoDrawing`、`mainViewChoices`。封閉環面／球面的切分與面顏色（`AGENTS.md` §4 2026-10-27）由同一份 TS 處理。
+4. **組件與運動**：`solveAssembly`、`motionParts`、`motionDriverValue` 與 `JobApi.motionSweep`（[ADR 1005](adr/1005-motion-sweep-native-deferred.md)）。`sweepMotion` 不動，`kernel.distance` 直接呼叫原生，逐格不經 IPC。驗收：每格每對距離與接觸影格與 WASM 一致（≤ `1e-6` mm）；`tests/native-parity/motion-heavy.probe.ts` 的 60 步掃描總耗時縮短 **≥ 1.5x**（使用者裁決 2026-12-23，多輪中位數）。
+5. **特徵辨識**：`recognizeFeatures`（依 Q11 排在重建之後），在可取消的 job 行程執行。
 
-#### 規模事實與凍結協定（2026-12-20 審查新增）
-需移植的 TS 核心約 **5.3 萬行**（`kernel` 14.7k、`regen` 14.6k、`model` 13.7k、`sketch` 6.6k、`assembly` 2.1k、`io` 1.7k、`naming` 0.24k），另有 `drawing` 13.3k 與 `autodraw` 2.8k 屬 M3／M4 範圍，並承載 302 份 ADR 的行為細節。「6～10 週」相當於每個工作日須完成約 1,000 行**逐字串等價**的 Rust 與 C++ Facade，沒有實測支持。修正如下：
-1. **以實測速度重估**：M2 結束時記錄「已移植行數／工作日」，據此重算 M4 時程並寫回本節，不得沿用原估計。
-2. **功能凍結與雙修規則**：M4a 開始起，TS 引擎（`packages/kernel`、`regen`、`sketch`、`naming`、`assembly`、`io`、`model`）進入功能凍結；凍結期間的每一項缺陷修正都必須同時落在 TS 與 Rust，並由 parity 測試鎖住。
-3. **Web 版定位（裁決 Q8，2026-12-20）**：Web 版**功能凍結，只修 bug**；新功能一律只進桌面原生路徑。
-4. **M4b 後的範圍決策點**：若 `rebuild`／`buildPart` 的命名 100% 等價無法在預算內達成，明確決定「桌面版保留 WASM 作為 `rebuild` 引擎」並停止 M4c／M4d，而不是無限期追趕；M5 的「桌面端 0 WASM」目標隨之改寫。
-5. **瀏覽器版本的長期定位**：純 Web 版永遠留在 WASM，代表 M4d 之後幾何核心有**兩份永久實作**，每個缺陷修兩次。必須在 M4a 之前決定：Web 版凍結功能（只修缺陷），或接受雙重維護；兩者都列入 §5 風險矩陣。（已由 Q8 裁決為凍結。）
-6. **M4a 之前的架構決策閘：未評估的替代方案（2026-12-21 第二輪審查；裁決 Q12，2026-12-21：同意做探針，M4 路線待探針結果再由使用者決定）**：§1.1 只比較了「`regen` 留在頁面端 JS、逐次跨 IPC 呼叫核心」與「全部移植成 Rust」兩種，漏了第三種：**TS 引擎與原生 OCCT 同在 worker 行程內**——`craft-worker` 內嵌 JS 執行環境（桌面版已隨附 `mcp/node.exe`），`@3db/regen`／`model`／`naming`／`sketch` 的 TS 原封不動，只把 `@3db/kernel` 的 `Kernel` 類別換成原生後端（N-API addon 直接呼叫 `craft-occt-sys`）。核心呼叫在同一行程內，§1.1 反對的「逐次跨 IPC」不成立。量到的事實：
-   - 需改寫的範圍從約 5.3 萬行降到 `packages/kernel`（14.7k，`Kernel` 類別 107 個公開方法；其中 8.7k 行的 `kernel.ts` 本來就是 OCCT 呼叫，原生 facade 不管走哪條路都得寫）加 PlaneGCS 綁定；命名演算法不必重寫，「逐字串等價」由構造保證。
-   - 現有 633 個測試檔中，313 個直接建立 `Kernel`／`Regenerator`，只有 11 個經 `protocol.ts`。第三種做法下，這 313 個檔可以換後端直接重跑；全量移植則需要另寫驅動（見下方 Go／No-Go 修正）。
-   - Web 版與桌面版共用同一份 TS 引擎，只有核心後端不同，解決風險 12 的「兩份永久實作」。
-   - 代價與未知：`Kernel` 的 107 個方法中，有多少洩漏了 Embind 專屬型別（43 個測試檔直接呼叫 `oc.X`）；嵌入 Node 的啟動時間與記憶體；Rust 帶來的型別安全與純原生 CLI 目標會打折。
-   **要求**：M4a 開工前做一個以 1 週為上限的探針——以 N-API 實作 `Kernel` 中 `tests/phase3/thread.test.ts` 所需的方法，讓該測試檔換原生後端跑通，量「每個方法的移植工時」與「啟動成本」，再與 M2 實測的 Rust 移植速度比較，由使用者裁決 M4 走哪一條。探針結果不論好壞都寫入 `DEV_LOG.md`。
-7. **上游同步協定（2026-12-21 第二輪審查；裁決 Q13，2026-12-21）**：
+#### 規模事實與協定
+1. **範圍**：TS 引擎約 5.3 萬行都沿用；要新寫的是綁定（產生器自動產出）、引擎行程與監理。
+2. **測試**：633 個測試檔中 313 個直接建立 `Kernel`／`Regenerator`，可直接換後端重跑（Q12 探針已證明）；43 個直接呼叫 `oc.X`，另 65 個只為讀 WASM 堆積。
+3. **Web 版定位（裁決 Q8，2026-12-20）**：Web 版**功能凍結，只修 bug**；新功能只進桌面版。Web 版與桌面版共用同一份 TS 引擎，只有 OCCT 不同，所以缺陷不必修兩次。
+4. **引擎不必為移植而凍結**：原本「M4a 起凍結 TS 引擎並雙修」是為 Rust 移植而設，前提已不存在。第 5 項中上游的凍結點（自 M4a 開工起）是 Q13 的裁決，是否取消待使用者決定。
+5. **上游同步協定（2026-12-21 第二輪審查；裁決 Q13，2026-12-21）**：
    **規則**：
    - **分工**：3D-Builder 繼續當發行版、照常開發；3D-Craft 每週一次把上游 `origin/main` 的新提交帶進來（以 cherry-pick 或 merge 皆可，但需在 `DEV_LOG.md` 記下帶進的上游範圍 `<舊雜湊>..<新雜湊>`）。帶進後須在 3D-Craft 通過 `npm run prepush` 與 Native CI；衝突與失敗依 `AGENTS.md` §3.6 處理，不得略過。
    - **凍結點**：自 M4a 開工起，上游只收缺陷修正；新功能停止進上游，避免 M4 的移植對象持續變動。凍結的實際日期在 M4a 開工時寫回本節。
@@ -553,11 +529,11 @@ C++ 例外一旦穿透 `extern "C"` / `cxx` 邊界進入 Rust stack frame 即屬
 
 #### Go / No-Go 量化驗收指標
 - [ ] **全量測試網 100% 通過**：`tests/phase0`～`tests/phase8`、`tests/golden/`（金樣零件）、`tests/fixtures/old-versions/`、`npm run verify:external-samples` 在純 Native `craft-worker` 下 **100% 通過（0 放寬容差、0 skip）**。
-  - **可行性更正（2026-12-21 第二輪審查）**：照原文做不到。633 個測試檔中，313 個直接建立 `Kernel`／`Regenerator`，在 Node 行程內呼叫 TS 引擎；43 個直接呼叫 Embind 類別（`oc.X`）；另有 65 個只透過 `kernel.oc` 讀 WASM 堆積大小。經 `protocol.ts` 的只有 11 個。§4 M2 的 Node → 原生驅動只能驅動 `KernelApi` 這一層，驅動不了這 313 個。M4a 開工前必須：(1) 把測試檔分成「可經 `KernelApi` 表達」「只能在核心層表達」「WASM 專屬（`oc.X`、堆積量測）」三類，數字寫回本節；(2) 原生驗收集合 = 第一類改寫成 parity 測試，加上 `tests/golden/` 金樣經 `KernelApi` 對照；(3) 第二、三類留作 WASM 基準，明確列出，不得計為「原生通過」。若 Q12 選擇同行程 TS 引擎，第一、二類可直接換後端重跑，本項隨之改寫。
+  - **可行性更正（2026-12-21 第二輪審查）**：照原文做不到。633 個測試檔中，313 個直接建立 `Kernel`／`Regenerator`，在 Node 行程內呼叫 TS 引擎；43 個直接呼叫 Embind 類別（`oc.X`）；另有 65 個只透過 `kernel.oc` 讀 WASM 堆積大小。經 `protocol.ts` 的只有 11 個。§4 M2 的 Node → 原生驅動只能驅動 `KernelApi` 這一層，驅動不了這 313 個。M4a 開工前必須：(1) 把測試檔分成「可經 `KernelApi` 表達」「只能在核心層表達」「WASM 專屬（`oc.X`、堆積量測）」三類，數字寫回本節；(2) 原生驗收集合 = 第一類改寫成 parity 測試，加上 `tests/golden/` 金樣經 `KernelApi` 對照；(3) 第二、三類留作 WASM 基準，明確列出，不得計為「原生通過」。~~若 Q12 選擇同行程 TS 引擎，第一、二類可直接換後端重跑，本項隨之改寫。~~ **2026-12-24 更新**：已選同行程 TS 引擎，第一、二類直接換後端重跑（全套件已跑過一次，ADR 1006 §7.3），不必另寫 parity 驅動；WASM 專屬的測試留作 WASM 基準，原生另立對應的記憶體與崩潰測試（M3 第 3、4 項）。
 - [ ] **拓樸命名 100% 字串級吻合**：金樣零件與既有特徵測試產出之 `faceNames`、`edgeNames`、`vertexNames` 與 WASM 基準 **陣列長度及每個字串元素完全相等**，且嚴格滿足 `names.edges.length === topology.edges.length` 與 `names.vertices.length === topology.vertices.length`。
 - [ ] **紅隊邊界與強制 Fuzzing 壓力測試（`AGENTS.md` §2.1 & §3.4）**：
   - 輸入破壞（NaN、負數、`1.5` 線螺牙／非整數齒數、自相交節距）100% 顯式拋出對應錯誤訊息，無任何靜默 `round` / `abs`。
-  - 每個核心參數化特徵通過 **≥ 200 組隨機參數 Fuzzing**（含每個合法模式變體至少成功並通過體積檢查一次之反向突變驗證），**0 次崩潰、執行完畢後 `ShapeRegistry::live_count() == 0`**。
+  - 每個核心參數化特徵通過 **≥ 200 組隨機參數 Fuzzing**（含每個合法模式變體至少成功並通過體積檢查一次之反向突變驗證），**0 次崩潰、執行完畢後 `kernel.liveShapes` 回到基準**。
 - [ ] **草圖互動即時性**：一般草圖（≤ 100 圖元）拖曳預覽 `solveSketch` 端到端往返延遲 **< 2 ms**（維持 > 60 FPS 流暢拖曳）。
 
 ---
@@ -577,7 +553,7 @@ C++ 例外一旦穿透 `extern "C"` / `cxx` 邊界進入 Rust stack frame 即屬
 
 #### Go / No-Go 量化驗收指標
 - [ ] **桌面端 0 WASM 與極速冷啟動**：Tauri 桌面版前端 Bundle 不含 `.wasm`，幾何引擎冷啟動 `init()`（`occtMs + gcsMs`）**< 50 ms**，WebView2 渲染行程常駐記憶體較 WASM 版降低 **> 150 MiB**。
-- [ ] **無頭 AI Agent / MCP 加速**：`npm run bench:agent` 端到端建模基準總耗時縮短 **≥ 3x**，並通過 [docs/mcp-clean-acceptance.md](../docs/mcp-clean-acceptance.md) 乾淨安裝驗收。 — 2026-12-23：只換底層時單項操作約 1.2～1.5x；`bench:agent` 含啟動時間，還沒直接量，能否達標未知（ADR 1006 §8.3）。
+- [ ] **無頭 AI Agent / MCP 加速**：`npm run bench:agent` 端到端建模基準總耗時縮短 **≥ 3x**，並通過 [docs/mcp-clean-acceptance.md](../docs/mcp-clean-acceptance.md) 乾淨安裝驗收。 — 2026-12-23：只換底層時單項操作約 1.2～1.5x；2026-12-24 實測（ADR 1006 §10）：引擎啟動加工具呼叫快 2.10x，但只佔總時間 2.9%，其餘是模型思考；整體只快 1.015x，引擎不花時間也只有 1.03x。**照條文做不到**，需使用者改驗收對象或門檻。
 - [ ] **全量 E2E UI 驗收**：執行完整 `npm run verify:ui`（全部可執行瀏覽器／桌面互動腳本，執行期間嚴禁改碼），**100% 通過**。
 - [ ] **發佈前全綠門檻**：`npm run prepush`、`cargo test --manifest-path native/Cargo.toml --workspace`、`cargo clippy --manifest-path native/Cargo.toml --workspace -- -D warnings` 與 NSIS 安裝包乾淨環境實機啟動驗證全數通過。
 
@@ -604,7 +580,7 @@ C++ 例外一旦穿透 `extern "C"` / `cxx` 邊界進入 Rust stack frame 即屬
 | **15. 原生解析不可信檔案**<br>*(Native Parser Attack Surface)* | STEP／IGES／STL／`BinTools` 從瀏覽器沙盒搬到以使用者完整權限執行的原生行程；讀檔器的記憶體損毀缺陷影響範圍從「分頁崩潰」擴大為「帳號下任意執行」。 | **高** | M2 前提「不可信檔案的隔離」：讀檔 worker 降權（restricted token／AppContainer）、Job Object 資源上限、`CraftFrame` 與 `BinTools` fuzz 進 Nightly、Tauri 命令 capability 收斂。 |
 | **16. 里程碑相依倒置**<br>*(Hidden Engine Dependency)* | M2 的 `recognizeFeatures` 需要完整特徵再生；`motionSweep` 整包搬需要組件求解器；M3 的匯出自己做 `rebuild`、`autoDrawing` 需要約 1.6 萬行出圖程式碼。照原文排，M2／M3 會在不知不覺中提前做掉 M4，時程與 Go／No-Go 失真。 | **高** | M2「範圍更正」（Q11）；§1.2 M3 補充的二擇一；M3 時程計入 `autodraw`／`drawing` 移植量。 |
 | **17. 驗收對象不可執行**<br>*(Unrunnable Acceptance)* | M4 要求 phase0～8 全部在純原生下通過，但 313 個測試檔直接在 Node 內建立 TS 引擎、43 個直接呼叫 Embind 類別，經 `protocol.ts` 的只有 11 個。 | **高** | M4 Go／No-Go「可行性更正」：M4a 前三類分類、原生驗收集合明列、WASM 專屬測試不計入。 |
-| **18. 上游分歧**<br>*(Upstream Drift)* | 3D-Builder 分出後兩天內已有 9 個提交、Schema 升到 98、新增 ADR 0304；3D-Craft 停在 97／0303。兩邊各自遞增會撞號，M4 的移植對象持續移動。 | **中～高** | M4 規模節第 7 項「上游同步協定」（Q13 已裁決：每週同步、M4a 起上游只收修正、Schema 跟上游、自有 ADR 從 1000 起）。 |
+| **18. 上游分歧**<br>*(Upstream Drift)* | 3D-Builder 分出後兩天內已有 9 個提交、Schema 升到 98、新增 ADR 0304；3D-Craft 停在 97／0303。兩邊各自遞增會撞號，M4 的移植對象持續移動。 | **中～高** | M4 規模節第 5 項「上游同步協定」（Q13 已裁決：每週同步、M4a 起上游只收修正、Schema 跟上游、自有 ADR 從 1000 起）。 |
 | **19. 主力開發機無法啟動桌面殼**<br>*(Shell Won't Start Locally)* | 本機 `desktop.exe` 卡在 Tauri/tao 事件迴圈（最小 Tauri 示範程式也重現）。M1 之後每個里程碑的 Go 都要求「真實殼層數據」（§4 鐵律 4），根因不明就等於每次驗收都依賴另一台機器。 | **中～高** | 先做一個低成本判別：已安裝的 3D-Builder 桌面版（同為 Tauri v2 + WebView2）在本機能否啟動。能 → 問題在開發建置或環境變數；不能 → 機器層級的 WebView2／系統問題。依結果決定修本機或固定一台驗收機，寫進 handoff。 |
 | **20. 封裝驗證延後到最後**<br>*(Late Packaging Integration)* | 依使用者 12-20 裁決，Windows 安裝包暫緩到專案完成。原生化後安裝包多出未簽章的 `craft-worker.exe` 與 46 個 DLL，防毒或 SmartScreen 攔截子行程、DLL 缺漏等問題會集中在最後才暴露；`tauri.conf.json` 仍是 `3d-builder-mcp`。 | **中** | 不改變裁決，只在每個里程碑結束時手動觸發一次現有 release workflow 的「安裝後 worker 啟動檢查」步驟，只看能否啟動、不做完整發行驗收。 |
 
@@ -662,13 +638,13 @@ C++ 例外一旦穿透 `extern "C"` / `cxx` 邊界進入 Rust stack frame 即屬
 | 5 | M4「phase0～8 全部在純原生下通過」不可執行：313 個測試檔直接建立 TS 引擎、43 個呼叫 Embind 類別、只有 11 個經 `protocol.ts` | `git ls-files` 列出 633 個測試檔後 `grep` 分類 | M4 Go／No-Go 可行性更正、風險 17 |
 | 6 | 未評估「TS 引擎與原生 OCCT 同在 worker 行程內」的替代方案；移植範圍可從約 5.3 萬行降到 `packages/kernel` 加 PlaneGCS 綁定 | §1.1 只比較兩種切法；`Kernel` 公開方法 107 個；桌面版已隨附 `mcp/node.exe` | M4 規模節第 6 項（Q12） |
 | 7 | 原生解析不可信檔案失去瀏覽器沙盒；計畫沒有降權、fuzz 或命令來源限制 | 全文搜尋計畫無相關條目；`tauri.conf.json` `csp: null` | M2 前提、風險 15 |
-| 8 | 上游 3D-Builder 分出後仍在開發（9 個提交、Schema 98、ADR 0304），計畫沒有同步規則 | `git -C ../3D-Builder log --since=2026-12-19`；比對兩邊 `SCHEMA_VERSION` 與 `docs/adr` | M4 規模節第 7 項（Q13）、風險 18 |
+| 8 | 上游 3D-Builder 分出後仍在開發（9 個提交、Schema 98、ADR 0304），計畫沒有同步規則 | `git -C ../3D-Builder log --since=2026-12-19`；比對兩邊 `SCHEMA_VERSION` 與 `docs/adr` | M4 規模節第 5 項（Q13）、風險 18 |
 | 9 | `KernelApi` 實為 45 個方法，計畫寫 37 | 數 `protocol.ts` 的 `KernelApi` 介面 | §1.1、M4 階段目標 |
 | 10 | 主力開發機無法啟動桌面殼，之後每個里程碑的 Go 都依賴另一台機器；封裝延後使安裝問題集中在最後 | 讀 handoff 與 M1b 第 6 項；`tauri.conf.json` 仍為 `3d-builder-mcp` | 風險 19、20 |
 
 **使用者裁決（2026-12-21）**：
 - **Q11（M2 範圍）— 已裁決，照建議**：M2 只原生化 `probeIges`、`readStepAssembly`，以及 `motionSweep` 的距離計算那一半；`recognizeFeatures` 移到 M4b 之後；PlaneGCS／`craft-sketch` 移到 M4a。M2 各小節已依此改寫。
 - **Q12（M4 架構）— 已裁決，照建議**：M4a 開工前做以 1 週為上限的「同行程 TS 引擎 + N-API 核心」探針，與 M2 實測的 Rust 移植速度比較後，由使用者決定 M4 路線。在探針結果出來前，M4 仍以原文（全量 Rust）為暫定路線。 **2026-12-23 結案：探針完成，使用者裁決沿用 TS 引擎、只換底層（ADR 1006 §8）。**
-- **Q13（上游同步）— 已裁決**：3D-Builder 照常開發，3D-Craft 每週同步；M4a 起上游只收缺陷修正；Schema 版號跟上游；3D-Craft 自有 ADR 從 `1000` 起。細則見 M4 規模節第 7 項。（第一輪建議只列出待決事項、沒有具體方案，因此本項是以具體選項另行詢問使用者後決定。）
+- **Q13（上游同步）— 已裁決**：3D-Builder 照常開發，3D-Craft 每週同步；M4a 起上游只收缺陷修正；Schema 版號跟上游；3D-Craft 自有 ADR 從 `1000` 起。細則見 M4 規模節第 5 項。（第一輪建議只列出待決事項、沒有具體方案，因此本項是以具體選項另行詢問使用者後決定。）
 
 **本輪未能驗證**：stdout 污染是依原始碼推論，尚未以真實 IGES 樣本經 `craft-worker.exe` 實際重現（2026-12-22 已重現並修正，見 ADR 1001）；`sweepAssemblyMotion` 的姿態序列是否依賴逐格碰撞結果尚未確認；同行程 TS 引擎方案的啟動成本與 Embind 型別滲漏程度未量。

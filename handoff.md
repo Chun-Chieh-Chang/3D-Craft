@@ -4,54 +4,57 @@
 
 ---
 
-## 換電腦接手（2026-12-23 晚，先讀這一節）
+## 目前位置與下一步（2026-12-24，先讀這一節）
 
-**現在的位置**：M0、M1 完成；M2 工作完成，roadmap 還有兩項 Go 未勾（原生與 WASM 結果對照、讀檔速度），要核對後補勾或補測；M3 停在開工前的探針。
+**開發在原本的電腦（i3-12100）繼續**（使用者 2026-12-24 指示），另一台須停手。同一時間只在一台電腦上改這個專案；要換電腦時，準備步驟在本節最後。
 
-**已裁決**：M3／M4 沿用現有 TS 引擎，只把底層 OCCT 換成原生（[ADR 1006](docs/adr/1006-q12-in-process-ts-engine-probe.md) §8）。真實零件上只快約 1.2～1.5 倍，M3 的「多視圖 ≥ 3x」只換底層達不到；M5 的「`bench:agent` ≥ 3x」含啟動時間，還沒直接量。門檻沒有改。
+**位置**：M0、M1 完成；M2 的工作完成，一項 Go 未通過（待辦 3）；M3 的探針全部量完，還沒動產品程式。
 
-**做到一半：並行量測**（使用者 2026-12-23 指示「先量並行」）
-- 目的：把前、上、右、等角塗彩四個視圖加一個剖面，分給 4～5 個已啟動的行程，看能快多少。零件以 `Kernel.shapeBytes`／`shapeFromBytes` 傳送，傳送時間計入。
-- **WASM 也要量同樣的分工**：WASM 分工若一樣快，加速就不能算在原生頭上。
-- WASM 只試跑一次、兩個小零件，不能當結論：`locating-plate` 89.0 → 62.9 ms（1.4x），`mounting-bracket` 55.4 → 42.5 ms（4 個行程，1.3x）；5 個行程為 67.0 與 36.7 ms。`locating-plate` 的剖面在分工後與單行程不是逐位元相同（線數相同），原因未查。
-- **原生還沒有數字**：子行程停在 `new oc.TopoDS_Shape()`，錯誤是「this class has no constructor in this binding」。綁定只含測試記錄到的成員，缺 `TopoDS_Shape` 的無參數建構子與 `BinTools`；後者已在 `scratch/route-speed/addon` 手寫補上，前者未補。所以**測試網跑通不代表產品路徑都已綁定**。
-- 接著做：補建構子 → 原生與 WASM 交替量，至少含一個重零件（`sds-plus-bit`）→ 結果寫進 ADR 1006 → 使用者決定「≥ 3x」與 M4 是否值得做完 → 重寫 M3／M4 的工作項與工期。
+**2026-12-24 量到的**（[ADR 1006](docs/adr/1006-q12-in-process-ts-engine-probe.md) §9、§10）：
 
-**探針程式已納入版本庫**：`scratch/q12/`（綁定產生器與執行層）和 `scratch/route-speed/`（速度與並行量測，入口 `pool.ts`）。`scratch/` 仍被忽略，新增檔案要用 `git add -f`。建置產物與產生的檔案不在內，由下方第 4 步重建。
+| 驗收項 | 門檻 | 實測 |
+|---|---|---|
+| M3 多視圖（換原生加分給多個行程，對 WASM 單行程） | ≥ 3x | 1.56～2.25x；其中 WASM 只分工就有 1.26～1.82x |
+| M5 `bench:agent` 總時間 | ≥ 3x | 1.015x；引擎本身快 2.10x，但只佔總時間 2.9% |
 
-**新電腦的準備**
-1. `git pull`，確認 `git log origin/main` 與本節相符。
-2. 需要 Windows、Node 22、Rust、Visual Studio Build Tools（C++）。量測用的是 Node 22.22.2。
-3. `npm ci`、`npm run setup:hooks`、`node scripts/setup-native-deps.mjs`，再跑 `npm run prepush`。其餘指令見第 2 節。
-4. 準備探針：`node scratch/route-speed/setup.mjs`（安裝標頭、產生綁定、建置兩份、打包 `pool.ts`）。`scratch/q12/addon/build.cmd` 寫死 VS 18 Build Tools 的路徑，版本不同要改。並行量測：`node scratch/route-speed/pool.mjs <native|wasm> <輸出.json> [零件,零件]`；改了 `pool.ts` 或 `native-oc.ts` 要重跑準備步驟。
-5. 倍數只能在同一台電腦上比較；換了電腦，WASM 與原生都要重量。
+門檻都沒有改。roadmap 的 M3／M4 已依「沿用 TS 引擎、只換底層 OCCT」重寫，工期未估。
 
-**全部待辦（2026-12-24 彙整；原本的電腦已停手，由接手的電腦繼續）**
+### 先由使用者決定
 
-主線，依序：
-1. 補綁定缺的 `TopoDS_Shape` 無參數建構子，把上面的並行量測做完，結果寫進 ADR 1006。
-2. **使用者決定**：M3「多視圖 ≥ 3x」怎麼處理，以及 M4 是否值得做完。
-3. 直接量 `npm run bench:agent`（M5「≥ 3x」），原生與 WASM 對照；目前沒有數字。
-4. 重寫 roadmap 的 M3／M4 工作項、工期與驗收項（現在仍是舊路線的內容）。
-5. 核對 M2 未勾的兩項 Go，補勾或補測。
+1. **M3「多視圖 ≥ 3x」**：換引擎加分工都到不了，最慢的單一視圖決定上限。改門檻、改驗收對象，或另外投入縮短單一視圖的隱藏線計算（能快多少沒有量過）。
+2. **M5「`bench:agent` ≥ 3x」**：照條文做不到，引擎不花時間也只有 1.03x。可改為只量引擎的啟動加工具呼叫。
+3. **M2「對照 100% 一致」**：正常檔與組件 STEP 全部一致，但 334 個 IGES 檔中有 10 個損壞檔判定不同。使用者裁決：仍不同就不算通過。要讓它通過，得改條文（例如只要求正常檔），或讓兩個引擎對損壞檔的判定相同；後者 ADR 1003 §1 認為無法靠我們的程式做到。
+4. **M4 是否值得做完**：引擎大多只快 1.2～1.5x，主要好處是啟動（91 對 854 ms）與記憶體（59 對 311 MiB）。
+5. **DFM「≥ 4x」**：原本假設以 Rust 多執行緒重寫，新路線不重寫，沒有實測支持。
+6. **上游的凍結點**（Q13：自 M4 開工起上游只收缺陷修正）：原本為 Rust 移植而設，是否取消。
 
-原生引擎接進產品前要解決（ADR 1006 §7、§8）：
-6. 比對 `packages/kernel` 原始碼用到的全部 OCCT 成員與綁定清單，補齊缺口。
-7. 4 個測試檔會讓原生行程崩潰，其中 `BRepOffsetAPI_MakeOffset.Perform` 只有原生會；引擎要放在可重開的行程，並量重開後恢復文件的時間。
-8. 定義原生的記憶體指標與高水位條件（174 項 WASM 堆積斷言的對應），以及原生版的崩潰測試。
-9. 查原生與 WASM 的差異：`loft` 一項、`sds-plus-bit` 的網格數與隱藏線段數。
+### 接著做（依序；第 1、2 項不必等上面的決定）
 
-其他：
-10. 辨識測試 `recognize-multi-window-fuzz-1` 種子 18、`-fuzz-2` 種子 78、`recognize-shared-blend-rebuild` 種子 88 在原本電腦的純 WASM 上失敗（ADR 1006 §7.3），但 2026-12-22 的 CI `full-suite` 通過，環境差異的根因未明（見第 0 節）；換到新電腦先各跑一次，看是否重現；依 AGENTS.md §3.6 不得略過。
-11. 正式模式的桌面殼層還沒從介面操作過建模、工程圖中文字、STEP 匯入；楷體也還沒在瀏覽器或桌面版實際選用並匯出 PDF。
-12. 工程圖字型：開啟舊圖時若字型載不到，要到匯出 PDF 才會警告；下載字型時沒有進度提示。
-13. 第 3 節的安全待辦（BinTools 隔離、三個 worker 仍可 `eval`）與 512 MiB 高水位門檻的長時間量測。
-14. 每週一次上游同步，從 3D-Builder `87e7dfae` 之後開始。
-15. `lint:repo` 的重複檔案檢查會受本機換行符號影響：2026-12-23 本機通過、CI 失敗（`e85e4806`，已由 `fc5bd52b` 修正檔案，檢查腳本未改）。
+1. **補齊綁定**：比對 `packages/kernel` 原始碼用到的全部 OCCT 成員與綁定清單，補齊並以守門測試鎖住；產生器移出 `scratch/`。
+2. **引擎行程**：在沙箱內跑 Node、TS 引擎與綁定，接上 `EngineTransport` 與監理器。做完這兩項再估 M3 工期。
+3. **崩潰與重開**：4 個測試檔會讓原生行程崩潰，其中 `BRepOffsetAPI_MakeOffset.Perform` 只有原生會；量重開後恢復文件的時間。
+4. **記憶體**：定義原生的指標與高水位條件（對應 174 項 WASM 堆積斷言），以及原生版的崩潰測試。
+5. **查差異**：`loft` 一項、`sds-plus-bit` 的網格數與隱藏線段數。
+6. 切換路由，順序見 roadmap M3。
+
+### 其他待辦
+
+- 辨識測試 `recognize-multi-window-fuzz-1` 種子 18、`-fuzz-2` 種子 78、`recognize-shared-blend-rebuild` 種子 88 在這台電腦的純 WASM 上失敗（ADR 1006 §7.3），CI 通過；根因未明（第 0 節），依 AGENTS.md §3.6 不得略過。
+- 正式模式的桌面殼層還沒從介面操作過建模、工程圖中文字、STEP 匯入；楷體還沒在瀏覽器或桌面版實際選用並匯出 PDF。
+- 工程圖字型：開啟舊圖時若字型載不到，要到匯出 PDF 才會警告；下載字型時沒有進度提示。
+- 第 3 節的安全待辦（BinTools 隔離、三個 worker 仍可 `eval`）與 512 MiB 高水位門檻的長時間量測。
+- 每週一次上游同步，從 3D-Builder `87e7dfae` 之後開始；上次是 2026-12-21。
+- `lint:repo` 的重複檔案檢查會受本機換行符號影響：2026-12-23 本機通過、CI 失敗（`e85e4806`，已由 `fc5bd52b` 修正檔案，檢查腳本未改）。
 
 暫緩：Windows release package（使用者裁決，專案完成後再做）。
 
-**同一時間只在一台電腦上改這個專案。**
+### 重跑探針／換電腦
+
+1. 需要 Windows、Node 22（量測用 22.22.2）、Rust、Visual Studio Build Tools（C++）。`npm ci`、`npm run setup:hooks`、`node scripts/setup-native-deps.mjs`，再跑 `npm run prepush`。
+2. `node scratch/route-speed/setup.mjs` 產生綁定並建置。`scratch/q12/addon/build.cmd` 寫死 VS 18 Build Tools 的路徑。產品用到而測試沒走到的成員，寫在 `scratch/route-speed/oc-usage-extra.json`。
+3. 視圖分工：`node scratch/route-speed/pool.mjs <native|wasm> <輸出.json> [零件,零件]`，列表用 `pool-tab.mjs`。改了 `pool.ts` 或 `native-oc.ts` 要重跑第 2 步。
+4. `bench:agent` 重播：`node scratch/route-speed/build-server.mjs`，再 `node scratch/route-speed/replay.mjs <wasm|native> <輸出.json> <嘗試資料夾>…`，列表用 `replay-tab.mjs`。起始工作區要放在執行資料夾旁的 `_start/<題目>`，`npm run bench:agent` 不會自己留。這次的逐字稿在 `out/agent-bench/`，不在版本庫。
+5. 倍數只能在同一台電腦上比較。`scratch/` 仍被忽略，新增檔案要用 `git add -f`。
 
 ---
 
@@ -60,7 +63,7 @@
 > 本節是逐日紀錄；各里程碑目前的狀態見第 1 節，下一步見第 3 節（兩節皆於 2026-12-23 依本節更新）。衝突時以 `git log origin/main` 為準。
 
 - **第一次上游同步已完成並推送**（`origin/main`，見 `git log`）：3D-Builder 與 3D-Craft 的分出點是上游 `ea1ec1a7`；帶進 `ea1ec1a7..87e7dfae` 中的 6 個程式提交，略過 5 個（兩個版本號提升、兩個發行紀錄、一則上游寫給 3D-Craft 的備忘）。**下一次同步從上游 `87e7dfae` 之後開始**；上游之後只多一個純文件提交 `332bd9b9`，不需帶進來。細節見 `DEV_LOG.md` 2026-12-21 第一次上游同步一節。
-- **Schema 版號跟上游**：Part v98、Assembly v9、Drawing v51；3D-Craft 自己的 ADR 從 `1000` 起（裁決 Q13，細則見 [docs/3d-craft-roadmap.md](docs/3d-craft-roadmap.md) M4 規模節第 7 項，已新增「同步後的原生對照檢查」：同步動到 kernel／regen／protocol 時須跑原生對照測試；`tests/native-parity/` 目前只有 BinTools 探針，M4a 前須先建成方法級對照）。
+- **Schema 版號跟上游**：Part v98、Assembly v9、Drawing v51；3D-Craft 自己的 ADR 從 `1000` 起（裁決 Q13，細則見 [docs/3d-craft-roadmap.md](docs/3d-craft-roadmap.md) M4 規模節第 5 項，已新增「同步後的原生對照檢查」：同步動到 kernel／regen／protocol 時須跑原生對照測試；`tests/native-parity/` 目前只有 BinTools 探針，M4a 前須先建成方法級對照）。
 - **本輪驗證結果（對象：同步後的程式，提交 `9d8bb06d`）**：
   1. `npm run prepush`（型別檢查與四項 lint）通過，推送時 hook 也通過，未使用 `--no-verify`。
   2. 完整 `npm run verify:ui`：**305／305 通過**。第一輪有 1 項失敗：`tests/e2e/phase3-worker-crash.js`。它在同步**之前**的 `0bf15fa` 也失敗，原因是 M1 把 worker 移到 `store.transport` 之後，腳本仍攔 `store.remote`／`store.worker`；已改成在 `transport.call` 注入故障、以 `store.transport.worker` 判斷 worker 是否被換掉，單獨重跑通過。
@@ -94,7 +97,7 @@
   - **原生路由 2026-12-22 起開啟**（使用者裁決）：只在桌面版生效。`init`／`setLocale`／`setBlobs`／`addBlob` 雙寫（回傳 WASM 的答案），`echoBlobs` 走原生；任何原生失敗即在本次執行退回 WASM 並提示一次。
   - **高水位重啟與崩潰強殺**：2026-12-23 在真實殼層通過（`node scripts/verify-m1-resilience.mjs`，release，3 輪；建置方式寫在腳本開頭，殼層要載入本專案自己的 dev server 埠）。崩潰 → `KernelCrash` 後下一次呼叫由新行程回答；取消 job → `JobStopped`／`cancelled`；強殺殼層後 worker 殘留 0。高水位以兩半證據合併判定（使用者裁決）：真實布林 400 次在 512 MiB 門檻下沒有觸發替換（記憶體在 base 之上 25～239 MiB 來回），所以「布林能驅動替換」用 host 整合測試（門檻 8 MiB）證明，替換本身在真實殼層用 `retainProbe` 推過門檻量測。腳本的布林段會判為 FAIL，這是預期的量測結果。詳見 roadmap §4 M1 與 `DEV_LOG.md` 同日。
   - Native CI 各次執行結果（含曾經的失敗與修正）見第 0 節與 `DEV_LOG.md`。
-- **M2：依計畫的原生化已全部完成或移出。** Go／No-Go「> 100 MB」一項 2026-12-23 已在真實桌面版通過（ADR 1004 §3.1）。
+- **M2：依計畫的原生化已全部完成或移出。** 2026-12-24 核對：`probeIges < 40 ms` 補勾；「對照 100% 一致」未通過，維持未勾（損壞的 IGES 檔兩個引擎判定不同，見最前面的待辦 3）。 Go／No-Go「> 100 MB」一項 2026-12-23 已在真實桌面版通過（ADR 1004 §3.1）。
   - day-1 `BinTools` 跨引擎互通探針通過（2026-12-20，提交 `978fa5a5`）：6/6 樣本體積／表面積差 `0`，質心最大差 `4.72e-18` mm。
   - 開工前提：資料通道與 stdout 分離（[ADR 1001](docs/adr/1001-worker-reply-channel.md)）、讀檔 job 的 AppContainer 降權與 fuzz（[ADR 1002](docs/adr/1002-file-job-sandbox-and-fuzz.md)）。
   - `probeIges` 已接線（[ADR 1003](docs/adr/1003-native-iges-probe-on-trial.md)）；`readStepAssembly` 已接線（[ADR 1004](docs/adr/1004-native-step-assembly.md)），整圈環面／球面的面顏色錯位已於同日修正。
@@ -166,7 +169,7 @@ M2 依計畫的原生化已收尾（第 1 節）。接下來依序：
    - **CI 不再跑 macOS（使用者裁決，2026-12-23）**：沒有 Mac 開發者，`repository-integrity.yml` 與 `native-ci.yml` 都只留 Linux 與 Windows；網頁版在這兩個平台通過後就部署。不得再宣稱支援或已驗證 macOS；`1b431efe` 起的修改沒有在 macOS 測過，也不再補測。
 4. **下一個里程碑**：開工前先讀 [docs/3d-craft-roadmap.md](docs/3d-craft-roadmap.md) §7（第二輪審查）。
    - **M3（2026-12-23 開工，使用者裁決）**：先做 Q12 的 1 週「同行程 TS 引擎＋原生核心」探針（至 2026-12-30），兩種做法都量：B＝N-API 提供與 WASM 相同的 OCCT 類別介面、`kernel.ts` 不改；A＝逐方法重寫。探針成立就不寫 `BuiltPartSnapshot` 快取橋。匯出與 `autoDrawing` 留在 WASM 等 M4（§1.2 二擇一選 (b)）。終止條件見 roadmap M3 開頭。
-     **2026-12-23 探針完成**（[ADR 1006](docs/adr/1006-q12-in-process-ts-engine-probe.md)）：B 在 `thread.test.ts` 成立（`kernel.ts` 不改 24/24；啟動 91 對 854 ms）；A 的閉包 1,570 行，手寫 `massProps` 逐位元相同。**使用者已裁決採用 B（2026-12-23，ADR 1006 §8）**：沿用 TS 引擎、只換底層。真實零件上原生只快約 1.2～1.5 倍，M3「≥ 3x」只換底層達不到。下一步：量「視圖分給多個行程」能快多少，再重寫 M3／M4 的工作項與工期；探針程式在 `scratch/q12/`。`motionSweep`（ADR 1005，目標 ≥ 1.5x）的路線也取決於它。
+     **2026-12-23 探針完成**（[ADR 1006](docs/adr/1006-q12-in-process-ts-engine-probe.md)）：B 在 `thread.test.ts` 成立（`kernel.ts` 不改 24/24；啟動 91 對 854 ms）；A 的閉包 1,570 行，手寫 `massProps` 逐位元相同。**使用者已裁決採用 B（2026-12-23，ADR 1006 §8）**：沿用 TS 引擎、只換底層。真實零件上原生只快約 1.2～1.5 倍，M3「≥ 3x」只換底層達不到。視圖分工與 `bench:agent` 已量，M3／M4 已重寫（2026-12-24，見最前面）；探針程式在 `scratch/q12/`。`motionSweep`（ADR 1005，目標 ≥ 1.5x）的路線也取決於它。
      **同日擴大到全套件**（ADR 1006 §7）：全量綁定 256 類別、704 成員、手寫 2 項；剩下的失敗全部歸類（WASM 堆積 174、WASM 陷阱 6、純 WASM 也失敗 3、`loft` 行為差異 1），另 4 個檔原生崩潰（3 處是 WASM 本就陷阱的地方）。同行程方案只能放在沙箱 worker。路線已裁決（見上）。
    - **上游同步**（裁決 Q13）：每週一次，下一次從上游 `87e7dfae` 之後開始；動到 kernel／regen／protocol 時要跑原生對照（第 0 節）。
 5. **Windows release package（暫緩）**：依使用者 2026-12-20 指示，待專案完成後再按需求處理；2026-12-22 品牌更名依使用者裁決**只改了產物名稱**（安裝檔 `3D-Craft_<版本>_x64-setup.exe`、啟動器 `3d-craft-mcp.exe`）；安裝目錄 `%LOCALAPPDATA%\3D-Builder` 與前版升級測試（舊安裝檔名 `3D-Builder_…`、「沿用既有安裝路徑」）**未改**，因此 `.github/workflows/windows-release-package.yml` 第 141 行目前是 `3D-Builder/3d-craft-mcp.exe` 這種新舊混合路徑，且新安裝檔預設裝到 `%LOCALAPPDATA%\3D-Craft`，識別碼也已是 `app.3dcraft.desktop`，升級前提可能已不成立。屆時須一併重新設計安裝目錄與升級路徑、完成發行驗收，並手動觸發一次此 workflow；本階段不執行，也未觸發驗證。
