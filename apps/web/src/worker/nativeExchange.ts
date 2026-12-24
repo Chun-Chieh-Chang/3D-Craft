@@ -92,6 +92,11 @@ function discard(refused: SharedPair): void {
   pair = refused.used ? undefined : null;
 }
 
+/** Runs `task` at once, beside an exchange that may never end by itself, and holds back the exchanges made from now on until both are done. */
+export function interrupt(task: () => Promise<unknown>): void {
+  last = Promise.allSettled([last, task()]);
+}
+
 /** Send `request` with its blobs and return the reply frame, in memory of its own. */
 export function exchange(invoke: TauriInvoke, request: unknown, blobs: BlobInput[]): Promise<Uint8Array> {
   const large = blobs.reduce((sum, b) => sum + b.bytes.byteLength, 0) >= SHARED_MIN_BYTES;

@@ -12,7 +12,7 @@
 
 use std::sync::Arc;
 
-use craft_host::{Supervisor, DEFAULT_HEAP_GROWTH_LIMIT};
+use craft_host::{EngineProgram, Supervisor, DEFAULT_HEAP_GROWTH_LIMIT};
 use craft_protocol::frame::{self, decode, encode_owned, OwnedBlob, FLAG_ERROR, FLAG_RESPONSE};
 use craft_protocol::rpc::{method, RpcError, RpcProgress, RpcRequest, RpcResponse};
 use tauri::Emitter;
@@ -31,6 +31,24 @@ pub(crate) struct ProgressEvent {
 /// The shared supervisor mounted as Tauri state.
 pub struct CraftState {
     pub supervisor: Arc<Supervisor>,
+    /// Whether the engine process (ADR 1008) answers the page, and not `craft-worker`.
+    pub engine: bool,
+}
+
+/// Set to `1` before the app starts, it turns the engine process on (ADR 1008 §7). Off without it.
+const ENGINE_SWITCH: &str = "CRAFT_ENGINE";
+
+/// Tells the page that its calls reach the engine process, before any script of the page runs.
+pub const ENGINE_SCRIPT: &str = "window.__CRAFT_ENGINE__ = true;";
+
+/// The engine process, if `switch` asks for it. Files that are missing leave it off, as WASM can do all it does.
+fn engine_for(switch: Option<&std::ffi::OsStr>, app: &std::path::Path) -> Option<EngineProgram> {
+    if switch != Some(std::ffi::OsStr::new("1")) {
+        return None;
+    }
+    EngineProgram::in_app(app)
+        .map_err(|e| eprintln!("craft-host: the engine process stays off: {e}"))
+        .ok()
 }
 
 impl CraftState {
@@ -46,9 +64,15 @@ impl CraftState {
                 worker.display()
             );
         }
-        let supervisor = Supervisor::new(worker, DEFAULT_HEAP_GROWTH_LIMIT)
-            .map_err(|e| format!("craft-host init failed: {e}"))?;
-        Ok(Self { supervisor: Arc::new(supervisor) })
+        let app = worker.parent().unwrap_or(std::path::Path::new(".")).to_path_buf();
+        let program = engine_for(std::env::var_os(ENGINE_SWITCH).as_deref(), &app);
+        let engine = program.is_some();
+        let supervisor = match program {
+            Some(program) => Supervisor::with_engine(worker, program, DEFAULT_HEAP_GROWTH_LIMIT),
+            None => Supervisor::new(worker, DEFAULT_HEAP_GROWTH_LIMIT),
+        }
+        .map_err(|e| format!("craft-host init failed: {e}"))?;
+        Ok(Self { supervisor: Arc::new(supervisor), engine })
     }
 }
 
@@ -229,6 +253,24 @@ pub async fn craft_job_call(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_engine_is_off_unless_asked_for_and_complete() {
+        let app = std::env::temp_dir().join(format!("craft-engine-switch-{}", std::process::id()));
+        let on = Some(std::ffi::OsStr::new("1"));
+        assert!(engine_for(on, &app).is_none(), "no files");
+        for file in ["mcp/node.exe", "engine/engine.mjs", "engine/occt_napi.node", "TKernel.dll"] {
+            assert!(engine_for(on, &app).is_none(), "without {file}");
+            let file = app.join(file);
+            std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+            std::fs::write(file, "").unwrap();
+        }
+        assert!(engine_for(on, &app).is_some());
+        for off in [None, Some(""), Some("0"), Some("true")] {
+            assert!(engine_for(off.map(std::ffi::OsStr::new), &app).is_none(), "{off:?}");
+        }
+        std::fs::remove_dir_all(app).unwrap();
+    }
 
     #[test]
     fn host_only_methods_are_refused_from_the_page() {

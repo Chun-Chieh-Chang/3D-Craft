@@ -8,7 +8,7 @@
 
 **開發在原本的電腦（i3-12100）繼續**（使用者 2026-12-24 指示），另一台須停手。同一時間只在一台電腦上改這個專案；要換電腦時，準備步驟在本節最後。
 
-**位置**：M0、M1 完成；M2 的工作完成，一項 Go 未通過（下方決定 1）；M3 的探針全部量完，綁定與引擎行程完成，桌面版還沒啟用。
+**位置**：M0、M1 完成；M2 的工作完成，一項 Go 未通過（下方決定 1）；M3 的探針全部量完，綁定與引擎行程完成，已接上桌面版但預設關閉。
 
 **2026-12-24 量到的**（[ADR 1006](docs/adr/1006-q12-in-process-ts-engine-probe.md) §9、§10）：
 
@@ -30,8 +30,10 @@
 
 ### 接著做（依序；第 1 項不必等上面的決定）
 
-1. **引擎接上桌面版**：引擎行程已能在沙箱內跑，並由監理器管理（2026-12-24，[ADR 1008](docs/adr/1008-engine-process.md)；`npm run native:engine`、`npm run verify:engine`）。還差：打包進桌面版（共用 `mcp/node.exe`）、`EngineTransport` 路由。大型資料已量（ADR 1008 §6）：引擎不需要共用記憶體；之後可由殼層把頁面的共用緩衝區接到管道，不是前提。做完再估 M3 工期。
-2. **崩潰與重開**：4 個測試檔會讓原生行程崩潰，其中 `BRepOffsetAPI_MakeOffset.Perform` 只有原生會；量重開後恢復文件的時間。
+1. **量產品路徑，決定要不要打開**：引擎已接上桌面版並打包，預設關閉，以 `CRAFT_ENGINE=1` 啟用（2026-12-24，[ADR 1008](docs/adr/1008-engine-process.md) §7）。13 個方法的答案與 WASM 相同，但**還沒證明比較快**，`analyzeThickness` 反而較慢（粗量）。要量：release 殼層、真實零件與組件、總記憶體（打開時重建做兩次）。之後估 M3 工期。
+   - 驗收：`npm run dev -w @3db/web -- --port 5391 --strictPort`，在 `apps/desktop/src-tauri` 執行 `cargo build`，再 `node scripts/verify-engine-desktop.mjs`。
+   - 發行流程新增的「安裝後的引擎能建零件」還沒有在 CI 跑過。
+2. **崩潰與重開**：引擎崩潰後，頁面目前是關掉引擎、改用 WASM，還不會重開。4 個測試檔會讓原生行程崩潰，其中 `BRepOffsetAPI_MakeOffset.Perform` 只有原生會；量重開後恢復文件的時間。
 3. **記憶體**：定義原生的指標與高水位條件（對應 174 項 WASM 堆積斷言），以及原生版的崩潰測試。
 4. **查差異**：`loft` 一項、`sds-plus-bit` 的網格數與隱藏線段數。
 5. 切換路由，順序見 roadmap M3。

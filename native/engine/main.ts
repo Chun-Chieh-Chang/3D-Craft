@@ -13,6 +13,8 @@ import { exposedApi } from './comlink';
 
 type Native = { silenceStdout(): void; privateBytes(): number; printProbe(): void; crashProbe(): void };
 
+// OCCT's DLLs, when they are not beside the binding: the desktop app has them once, for craft-worker too
+if (process.argv[2]) process.env.PATH = `${process.argv[2]};${process.env.PATH}`;
 const { oc } = loadNativeOc({ dir: dirname(fileURLToPath(import.meta.url)), ...(process.env.CRAFT_JOB_FOLDER ? { temp: process.env.CRAFT_JOB_FOLDER } : {}) });
 const native = oc as unknown as Native;
 // from here on only `send` writes to the host's pipe
@@ -54,6 +56,9 @@ function send(metadata: unknown, blobs: BlobInput[], flags: number): void {
 
 /** What the host replays into a fresh engine (supervisor.rs `SessionState`), as this process has it. */
 const session = { locale: null as string | null, blobs: new Set<string>(), parts: null as string[] | null };
+/** What it does not: the parts built here, and the `seq` of the open part's last rebuild. A process that took over from another has none. */
+const built = new Set<string>();
+let rebuilt: number | null = null;
 const strings = (args: unknown[]): string[] => {
   const flat = args.flat();
   if (flat.some((s) => typeof s !== 'string')) throw new TypeError('expected texts');
@@ -92,7 +97,32 @@ const own: Record<string, (args: unknown[]) => unknown> = {
     const keys = strings(args);
     await api.retainParts!(keys);
     session.parts = keys;
+    for (const key of built) if (!keys.includes(key)) built.delete(key);
     return true;
+  },
+  async buildPart(args) {
+    const answer = await api.buildPart!(...args);
+    built.add(String(args[0]));
+    return answer;
+  },
+  async rebuild([request]) {
+    rebuilt = null;
+    const answer = await api.rebuild!(request);
+    rebuilt = (request as { seq: number }).seq;
+    return answer;
+  },
+  // a call made for what it leaves here; the page has the answer from WASM
+  async forState([name, ...args]) {
+    await find(String(name))!(args);
+    return true;
+  },
+  // [parts, seq | null, method, ...args]: only when this process still has those parts and that rebuild. Without the check, drawingViews would answer
+  // that the part has no body.
+  onState([parts, seq, name, ...args]) {
+    if (!strings(parts as unknown[]).every((key) => built.has(key)) || (seq !== null && seq !== rebuilt)) {
+      throw Object.assign(new Error('the engine does not have this part any more'), { code: 'stateLost' });
+    }
+    return find(String(name))!(args);
   },
   echoBlobs: (args) => args,
   memoryProbe: () => ({ privateBytes: native.privateBytes() }),
@@ -112,11 +142,15 @@ const own: Record<string, (args: unknown[]) => unknown> = {
   trapProbe: () => new WebAssembly.Instance(new WebAssembly.Module(new Uint8Array([0, 97, 115, 109, 1, 0, 0, 0, 1, 4, 1, 96, 0, 0, 3, 2, 1, 0, 8, 1, 0, 10, 5, 1, 3, 0, 0, 11]))),
 };
 
+function find(method: string): ((args: unknown[]) => unknown) | null {
+  return Object.hasOwn(own, method) ? own[method]! : Object.hasOwn(api, method) ? (args) => api[method]!(...args) : null;
+}
+
 async function answer(id: number, method: string, args: unknown[]): Promise<void> {
   const blobs: BlobInput[] = [];
   let reply: { result: unknown } | { error: unknown };
   try {
-    const call = Object.hasOwn(own, method) ? own[method]! : Object.hasOwn(api, method) ? (a: unknown[]) => api[method]!(...a) : null;
+    const call = find(method);
     if (!call) throw Object.assign(new Error(`the engine has no method ${method}`), { code: 'unknownMethod' });
     // a function cannot cross: the stages of a part being built go out as progress
     if (method === 'buildPart') args[2] = (label: string) => send({ id, value: 0, label }, [], FLAG_PROGRESS);

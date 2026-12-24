@@ -99,17 +99,20 @@ fn main() {
             // The window of tauri.conf.json (`create: false` there), built here because only the builder takes the hook that gives the
             // workers their content security policy (ADR 1007 §5).
             let window = app.config().app.windows.first().ok_or("tauri.conf.json names no window")?.clone();
-            tauri::WebviewWindowBuilder::from_config(app.handle(), &window)?
-                .on_web_resource_request(worker_csp::add)
-                .build()?;
-            #[cfg(windows)]
-            folder::install(app)?;
             // Mount the native backend supervisor (M1). Creating the state only installs the Job
             // Object and stores config; the worker process is spawned lazily on first invoke, so a
             // missing worker binary surfaces as an error frame there (the page falls back to WASM).
             use tauri::Manager;
             let state = craft::CraftState::init().map_err(|e| -> Box<dyn std::error::Error> { e.into() })?;
+            let engine = state.engine;
             app.manage(state);
+            let mut builder = tauri::WebviewWindowBuilder::from_config(app.handle(), &window)?.on_web_resource_request(worker_csp::add);
+            if engine {
+                builder = builder.initialization_script(craft::ENGINE_SCRIPT);
+            }
+            builder.build()?;
+            #[cfg(windows)]
+            folder::install(app)?;
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![

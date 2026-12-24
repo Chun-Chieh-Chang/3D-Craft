@@ -22,7 +22,7 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use craft_protocol::frame::{
-    decode, encode_owned, from_value, to_value, DecodedFrame, OwnedBlob, FLAG_PROGRESS,
+    decode, encode_owned, from_value, to_value, DecodedFrame, OwnedBlob, FLAG_ERROR, FLAG_PROGRESS,
     FLAG_RESPONSE,
 };
 use craft_protocol::rpc::{method, RpcProgress, RpcRequest, RpcResponse};
@@ -385,7 +385,11 @@ fn read_outcome(
             )));
         }
         let blobs = decoded.blobs.iter().map(OwnedBlob::from_blob).collect();
-        return Ok(RpcOutcome { response, blobs });
+        return Ok(RpcOutcome {
+            response,
+            blobs,
+            failed: decoded.flags & FLAG_ERROR != 0,
+        });
     }
 }
 
@@ -393,11 +397,14 @@ fn read_outcome(
 pub struct RpcOutcome {
     pub response: RpcResponse,
     pub blobs: Vec<OwnedBlob>,
+    /// The frame's `FLAG_ERROR`.
+    failed: bool,
 }
 
 impl RpcOutcome {
+    /// A reply without a result is one too: the engine's methods may answer `null`.
     pub fn ok(&self) -> bool {
-        self.response.is_well_formed() && self.response.error.is_none()
+        self.response.error.is_none() && !self.failed
     }
     pub fn error(&self) -> Option<&craft_protocol::rpc::RpcError> {
         self.response.error.as_ref()
@@ -418,4 +425,30 @@ pub fn init_worker(channel: &mut WorkerChannel) -> io::Result<u64> {
     outcome
         .private_bytes()
         .ok_or_else(|| invalid("init response carried no ground-truth private_bytes"))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use craft_protocol::rpc::RpcError;
+
+    /// What the host makes of a reply with `flags`.
+    fn read(response: &RpcResponse, flags: u16) -> RpcOutcome {
+        let frame = encode_owned(&to_value(response).unwrap(), &[], flags).unwrap();
+        let mut bytes = u32::try_from(frame.len()).unwrap().to_le_bytes().to_vec();
+        bytes.extend(frame);
+        let pipe: Box<dyn Read + Send> = Box::new(io::Cursor::new(bytes));
+        read_outcome(&mut BufReader::new(pipe), 1, &mut |_| {}).unwrap()
+    }
+
+    #[test]
+    fn an_answer_of_null_is_an_answer() {
+        let null = RpcResponse::ok(1, rmpv::Value::Nil);
+        assert!(read(&null, FLAG_RESPONSE).ok());
+        // the same on the wire, but marked as a failure that does not say why
+        assert!(!read(&null, FLAG_RESPONSE | FLAG_ERROR).ok());
+        let error = RpcResponse::err(1, RpcError::crash("trap"));
+        assert!(!read(&error, FLAG_RESPONSE | FLAG_ERROR).ok());
+        assert!(!read(&error, FLAG_RESPONSE).ok());
+    }
 }

@@ -25,6 +25,10 @@ npm run build -w @3db/desktop    # 安裝檔：apps/desktop/src-tauri/target/rel
 - `capabilities/default.json` 只開 `core:default`：視窗不向外殼要求任何額外權限。
 - 解除安裝會刪掉程式、登錄項目與捷徑；**WebView2 的使用者資料**（自動儲存的還原副本、記住的專案資料夾）在 `%LOCALAPPDATA%\app.3dbuilder.desktop`，預設保留。
 
+## 原生引擎（實驗，預設關閉）
+
+安裝檔內的 `engine/` 是跑原生 OCCT 的引擎行程（[ADR 1008](../../docs/adr/1008-engine-process.md) §7）。啟動前設定環境變數 `CRAFT_ENGINE=1`，工程圖視圖、模具與壁厚分析、干涉與間隙檢查就由它計算；出錯時自動改用內建引擎。建置安裝檔或以 `npm run dev` 啟動時會先編譯它，需要 Visual Studio Build Tools 與 `node scripts/setup-native-deps.mjs`。
+
 ## 與 AI 代理合作（內建 MCP）
 
 桌面版安裝檔內建本機 MCP 伺服器與執行環境，您不需安裝 Node.js，即可讓 AI 代理操作 3D-Craft。詳細工具與各客戶端範例見 [MCP 說明](../mcp/README.md) 與 [共用建模指引](../../docs/photo-to-cad.md)。

@@ -13,6 +13,7 @@
   Delete "$INSTDIR\.3db-write-test"
   Pop $0
 
-  ; An in-place NSIS upgrade does not delete payload files absent from the new package, so a previous version's content-hashed assets would survive; wipe the sidecar payload before the files are laid down.
+  ; An in-place NSIS upgrade does not delete payload files absent from the new package, so a previous version's content-hashed assets would survive; wipe the sidecar payload before the files are laid down. The same for the engine process.
   RMDir /r "$INSTDIR\mcp"
+  RMDir /r "$INSTDIR\engine"
 !macroend

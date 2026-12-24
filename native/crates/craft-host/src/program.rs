@@ -12,6 +12,8 @@ pub(crate) struct Program<'a> {
     /// A folder of which it may read every file (not the folders in it), besides the executable and the
     /// DLLs next to that.
     pub folder: Option<&'a Path>,
+    /// A folder of which it may read the DLLs.
+    pub libraries: Option<&'a Path>,
 }
 
 impl<'a> Program<'a> {
@@ -21,6 +23,7 @@ impl<'a> Program<'a> {
             exe,
             args: &[],
             folder: None,
+            libraries: None,
         }
     }
 }

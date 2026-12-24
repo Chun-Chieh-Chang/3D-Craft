@@ -114,6 +114,20 @@ it('builds a part for a drawing, saying the stages, and projects it', async () =
   expect(views[0]!.lines).toBeTruthy();
 });
 
+it('answers on its state only while it has the part and the rebuild asked about', async () => {
+  const bytes = new Uint8Array(readFileSync('tests/fixtures/old-versions/v17-hole.3dbx'));
+  const { doc } = await readComponentFile(bytes, '');
+  const request = [{ parts: [{ part: 's', mirrored: false, pose: { position: [0, 0, 0], rotation: [0, 0, 0, 1] } }], axes: { dir: [0, 0, -1], up: [0, 1, 0] } }];
+  await expect(engine.call('onState', ['s'], null, 'drawingViews', request)).rejects.toThrow('any more');
+  expect(await engine.call('forState', 'buildPart', 's', bytes, null)).toBe(true);
+  expect(await engine.call('onState', ['s'], null, 'drawingViews', request)).toEqual([expect.objectContaining({ lines: expect.anything() })]);
+  expect(await engine.call('forState', 'rebuild', { seq: 41, doc })).toBe(true);
+  expect(await engine.call('onState', [], 41, 'analyzeThickness', {})).toBeTruthy();
+  await expect(engine.call('onState', [], 40, 'analyzeThickness', {})).rejects.toThrow('any more');
+  await engine.call('retainParts', []);
+  await expect(engine.call('onState', ['s'], null, 'drawingViews', request)).rejects.toThrow('any more');
+});
+
 it('refuses an unknown method and keeps its channel clean', async () => {
   await expect(engine.call('noSuchMethod')).rejects.toThrow('noSuchMethod');
   await expect(engine.call('constructor')).rejects.toThrow('constructor');

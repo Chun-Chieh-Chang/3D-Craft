@@ -83,10 +83,12 @@ impl Program<'_> {
     /// What it must be able to open.
     fn files(&self) -> io::Result<Vec<PathBuf>> {
         let mut files = worker_files(self.exe)?;
-        if let Some(folder) = self.folder {
+        let is_dll = |p: &Path| p.extension().is_some_and(|e| e.eq_ignore_ascii_case("dll"));
+        for (folder, all) in [(self.folder, true), (self.libraries, false)] {
+            let Some(folder) = folder else { continue };
             for entry in std::fs::read_dir(folder)? {
                 let path = entry?.path();
-                if path.is_file() && !files.contains(&path) {
+                if path.is_file() && (all || is_dll(&path)) && !files.contains(&path) {
                     files.push(path);
                 }
             }

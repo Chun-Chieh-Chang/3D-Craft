@@ -23,7 +23,7 @@
 use std::collections::HashMap;
 use std::ffi::OsString;
 use std::io;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, TryLockError};
 use std::thread;
@@ -206,6 +206,8 @@ pub struct EngineProgram {
     pub node: PathBuf,
     /// Holds [`EngineProgram::ENTRY`] and all it opens; the sandbox lets it read these files.
     pub folder: PathBuf,
+    /// Where OCCT's DLLs are.
+    pub libraries: PathBuf,
 }
 
 impl EngineProgram {
@@ -215,17 +217,38 @@ impl EngineProgram {
     pub fn in_folder(folder: PathBuf) -> Self {
         Self {
             node: folder.join("node.exe"),
+            libraries: folder.clone(),
             folder,
         }
     }
 
+    /// The engine as the desktop app has it in `app`, sharing the `node.exe` of the MCP server and
+    /// the DLLs of `craft-worker`. An error names the first file that is missing.
+    pub fn in_app(app: &Path) -> io::Result<Self> {
+        let engine = Self {
+            node: app.join("mcp").join("node.exe"),
+            folder: app.join("engine"),
+            libraries: app.to_path_buf(),
+        };
+        let binding = engine.folder.join("occt_napi.node");
+        let entry = engine.folder.join(Self::ENTRY);
+        for file in [&engine.node, &entry, &binding, &app.join("TKernel.dll")] {
+            if !file.is_file() {
+                let message = format!("{} is missing", file.display());
+                return Err(io::Error::new(io::ErrorKind::NotFound, message));
+            }
+        }
+        Ok(engine)
+    }
+
     /// Node looks at every folder above a file to resolve links, which the sandbox refuses ("EPERM
     /// lstat 'D:\\'"); the first two options leave that out, for the entry and for what it loads.
-    fn args(&self) -> [OsString; 3] {
+    fn args(&self) -> [OsString; 4] {
         [
             "--preserve-symlinks-main".into(),
             "--preserve-symlinks".into(),
             self.folder.join(Self::ENTRY).into(),
+            self.libraries.clone().into(),
         ]
     }
 }
@@ -789,6 +812,7 @@ impl Shared {
                     exe: &engine.node,
                     args: &engine.args(),
                     folder: Some(&engine.folder),
+                    libraries: Some(&engine.libraries),
                 },
                 ENGINE_MEMORY_LIMIT,
             )?,

@@ -134,6 +134,13 @@ jobs:
           $process.StandardInput.Close()
           if (-not $process.WaitForExit(15000)) { $process.Kill(); throw 'craft-worker did not exit on empty stdin' }
           if ($process.ExitCode -ne 0) { throw "craft-worker exited with code $($process.ExitCode): $($process.StandardError.ReadToEnd())" }
+      - name: Verify the installed engine process builds a part
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $env:CRAFT_ENGINE_APP = Join-Path $env:LOCALAPPDATA '3D-Builder'
+          cargo test --manifest-path native/Cargo.toml -p craft-host --test engine_process -- --ignored --exact the_engine_builds_a_part_in_the_container
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - name: Accept the installed MCP sidecar end to end
         shell: pwsh
         run: |
@@ -160,7 +167,7 @@ jobs:
           if (-not $uninstaller) { throw "No uninstaller found in $installDir" }
           $process = Start-Process -FilePath $uninstaller.FullName -ArgumentList '/S' -WindowStyle Hidden -Wait -PassThru
           if ($process.ExitCode -ne 0) { throw "Uninstaller exit code: $($process.ExitCode)" }
-          foreach ($left in @('3d-craft-mcp.exe', 'craft-worker.exe', 'mcp/node.exe', 'mcp/dist/server.mjs')) {
+          foreach ($left in @('3d-craft-mcp.exe', 'craft-worker.exe', 'mcp/node.exe', 'mcp/dist/server.mjs', 'engine/engine.mjs')) {
             if (Test-Path -LiteralPath (Join-Path $installDir $left)) { throw "The uninstall left $left behind" }
           }
       - uses: actions/upload-artifact@v4

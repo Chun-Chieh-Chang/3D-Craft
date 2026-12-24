@@ -8,8 +8,9 @@
     "dev": "tauri dev",
     "stage-mcp": "node scripts/stage-mcp.mjs",
     "stage-native": "node scripts/stage-native.mjs",
-    "dev:before": "node scripts/stage-native.mjs --dev && npm run dev -w @3db/web",
-    "prepare-bundle": "npm run build -w @3db/web && node scripts/stage-mcp.mjs && node scripts/stage-native.mjs",
+    "stage-engine": "node scripts/stage-engine.mjs",
+    "dev:before": "node scripts/stage-native.mjs --dev && node scripts/stage-engine.mjs && npm run dev -w @3db/web",
+    "prepare-bundle": "npm run build -w @3db/web && node scripts/stage-mcp.mjs && node scripts/stage-native.mjs && node scripts/stage-engine.mjs",
     "build": "tauri build"
   },
   "devDependencies": {

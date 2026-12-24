@@ -24,6 +24,10 @@ fn repository() -> PathBuf {
 }
 
 fn engine() -> EngineProgram {
+    // the desktop app in a folder of its own, installed or built, in place of the staged engine
+    if let Some(app) = std::env::var_os("CRAFT_ENGINE_APP") {
+        return EngineProgram::in_app(&PathBuf::from(app)).expect("the engine of the app");
+    }
     let folder = repository().join(r"native\target\engine");
     let program = EngineProgram::in_folder(folder);
     assert!(
@@ -41,6 +45,10 @@ fn supervisor(limit: u64) -> Supervisor {
         .ancestors()
         .map(|d| d.join("craft-worker.exe"))
         .find(|p| p.is_file())
+        .or_else(|| {
+            let app = std::env::var_os("CRAFT_ENGINE_APP")?;
+            Some(PathBuf::from(app).join("craft-worker.exe"))
+        })
         .expect("cargo build -p craft-worker first");
     Supervisor::with_engine(worker, engine(), limit).expect("supervisor")
 }

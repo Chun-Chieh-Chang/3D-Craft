@@ -67,6 +67,9 @@ pub struct Opened {
 #[tauri::command]
 pub async fn craft_shared_open(window: tauri::WebviewWindow, state: tauri::State<'_, CraftState>) -> Result<Opened, String> {
     use tauri::Manager;
+    if state.engine {
+        return Err("the engine process takes its calls over a pipe".into()); // ADR 1008 §6
+    }
     let supervisor = state.supervisor.clone();
     let epoch = NEXT_EPOCH.fetch_add(1, Ordering::SeqCst);
     let (send, receive) = std::sync::mpsc::channel();
