@@ -17,7 +17,9 @@ import { dirname, join } from 'node:path';
 const here = dirname(fileURLToPath(import.meta.url));
 const root = join(here, '../..');
 const INC = join(root, 'native/.deps/occt-8.0.1/include/opencascade');
-const usage = JSON.parse(readFileSync(process.argv[2] ?? join(here, 'oc-usage.json'), 'utf8'));
+const usageFile = JSON.parse(readFileSync(process.argv[2] ?? join(here, 'oc-usage.json'), 'utf8'));
+// a recording (key → count), or the kept list (tests/native-parity/occt-members.json)
+const usage = usageFile.members ? Object.fromEntries(usageFile.members.map((k) => [k, 1])) : usageFile;
 const ref = JSON.parse(readFileSync(join(root, 'node_modules/libcascade/dist/api-reference.json'), 'utf8'));
 
 // ---------------------------------------------------------------- libcascade's class list
@@ -259,9 +261,9 @@ for (const w of want.values()) {
   // handle out-parameters (occ::handle<T>&) are stripped from the call and returned (rbv.py shouldStripParam)
   const isOut = (p) => classify(p.type).cat === 'out';
   const isHout = (p) => classify(p.type).cat === 'hout';
+  const pick = (decls, via) => {
   const usable = decls.filter((d) => !d.params.some((p) => /&&|initializer_list|char16_t/.test(p.type)) && !/^\s*template\b/.test(d.text));
   const kept = (d) => d.params.filter((p) => !isHout(p));
-  const cands = [];
   for (const d of usable) {
     const ks = kept(d), n = ks.length;
     let min = n;
@@ -272,8 +274,13 @@ for (const w of want.values()) {
       while (min > 0 && ks[min - 1].hasDefault && !/\*\s*$/.test(ks[min - 1].type)) min--;
     }
     if (w.argc < min || w.argc > n) continue;
-    cands.push({ ...d, ins: ks.slice(0, w.argc), outs: d.params.filter((p) => isOut(p) || isHout(p)) });
+    cands.push({ ...d, via, ins: ks.slice(0, w.argc), outs: d.params.filter((p) => isOut(p) || isHout(p)) });
   }
+  };
+  const cands = [];
+  pick(decls);
+  // libcascade also offers a base class's overload of the same name with another argument count, which C++ hides: called by its qualified name
+  if (w.kind === 'inst') for (const a of headerAncestors(w.cls)) { if (cands.length) break; pick(declarations(a, w.name).filter((d) => !d.isStatic), a); }
   if (!cands.length) { problems.push(`no declaration: ${w.kind} ${w.cls}.${w.name}/${w.argc} (found ${decls.length}: ${decls.map((d) => d.text).join(' | ')})`); continue; }
   // where a char and a const char* overload both take a string, the string one comes first (it is the one a call means)
   const hasChar = (c) => c.ins.some((p) => classify(p.type).cpp === 'char');
@@ -383,6 +390,8 @@ function retKind(ret, g) {
     if (OVERRIDES.structs[t]) { hand.add(`struct:${t}`); return { cat: 'struct', fields: OVERRIDES.structs[t] }; }
   }
   const k = classify(t);
+  // a char comes back as its code, though it goes in as a one-character string (measured on libcascade 3.0.2)
+  if (k.cat === 'string' && k.cpp === 'char') return { cat: 'int' };
   // a primitive returned by non-const reference (int& FixWireMode()): libcascade returns its value
   if (k.cat === 'out') return { cat: k.prim === 'double' ? 'float' : k.prim === 'bool' ? 'bool' : 'int' };
   return k;
@@ -552,7 +561,7 @@ function leafCall1(g, c) {
   const self = isTransient(g.cls)
     ? `occ::handle<${cppOf(g.cls)}> me = occ::handle<${cppOf(g.cls)}>::DownCast(rt::holder(env, self)->h); if (me.IsNull()) return rt::throwType(env, "${g.cls}");`
     : `${cpp}* me = as_${cname(g.cls)}(rt::holder(env, self)); if (!me) return rt::throwType(env, "${g.cls}");`;
-  return `${self} ${pre.join(' ')} ${result(r, `me->${g.name}(${args.join(', ')})`, c.outs)}`;
+  return `${self} ${pre.join(' ')} ${result(r, `me->${c.via ? `${c.via}::` : ''}${g.name}(${args.join(', ')})`, c.outs)}`;
 }
 function emitTree(g, t, depth = 1) {
   const ind = '  '.repeat(depth);

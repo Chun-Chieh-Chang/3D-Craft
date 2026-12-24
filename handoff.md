@@ -28,7 +28,7 @@
 
 ### 接著做（依序；第 1、2 項不必等上面的決定）
 
-1. **補齊綁定**：比對 `packages/kernel` 原始碼用到的全部 OCCT 成員與綁定清單，補齊並以守門測試鎖住；產生器移出 `scratch/`。
+1. **綁定納入正式建置**：成員已補齊並有守門測試（2026-12-24，ADR 1006 §11）；剩下把產生器移出 `scratch/`，在 CI 建置綁定。kernel 新用成員而守門轉紅時：`node scripts/occt-members.mjs --write`，再跑 `setup.mjs`。
 2. **引擎行程**：在沙箱內跑 Node、TS 引擎與綁定，接上 `EngineTransport` 與監理器。做完這兩項再估 M3 工期。
 3. **崩潰與重開**：4 個測試檔會讓原生行程崩潰，其中 `BRepOffsetAPI_MakeOffset.Perform` 只有原生會；量重開後恢復文件的時間。
 4. **記憶體**：定義原生的指標與高水位條件（對應 174 項 WASM 堆積斷言），以及原生版的崩潰測試。
@@ -50,7 +50,7 @@
 ### 重跑探針／換電腦
 
 1. 需要 Windows、Node 22（量測用 22.22.2）、Rust、Visual Studio Build Tools（C++）。`npm ci`、`npm run setup:hooks`、`node scripts/setup-native-deps.mjs`，再跑 `npm run prepush`。
-2. `node scratch/route-speed/setup.mjs` 產生綁定並建置。`scratch/q12/addon/build.cmd` 寫死 VS 18 Build Tools 的路徑。產品用到而測試沒走到的成員，寫在 `scratch/route-speed/oc-usage-extra.json`。
+2. `node scratch/route-speed/setup.mjs` 產生綁定並建置。`scratch/q12/addon/build.cmd` 寫死 VS 18 Build Tools 的路徑。綁定的成員清單是 `tests/native-parity/occt-members.json`。
 3. 視圖分工：`node scratch/route-speed/pool.mjs <native|wasm> <輸出.json> [零件,零件]`，列表用 `pool-tab.mjs`。改了 `pool.ts` 或 `native-oc.ts` 要重跑第 2 步。
 4. `bench:agent` 重播：`node scratch/route-speed/build-server.mjs`，再 `node scratch/route-speed/replay.mjs <wasm|native> <輸出.json> <嘗試資料夾>…`，列表用 `replay-tab.mjs`。起始工作區要放在執行資料夾旁的 `_start/<題目>`，`npm run bench:agent` 不會自己留。這次的逐字稿在 `out/agent-bench/`，不在版本庫。
 5. 倍數只能在同一台電腦上比較。`scratch/` 仍被忽略，新增檔案要用 `git add -f`。

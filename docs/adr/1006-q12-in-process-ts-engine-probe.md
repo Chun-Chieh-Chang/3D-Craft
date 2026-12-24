@@ -263,7 +263,7 @@ roadmap §4 M4 第 6 條（裁決 Q12）：M4a 之前以 1 週為上限，探「
 
 ### 9.3 過程中修正的量測問題
 
-- 缺的 `TopoDS_Shape` 無參數建構子由 `scratch/route-speed/oc-usage-extra.json` 補給產生器；產生碼沒有手改。
+- 缺的 `TopoDS_Shape` 無參數建構子由補充清單補給產生器（2026-12-24 起併入 `tests/native-parity/occt-members.json`，見 §11）；產生碼沒有手改。
 - 原生探針原本以真實檔案傳零件，寫與讀各要 6～9 ms，WASM 用的是記憶體檔案。改為記憶體後約 1 ms；不改會低估原生的分工。
 - WASM 前幾次呼叫明顯較慢（139 降到約 90 ms），暖機不足會高估原生的倍數。
 
@@ -293,3 +293,31 @@ roadmap §4 M4 第 6 條（裁決 Q12）：M4a 之前以 1 週為上限，探「
 **裁決（使用者，2026-12-24）**：M3 改驗分工後的倍數（六個零件幾何平均 ≥ 1.8x、每個 ≥ 1.4x），M5 改驗引擎時間（≥ 1.8x）。條文在 roadmap M3、M5；兩項都要在產品路徑上重量，探針的數字不算達標。
 
 量測程式：`scratch/route-speed/build-server.mjs`、`replay.mjs`、`replay-tab.mjs`。
+
+## 11. 綁定補齊：讀原始碼，不只靠測試記錄（2026-12-24）
+
+### 11.1 做法
+
+- `scripts/occt-members.mjs` 剖析 `packages/kernel/src`，用 TypeScript 語言伺服器問出每個成員呼叫宣告在哪個類別，再和清單 `tests/native-parity/occt-members.json` 比對。`--write` 把缺的寫進清單。
+- 清單由原本的測試記錄加上原始碼讀到的組成，取代 `oc-usage-extra.json`；`setup.mjs` 直接讀它。
+- **無型別的呼叫**（205 處，物件是 `any`）：凡是綁定裡有同名、同參數數的類別都要求涵蓋。寧可多綁，不猜。
+- **讀不懂的寫法會列出來**，不默默略過：把類別存成別名、把方法當值傳、解構、動態名稱、展開參數。目前只有 3 處，逐一看過都已涵蓋。
+
+### 11.2 結果
+
+- 原始碼有 3,282 次 OCCT 呼叫，清單缺 **198** 個成員。其中 15 個是原始碼直接以該類別呼叫的（例如 `BRepFilletAPI_MakeFillet.SetParams`、`BRepLib::BuildPCurveForEdgeOnPlane`、`BRepBuilderAPI_Sewing.ModifiedSubShape`），其餘是衍生類別與無型別呼叫的保守涵蓋，不代表每一個都真的會走到。
+- 補齊後為 260 個類別、899 個成員、1,153 個候選多載，`occt_napi.node` 1.13 MB。
+- 產生器修了兩個通則：基底類別同名但參數數不同的多載（C++ 會隱藏，libcascade 有提供）改以限定名稱呼叫；回傳 `char` 給字元碼，與 WASM 實測相同。
+- 例外一個：`TCollection_ExtendedString.Value`，libcascade 自己呼叫也會丟「unbound types」，不列入。
+
+### 11.3 驗證
+
+- **守門測試** `tests/native-parity/occt-members.test.ts`（約 5 秒，隨一般測試在 CI 跑，不需要原生建置）：原始碼多用一個清單沒有的成員就轉紅。測試內附反例，證明各種寫法都抓得到。
+- **兩個引擎對照** `scratch/route-speed/new-members.test.ts`：建好的綁定具備清單的每一個成員；抽 14 組新補的呼叫實際執行，答案完全相同。其餘新成員只確認存在，沒有逐一比對答案。
+- **原生重跑 66 個測試檔**（kernel 全部，加上圓角、倒角、螺牙、疊層拉伸、拔模、空腔）：556 通過、23 失敗、10 略過，13 項因行程崩潰沒跑完。失敗中 22 項是量 WASM 堆積（原生沒有），1 項是 §7 已記的 `loft` 差異；崩潰是 §7 已記的 `exact-round-fuzz-5`。用補齊前的綁定重跑這 18 個檔，失敗與崩潰完全相同，所以沒有新增退步。
+
+### 11.4 限制
+
+- 守門比的是清單，不是建好的 `.node`；清單更新後要重跑 `setup.mjs`。CI 還沒有建置綁定。
+- 只看成員與參數數，不看參數型別；同參數數的多載由產生器全部納入。有 20 個多載因參數類別沒有綁定，走到時會明確丟錯（見 `gen-meta.json` 的 `unbindable`）。
+- 產生器仍在 `scratch/`，移入正式建置是 M3 的後續工作。
