@@ -97,6 +97,9 @@
   - 只做 `transformed` 與外框，不做布林：+0.0。`kernel.distance`（`BRepExtrema_DistShapeShape`）解析面與樣條面：2000 格皆 **+0.0**（樣條 43.6 ms／格）。對照組剖面：+665.1 MiB。
   - 結論：**不接觸也會成長，只要做了布林**。任何逐格、逐步重複的碰撞判定（運動模擬、長距離拖曳）不得以 Common 為主路徑；以外框粗篩加距離為主，Common 只用在需要干涉體積的那一次。距離 0 成長只是「2000 格內看不到」，不得宣稱零洩漏。
 - **補充量測（2026-12-17，運動研究 S3，ADR 0301 §9.3；更正上一則）**：每種情境各自全新 Heap、各 12720 次。`transformed` 兩份 **+190.6 MiB**；同兩形狀 `kernel.distance` **+56.4 MiB**；每次新複本再量距離 **+422.7 MiB**；`located`（只改位置、共用幾何）**+0.0**；每次新位置再量距離 **+56.4 MiB**。**更正**：上一則「`kernel.distance` 2000 格皆 +0.0」是被餘裕吸收的結果。逐格移動零件一律用 `located`，不用 `transformed`；掃描 60 次由 +422.7 降到 +93.3 MiB，對照 Common +1904.2。距離仍成長，不得宣稱零洩漏。
+- **補充量測（2026-12-25，沿螺紋軸向的視圖，ADR 1008 §17）：`delete()` 不會放掉形狀的內容**。以引用計數驗證：`shape.delete()` 之後計數不減，先 `shape.Nullify()` 才會減。導螺桿的隱藏線群組（38735 段）取 40 次：只 `delete()` 為 +665 MiB，先 `Nullify()` 為 +0.0。持有形狀的物件（`BRepAdaptor_Curve`、`TopExp_Explorer`、`HLRBRep_PolyHLRToShape`）刪除後也仍抓著內容。
+  - **硬性約束**：迴圈中產生大量形狀的新程式，一律先 `Nullify()` 再 `delete()`，並重用讀取物件；記憶體測試要附「拿掉 `Nullify()`」的對照。
+  - `Arena.dispose` 目前只呼叫 `delete()`。本節其他洩漏是否同源**尚未驗證**，不得當成已知事實引用。
 - **禁止事項**：不得以放寬門檻的方式把此洩漏「測成綠燈」（§3.3）；不得以 JS handle 計數宣稱「無洩漏」（§3.1）。任何未來的架構性解法（例如 Worker Heap 高水位回收）必須以 `(oc as any).wasmMemory?.buffer?.byteLength` 為唯一驗收指標，並附 `expect(initial).toBeGreaterThan(0)` 防呆。
 
 ### 3.6 CI 失敗不得標為「既有」後跳過（2026-11-13，使用者規則）
