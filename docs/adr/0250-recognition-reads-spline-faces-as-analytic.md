@@ -40,7 +40,7 @@ The user chose on 2026-11-12 to do these general capabilities first, ahead of th
 
 ### In the rebuild check (`reconstruct.ts`)
 
-- When faces were read as simple surfaces, both volumes are integrated with eps 1e-10, so the check compares the bodies and not OCCT's integration rule.
+- When faces were read as simple surfaces, both volumes are integrated with eps 1e-10, so the check compares the bodies and not OCCT's integration rule. (Replaced by ADR 1009: that rule is wrong on spline walls.)
 - **Reading a face so is only a proposal, as a rolling-ball nomination is (ADR 0249).** An attempt refused with faces read so is asked once more with every face as the file has it, which is the behaviour before this ADR. If that is refused too, the first reason is reported. The set of parts accepted contains the set accepted before.
 - Only an attempt that read some face so is asked again. An attempt that read none would repeat the same computation, and refusals are the slow cases: rolling-ball fuzz seed 46 takes 264 s at the previous HEAD against its 300 s limit.
 

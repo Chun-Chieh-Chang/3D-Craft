@@ -8,6 +8,7 @@ import { expect, it } from 'vitest';
 import { PlaneGcsSolver } from '@3db/sketch';
 import { isTrap, Kernel, KernelError, type ShapeId } from '@3db/kernel';
 import { RECOGNIZE_TOLERANCE, RecognizeError } from '@3db/regen';
+import { shuffled } from '../support/shuffle';
 import { recognizeStep } from './recognize-rolling-ball.kit';
 
 const L = (a: number[], b: number[], s: string) => ({ kind: 'line', a, b, source: s });
@@ -86,7 +87,7 @@ export function sample(seed: number): MultiCup {
     const peak = rd(Math.min(height - 3, chord + 4 + 6 * r()));
     return Array.from({ length: n }, (_, i) => [rd(-half + (2 * half * i) / (n - 1)), i === 0 || i === n - 1 ? chord : rd(chord + (peak - chord) * (0.4 + 0.6 * r()))]);
   };
-  const quarters = [0, 90, 180, 270].sort(() => r() - 0.5).slice(0, 2 + Math.floor(r() * 3));
+  const quarters = shuffled([0, 90, 180, 270], r).slice(0, 2 + Math.floor(r() * 3));
   const windows: Window[] = quarters.map((at) => {
     const chord = rd(wall + 1 + 2 * r());
     if (r() < 0.5) {
