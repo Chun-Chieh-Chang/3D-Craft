@@ -170,7 +170,7 @@ roadmap §4 M4 第 6 條（裁決 Q12）：M4a 之前以 1 週為上限，探「
 2. **WASM 陷阱語意（6 項，`crash-real-trap.test.ts`）**：
    - 測的是「WASM `RuntimeError` 會被認出並換模組」（ADR 0242）。原生沒有 WASM 陷阱，這一套不適用。
 3. **與原生無關（3 項）**：
-   - `recognize-multi-window-fuzz-1` 種子 18（1.68e-6 > 1e-6）、`-fuzz-2` 種子 78（3.98e-6）、`recognize-shared-blend-rebuild` 種子 88（no part）。
+   - `recognize-multi-window-fuzz-1` 種子 18（1.68e-6 > 1e-6）、`-fuzz-2` 種子 78（3.98e-6）、`recognize-shared-blend-rebuild` 種子 88（no part）。（根因與修正：ADR 1009。）
    - 在純 WASM（不加記錄器）上以同樣數值失敗，是目前本機 `main` 的狀態。依 AGENTS.md §3.6 另案處理，不在本探針內。
 4. **原生與 WASM 行為不同（1 項）**：
    - `loft.test.ts`「兩個截面在同一處」：WASM 做出無效實體並回報「不是有效的實體」，原生的 `BRepOffsetAPI_ThruSections` 直接回報失敗。

@@ -7,7 +7,7 @@
 | 項目 | 程式來源值 |
 |---|---|
 | 零件／組合件／工程圖 Schema | 98／9／51 |
-| ADR 文件 | 312 |
+| ADR 文件 | 313 |
 | 瀏覽器檔案／可執行腳本／呼叫 | 249／244／306 |
 | 實機清單項目 | 101 |
 | 本地 wiki/ | 不存在；未假定另有遠端 wiki |
@@ -691,6 +691,7 @@ Cargo.lock：423個package條目（含本專案）；`native/Cargo.lock`：51個
 - [ADR 1006：Q12 探針——同行程 TS 引擎＋原生 OCCT（兩種做法都量）](<adr/1006-q12-in-process-ts-engine-probe.md>)
 - [ADR 1007：桌面版的命令權限與內容安全政策（CSP）](<adr/1007-desktop-command-acl-and-csp.md>)
 - [ADR 1008：引擎行程（沙箱內的 Node、TS 引擎與原生綁定）](<adr/1008-engine-process.md>)
+- [ADR 1009：辨識的體積比對只用一種積分；測試的隨機順序不靠排序](<adr/1009-recognition-volume-rule-and-fixed-shuffle.md>)
 
 ### 架構路線圖
 

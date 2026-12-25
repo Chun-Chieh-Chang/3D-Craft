@@ -24,6 +24,13 @@ const CHECKS = [
     include: [/src\/.*kernel/i, /src\/.*engine/i],
     pattern: /if\s*\([^)]*options\.[a-zA-Z0-9_]+\s*&&/g,
     remedy: '引入參數必須具備預設值 (如 options.param ?? true)，或在全庫呼叫端接線',
+  },
+  {
+    name: '禁止用排序洗牌 (No Shuffle By Sort)',
+    description: '比較函式不看兩個值，順序就取決於執行環境的排序步驟：同一個種子在 Node 22 與 Node 26 做出不同零件（ADR 1009）',
+    include: [/^(apps|packages|tests)\//],
+    pattern: /\.(sort|toSorted)\(\s*\(\s*\)\s*=>/g,
+    remedy: '測試用 tests/support/shuffle.ts 的 shuffled(items, next)',
   }
 ];
 
