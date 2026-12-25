@@ -4757,6 +4757,23 @@ export class Kernel {
   }
 
   /**
+   * The volume alone by span-wise Gauss-Kronrod to 1e-9, for comparing two solids to 1e-6 whatever surfaces they have (ADR 1009). Measured on pairs of
+   * the same solid from every kind of part recognition reads, at most 3e-7 apart; `massProps` is up to 8.4e-6 apart on crossing holes and its `eps`
+   * rule at 1e-10 up to 3.6e-4 on spline walls. What does not converge has `massProps`' volume.
+   */
+  volume(id: ShapeId): number {
+    const arena = new Arena();
+    try {
+      const p = arena.own(new this.oc.GProp_GProps());
+      this.oc.BRepGProp.VolumePropertiesGK(this.get(id), p, 1e-9, false, true, false, false, false);
+      const v = p.Mass();
+      return Number.isFinite(v) ? v : this.massProps(id).volume;
+    } finally {
+      arena.dispose();
+    }
+  }
+
+  /**
    * The figures of `massProps` with the centre and inertia integrated (ADR 0241): 1e-3 mm and 1.5e-4 of the truth at worst on a sketch's closed-spline extrusions (ADR 0244), at any distance from the origin, seconds on a real
    * part with spline faces. Planes and quadrics have their right figures already, and get them unchanged. The area is still the fixed rule's.
    */

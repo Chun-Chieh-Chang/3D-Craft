@@ -727,11 +727,9 @@ export function reconstructImported(kernel: Kernel, regen: Regenerator, doc: Par
         const report = approximateReport(kernel, whole, after.body.shape, rec, approx, { features: { ...b.counts }, faces: [facesBefore, after.body.topology.faces.length] });
         return { doc: next, commands, report };
       }
-      // a body some of whose spline faces were read as simple surfaces (C4) is rebuilt with those surfaces themselves, and OCCT's usual volume of the
-      // spline original is then the coarser figure (measured: a disc of B-spline faces 1.97e-6 off its true volume, 1.0e-8 integrated to 1e-10): both
-      // volumes are integrated that finely, so the check compares the bodies and not the rule
-      const fine = rounds.substituted ? { eps: 1e-10 } : {};
-      const m0 = kernel.massProps(whole, fine);
+      // one volume rule for every part (ADR 1009): the usual one is off by more than the tolerance on crossing holes and on discs of spline faces, and the
+      // adaptive one at 1e-10 on spline walls, each refusing the same solid
+      const volume0 = kernel.volume(whole);
       const area0 = kernel.surfaceArea(whole);
       // a file whose faces meet only to a tolerance past 1e-7: a solid whose faces really meet may differ from it by that much, face by face (ADR 0249,
       // the user's ruling of 2026-11-11); a file joined to working precision has no allowance and is held to RECOGNIZE_TOLERANCE as before
@@ -739,8 +737,7 @@ export function reconstructImported(kernel: Kernel, regen: Regenerator, doc: Par
       const allow = own.count > 0 ? own : null;
       const compare = (body: NonNullable<RebuildResult['body']>): ReconstructReport => {
         budget.check();
-        let m1 = kernel.massProps(body.shape, fine);
-        let volumeError = Math.abs(m1.volume - m0.volume) / m0.volume;
+        const volumeError = Math.abs(kernel.volume(body.shape) - volume0) / volume0;
         // the area to a set precision: the fixed rule is off by more than the tolerance on faces with many B-spline holes (C1)
         const areaError = Math.abs(kernel.surfaceArea(body.shape) - area0) / area0;
         // the volume between the two, as each boundary's distance to the other integrated over it, the larger way (ADR 0248): a boolean of two near-equal
@@ -749,16 +746,11 @@ export function reconstructImported(kernel: Kernel, regen: Regenerator, doc: Par
         budget.check();
         const ab = kernel.surfaceDeviation(whole, body.shape, undefined, allow ? { a: allow.faces } : undefined);
         const ba = kernel.surfaceDeviation(body.shape, whole, undefined, allow ? { b: allow.faces } : undefined);
-        const difference = Math.max(ab.excess, ba.excess) / m0.volume;
-        if (!rounds.substituted && volumeError > RECOGNIZE_TOLERANCE + (allow ? allow.volume / m0.volume : 0) && areaError <= RECOGNIZE_TOLERANCE + (allow ? allow.area / area0 : 0) && difference <= RECOGNIZE_TOLERANCE) {
-          const m0Fine = kernel.massProps(whole, { eps: 1e-10 });
-          m1 = kernel.massProps(body.shape, { eps: 1e-10 });
-          volumeError = Math.abs(m1.volume - m0Fine.volume) / m0Fine.volume;
-        }
+        const difference = Math.max(ab.excess, ba.excess) / volume0;
         const fileTolerance = allow
-          ? { faces: allow.count, max: allow.max, volume: allow.volume / m0.volume, area: allow.area / area0, difference: Math.max(ab.integral, ba.integral) / m0.volume }
+          ? { faces: allow.count, max: allow.max, volume: allow.volume / volume0, area: allow.area / area0, difference: Math.max(ab.integral, ba.integral) / volume0 }
           : undefined;
-        return { features: { ...b.counts }, faces: [facesBefore, body.topology.faces.length], volume: m0.volume, volumeError, areaError, difference, ...(fileTolerance ? { fileTolerance } : {}) };
+        return { features: { ...b.counts }, faces: [facesBefore, body.topology.faces.length], volume: volume0, volumeError, areaError, difference, ...(fileTolerance ? { fileTolerance } : {}) };
       };
       const matches = (r: ReconstructReport) =>
         r.volumeError <= RECOGNIZE_TOLERANCE + (r.fileTolerance?.volume ?? 0) &&

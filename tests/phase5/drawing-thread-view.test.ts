@@ -6,6 +6,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { projectionEntities } from '@3db/drawing';
 import { Kernel, type Frame, type ProjectedView, type Region, type ShapeId, type ViewDirection } from '@3db/kernel';
 import { alongThread, joinPieces, ontoEdges, type SeenEdge, type SheetEdge } from '../../packages/kernel/src/threadView';
+import { shuffled } from '../support/shuffle';
 
 function random(seed: number): () => number {
   let a = seed >>> 0;
@@ -71,8 +72,7 @@ describe('lines from pieces', () => {
     for (let c = 0; c < 200; c++) {
       const line = arc(1 + next() * 50, next() * 6, 7 + next() * 5, 3 + Math.floor(next() * 60), next() * 100 - 50, next() * 100 - 50);
       const pieces = cut(line).flatMap((p) => (next() < 0.3 ? [p, [p[2]!, p[3]!, p[0]!, p[1]!]] : next() < 0.5 ? [[p[2]!, p[3]!, p[0]!, p[1]!]] : [p]));
-      pieces.sort(() => next() - 0.5);
-      const got = joinPieces(pieces, []);
+      const got = joinPieces(shuffled(pieces, next), []);
       expect(got, `case ${c}`).toHaveLength(1);
       expect(got[0]).toHaveLength(line.length);
       expect(lengthOf(got[0]!)).toBeCloseTo(lengthOf(line), 9);
@@ -99,7 +99,7 @@ describe('lines drawn on their edges', () => {
       const from = next() * 2 * Math.PI;
       const sweep = 0.3 + next() * 5.5;
       const count = 12 + Math.floor(next() * 20);
-      const bits = Array.from({ length: count }, (_, i) => arc(5, from + (sweep * i) / (count + 1), from + (sweep * (i + 2)) / (count + 1), 6)).sort(() => next() - 0.5);
+      const bits = shuffled(Array.from({ length: count }, (_, i) => arc(5, from + (sweep * i) / (count + 1), from + (sweep * (i + 2)) / (count + 1), 6)), next);
       const got = ontoEdges([circle(5)], 0.05)(bits);
       expect(got, `case ${c}: from ${from}, sweep ${sweep}`).toHaveLength(1);
       expect(Math.abs(lengthOf(got[0]!) - 5 * sweep)).toBeLessThan(0.03);

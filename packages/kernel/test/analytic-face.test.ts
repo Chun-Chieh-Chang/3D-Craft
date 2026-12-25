@@ -195,3 +195,20 @@ describe('what it is not', () => {
     kernel.release(spline);
   });
 });
+
+describe('the volume for comparing solids (ADR 1009)', () => {
+  it('is right to 1e-7 on a disc of spline faces, where the usual rule is not to 1e-6', () => {
+    const d = disc(15, 8);
+    const spline = kernel.toBSpline(d);
+    try {
+      const truth = Math.PI * 15 * 15 * 8;
+      const off = (v: number) => Math.abs(v - truth) / truth;
+      expect(off(kernel.massProps(spline).volume), 'the case tells the rules apart').toBeGreaterThan(1e-6);
+      expect(off(kernel.volume(spline))).toBeLessThan(1e-7);
+      expect(off(kernel.volume(d))).toBeLessThan(1e-9);
+    } finally {
+      kernel.release(spline);
+      kernel.release(d);
+    }
+  });
+});

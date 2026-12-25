@@ -97,10 +97,10 @@ export function fuzzFile(from: number, to: number) {
         (exact ? stats.exact : stats.occt)[kind].push(seed);
         return;
       }
-      // rebuilt: never anything but the same solid (the report is the comparison's; the volume is checked again here from the shape made above)
+      // rebuilt: never anything but the same solid (the report is the comparison's; the volume is checked again here from the shape made above, by the report's own rule: ADR 1009)
       expect(r.report.volumeError, what).toBeLessThan(RECOGNIZE_TOLERANCE);
       expect(r.report.difference, what).toBeLessThan(RECOGNIZE_TOLERANCE);
-      expect(Math.abs(r.report.volume - kernel.massProps(shape).volume) / r.report.volume, what).toBeLessThan(1e-12);
+      expect(Math.abs(r.report.volume - kernel.volume(shape)) / r.report.volume, what).toBeLessThan(1e-12);
       const fillets = r.doc.features.filter((f) => f.type === 'fillet');
       expect(fillets.length, what).toBe(1);
       expect(fillets[0]!.type === 'fillet' && fillets[0]!.exact, what).toBe(true);
