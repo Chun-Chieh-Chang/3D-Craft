@@ -20,13 +20,15 @@ export async function loadOcct(options: LoadOptions = {}): Promise<OC> {
 
 /**
  * Lets go of what an object holds, before it is deleted: `delete` alone leaves it all in the heap with this build of OCCT (ADR 1008 §18). A boolean
- * operation (BRepAlgoAPI_*, BOPAlgo_*: whatever has a fuzzy value) is cleared, 13 MiB for each cut of a thread; a shape is made null. What was taken from
- * the object before (the shape an operation made, a face of a shape) holds its own share and stays.
+ * operation (BRepAlgoAPI_*, BOPAlgo_*: whatever has a fuzzy value) is cleared, 13 MiB for each cut of a thread; a shape is made null; a hidden-line removal
+ * (HLRBRep_Algo) has its shapes removed, 44 KiB for each view of a box (§19). What was taken from the object before (the shape an operation made, a face of a
+ * shape) holds its own share and stays.
  */
 export function letGo(obj: object): void {
-  const o = obj as { FuzzyValue?: unknown; Clear?: () => void; ShapeType?: unknown; Nullify?: () => void };
+  const o = obj as { FuzzyValue?: unknown; Clear?: () => void; ShapeType?: unknown; Nullify?: () => void; Hide?: unknown; NbShapes?: () => number; Remove?: (i: number) => void };
   if (typeof o.FuzzyValue === 'function' && typeof o.Clear === 'function') o.Clear();
   else if (typeof o.ShapeType === 'function' && typeof o.Nullify === 'function') o.Nullify();
+  else if (typeof o.Hide === 'function' && typeof o.NbShapes === 'function' && typeof o.Remove === 'function') for (let i = o.NbShapes(); i > 0; i--) o.Remove(i);
 }
 
 /** Owns temporary WASM objects and deletes them together (embind objects are not garbage collected). */

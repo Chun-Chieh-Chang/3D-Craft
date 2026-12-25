@@ -105,7 +105,12 @@
 - **補充量測（2026-12-17，運動研究 S3，ADR 0301 §9.3；更正上一則）**：每種情境各自全新 Heap、各 12720 次。`transformed` 兩份 **+190.6 MiB**；同兩形狀 `kernel.distance` **+56.4 MiB**；每次新複本再量距離 **+422.7 MiB**；`located`（只改位置、共用幾何）**+0.0**；每次新位置再量距離 **+56.4 MiB**。**更正**：上一則「`kernel.distance` 2000 格皆 +0.0」是被餘裕吸收的結果。逐格移動零件一律用 `located`，不用 `transformed`；掃描 60 次由 +422.7 降到 +93.3 MiB，對照 Common +1904.2。距離仍成長，不得宣稱零洩漏。
 - **補充量測（2026-12-25，沿螺紋軸向的視圖，ADR 1008 §17）：`delete()` 不會放掉形狀的內容**。以引用計數驗證：`shape.delete()` 之後計數不減，先 `shape.Nullify()` 才會減。導螺桿的隱藏線群組（38735 段）取 40 次：只 `delete()` 為 +665 MiB，先 `Nullify()` 為 +0.0。持有形狀的物件（`BRepAdaptor_Curve`、`TopExp_Explorer`、`HLRBRep_PolyHLRToShape`）刪除後也仍抓著內容。
   - **硬性約束**：迴圈中產生大量形狀的新程式，一律先 `Nullify()` 再 `delete()`，並重用讀取物件；記憶體測試要附「拿掉 `Nullify()`」的對照。
-  - `Arena.dispose` 已改為先放手再刪除（見本節最前面的更正）。距離、隱藏線與樣條拔模的成長是否同源**尚未驗證**，不得當成已知事實引用。
+  - `Arena.dispose` 已改為先放手再刪除（見本節最前面的更正）。距離、隱藏線與樣條拔模的成長是同一類問題，已於同日修正（見下一則）。
+- **補充量測（2026-12-25，距離、隱藏線、樣條拔模，ADR 1008 §19）**：視圖 600 次 +533 → +0，樣條拔模 60 次 +191 → +0，距離降到與空轉相同。上面各則中這三種運算的數字都是修正前的量測。
+  - **硬性約束**：
+    1. 沿曲線取點用 `Kernel.along`，量距離用 `Kernel.apart`，不要新建 `GCPnts_TangentialDeflection`、`BRepExtrema_DistShapeShape`：它們刪除後仍留著內容，也沒有清空方法。`apart` 的結果要在下一次呼叫前讀完，也不要刪除它。
+    2. `Clear()` 有執行，不代表內容放掉了。`BOPAlgo_MakerVolume` 清空後還要對空的輸入再 `Perform` 一次。要以量測確認，不看方法名稱。
+    3. 呼叫 OCCT 的多載方法時，先確認引數個數會對到哪一個多載。`GCPnts_TangentialDeflection.Initialize` 只能給滿八個。
 - **禁止事項**：不得以放寬門檻的方式把此洩漏「測成綠燈」（§3.3）；不得以 JS handle 計數宣稱「無洩漏」（§3.1）。任何未來的架構性解法（例如 Worker Heap 高水位回收）必須以 `(oc as any).wasmMemory?.buffer?.byteLength` 為唯一驗收指標，並附 `expect(initial).toBeGreaterThan(0)` 防呆。
 
 ### 3.6 CI 失敗不得標為「既有」後跳過（2026-11-13，使用者規則）
