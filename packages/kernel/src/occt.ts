@@ -18,6 +18,17 @@ export async function loadOcct(options: LoadOptions = {}): Promise<OC> {
   });
 }
 
+/**
+ * Lets go of what an object holds, before it is deleted: `delete` alone leaves it all in the heap with this build of OCCT (ADR 1008 §18). A boolean
+ * operation (BRepAlgoAPI_*, BOPAlgo_*: whatever has a fuzzy value) is cleared, 13 MiB for each cut of a thread; a shape is made null. What was taken from
+ * the object before (the shape an operation made, a face of a shape) holds its own share and stays.
+ */
+export function letGo(obj: object): void {
+  const o = obj as { FuzzyValue?: unknown; Clear?: () => void; ShapeType?: unknown; Nullify?: () => void };
+  if (typeof o.FuzzyValue === 'function' && typeof o.Clear === 'function') o.Clear();
+  else if (typeof o.ShapeType === 'function' && typeof o.Nullify === 'function') o.Nullify();
+}
+
 /** Owns temporary WASM objects and deletes them together (embind objects are not garbage collected). */
 export class Arena {
   private items: { delete(): void }[] = [];
@@ -29,6 +40,12 @@ export class Arena {
 
   dispose(): void {
     for (let i = this.items.length - 1; i >= 0; i--) {
+      try {
+        letGo(this.items[i]!);
+      } catch (e) {
+        rethrowTrap(e);
+        // already deleted, which `delete` says too
+      }
       try {
         this.items[i]!.delete();
       } catch (e) {

@@ -1,7 +1,7 @@
 /**
  * The heap of motion studies with collisions (ADR 0301 §3.5, AGENTS §3.5): the sweep measures distances (BRepExtrema), no boolean. Its growth is
- * printed, read the one true way, beside a control that does what the ADR turned down (a Common of the moving pair at every frame) on a kernel of its
- * own. Only the control is asserted to grow: that shows the measurement sees growth when there is some. The sweep's growth is not asserted to be 0
+ * printed, read the one true way, beside a control on a kernel of its own: a boolean of the moving pair at every frame, deleted without being cleared (what
+ * the ADR turned down; the kernel's own booleans are cleared since ADR 1008 §18 and grow nothing here). Only the control is asserted to grow: that shows the measurement sees growth when there is some. The sweep's growth is not asserted to be 0
  * (AGENTS §3.5: 0 over a few thousand frames is only "not seen yet"). Shapes the sweep makes are released: `liveShapes` is back where it was.
  */
 import { describe, expect, it } from 'vitest';
@@ -10,6 +10,7 @@ import { PlaneGcsSolver } from '@3db/sketch';
 import { Kernel, type ShapeId } from '@3db/kernel';
 import { motionComponentsOf } from '@3db/assembly';
 import { Regenerator, sweepAssemblyCollisions, sweepAssemblyMotion, type MatePart } from '@3db/regen';
+import { cutsNotCleared } from '../support/heapControl';
 import { build, circle, extrude, front, rectangle, sketch } from '../phase1/builders';
 
 const docs: Record<string, PartDoc> = {
@@ -51,7 +52,7 @@ const RUNS = 12;
 const MiB = 1024 * 1024;
 
 describe('the heap of motion studies with collisions (ADR 0301 S3)', () => {
-  it(`${RUNS} sweeps with the distance check, beside a Common of the pair at the same frames on a kernel of its own`, async () => {
+  it(`${RUNS} sweeps with the distance check, beside a boolean of the pair, not cleared, at the same frames on a kernel of its own`, async () => {
     const doc = assembly();
     const trees: Record<string, SourceTree> = { plate: { kind: 'part', key: 'plate' }, pin: { kind: 'part', key: 'pin' } };
 
@@ -73,25 +74,24 @@ describe('the heap of motion studies with collisions (ADR 0301 S3)', () => {
     const grown = (a.heap() - initial) / MiB;
     expect(a.kernel.liveShapes).toBe(live);
 
-    // the control: the same frames, each a Common of the plate and the pin where the sweep had them
+    // the control: the same frames, each a cut of the plate by the pin where the sweep had them, not cleared
     const b = await fresh();
     const one = sweepAssemblyCollisions(a.kernel, doc, (c) => a.parts[c] ?? null, 'motion1', components, (k) => a.shapes[k] ?? null);
     const before = b.heap();
     expect(before).toBeGreaterThan(0);
-    let commons = 0;
+    let cuts = 0;
     for (let i = 0; i < RUNS; i++) {
       for (const f of one.frames) {
         const pin = b.kernel.transformed(b.shapes.pin!, placementRows(f.poses.get('pin')!, false));
         const plate = b.kernel.transformed(b.shapes.plate!, placementRows(f.poses.get('plate')!, false));
-        const c = b.kernel.common(plate, pin, 1e-3);
-        if (c.shape !== null) b.kernel.release(c.shape);
+        cutsNotCleared(b.kernel, plate, pin, 1);
         b.kernel.release(pin);
         b.kernel.release(plate);
-        commons++;
+        cuts++;
       }
     }
     const control = (b.heap() - before) / MiB;
-    console.log(`motion collision heap: ${RUNS} sweeps, ${frames} frames, ${measured} distances: ${(initial / MiB).toFixed(1)} → ${(a.heap() / MiB).toFixed(1)} MiB (+${grown.toFixed(1)}); control ${commons} Commons: ${(before / MiB).toFixed(1)} → ${(b.heap() / MiB).toFixed(1)} MiB (+${control.toFixed(1)})`);
+    console.log(`motion collision heap: ${RUNS} sweeps, ${frames} frames, ${measured} distances: ${(initial / MiB).toFixed(1)} → ${(a.heap() / MiB).toFixed(1)} MiB (+${grown.toFixed(1)}); control ${cuts} cuts not cleared: ${(before / MiB).toFixed(1)} → ${(b.heap() / MiB).toFixed(1)} MiB (+${control.toFixed(1)})`);
     expect(control).toBeGreaterThan(0);
   }, 600_000);
 });

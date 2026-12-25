@@ -1,11 +1,12 @@
 /**
  * A1b: the heap high-water policy that replaces the geometry worker.
  *
- * The gate must not be a dormant one (AGENTS.md §3.2): it is checked against the heap a *real* threaded part really grows, measured through the one true
+ * The gate must not be a dormant one (AGENTS.md §3.2): it is checked against a heap that has really grown, by cuts of a real thread, measured through the one true
  * path (AGENTS.md §3.1 — `wasmMemory.buffer.byteLength`, never a handle count), with the existence of the metric itself asserted first.
  */
 import { beforeAll, describe, expect, it } from 'vitest';
 import { Kernel, type Frame, type Region, type Segment, type ThreadSpec, type Vec3 } from '@3db/kernel';
+import { cutsNotCleared } from '../../../tests/support/heapControl';
 import { HEAP_GROWTH_LIMIT, heapOf, shouldRestartHeap } from '../src/worker/heap';
 
 let kernel: Kernel;
@@ -55,10 +56,9 @@ describe('the heap high-water policy (A1b)', () => {
     expect(HEAP_GROWTH_LIMIT).toBeGreaterThan(64 * M);
   });
 
-  it('fires on the heap a threaded part really grows, and not before it', () => {
-    // A thread of four starts over six turns: what leaks is the sweep and the boolean that trims it to length, and one this size grows the heap past the
-    // slack it starts with within five builds (measured: +283 MiB). A small single-start thread hides its first ten builds in that slack — measured at
-    // +0.0 MiB after ten and +137.5 after twenty — which is why the figure the policy is decided on is taken from a thread big enough to show it.
+  it('fires on a heap that has really grown, and not before it; rebuilding a threaded part no longer grows it so', () => {
+    // A thread of four starts over six turns. Five builds of it grew the heap by 283 MiB while the boolean that trims it to length was deleted without being
+    // cleared (ADR 1008 §18); they no longer do, so the growth the policy is decided on is made by the same cuts deleted that way.
     const spec: ThreadSpec = { axis: Z_AXIS, pitch: 2, starts: 4, hand: 'right', from: 0, to: 40 };
     const profile = region([[3, 4.5], [4, 4.75], [4, 5.25], [3, 5.5]]);
 
@@ -69,11 +69,16 @@ describe('the heap high-water policy (A1b)', () => {
       const r = kernel.thread(XZ, [profile], spec);
       kernel.release(r.shape);
     }
+    const rebuilt = heapOf(kernel.oc)! - base!;
+    expect(shouldRestartHeap(base! + rebuilt * 8, base)).toBe(false); // forty rebuilds at this rate, what used to cost a restart
+
+    const rod = kernel.revolve(XZ, [region([[0, 0], [3.5, 0], [3.5, 40], [0, 40]], 'r')], Z_AXIS, 2 * Math.PI).shape;
+    cutsNotCleared(kernel, rod, kernel.thread(XZ, [profile], spec).shape, 5);
 
     const grown = heapOf(kernel.oc);
-    expect(grown).toBeGreaterThan(base!); // the leak is real, and this metric is the thing that sees it
-    const delta = grown! - base!;
-    expect(delta).toBeGreaterThan(64 * M); // five of them grew the heap by 283 MiB when measured: nowhere near a rounding error
+    expect(grown).toBeGreaterThan(base! + rebuilt); // the growth is real, and this metric is the thing that sees it
+    const delta = grown! - base! - rebuilt;
+    expect(delta).toBeGreaterThan(64 * M); // nowhere near a rounding error
 
     // the decision, on the figures actually measured: at the baseline the worker is kept, once the leak has grown it is replaced
     expect(shouldRestartHeap(grown, base, Math.floor(delta / 2))).toBe(true);

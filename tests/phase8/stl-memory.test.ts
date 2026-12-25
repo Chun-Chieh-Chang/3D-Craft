@@ -1,8 +1,8 @@
 /**
  * STL import and export (F2.3, F4.1, ADR 0221), memory (AGENTS.md §3.1, §3.5). An imported STL is read by plain TypeScript and never reaches the kernel, so a
  * part rebuilt with it, the file read again each time, must leave the Emscripten heap (its one true path, `wasmMemory.buffer.byteLength`) where it was and make
- * no shape. Each case runs in a kernel of its own (a fresh heap), enough times to pass the heap's slack; a control (a boolean cut, which §3.5 measured to grow
- * the heap) shows that the measure sees growth at all. Export meshes with the kernel: its growth is reported, not asserted to be zero. In a file of its own.
+ * no shape. Each case runs in a kernel of its own (a fresh heap), enough times to pass the heap's slack; a control (cuts deleted without being cleared, which
+ * leave what they used in the heap) shows that the measure sees growth at all. Export meshes with the kernel: its growth is reported, not asserted to be zero. In a file of its own.
  */
 import { describe, expect, it } from 'vitest';
 import { applyCommand, createEmptyPart, type Feature } from '@3db/model';
@@ -10,6 +10,7 @@ import { sha256Hex, writeStl } from '@3db/io';
 import { Kernel, type Frame, type Region, type ShapeId } from '@3db/kernel';
 import { PlaneGcsSolver } from '@3db/sketch';
 import { Regenerator } from '@3db/regen';
+import { cutsNotCleared } from '../support/heapControl';
 
 const MiB = 1024 * 1024;
 const heapOf = (k: Kernel) => (k.oc as unknown as { wasmMemory?: { buffer?: ArrayBuffer } }).wasmMemory?.buffer?.byteLength;
@@ -65,8 +66,7 @@ describe('STL and the heap', () => {
     const exported = await measure(1000, async (k, plate) => (i) => void writeStl([k.mesh(plate)], 'p', { format: i % 2 ? 'ascii' : 'binary' }));
     const control = await measure(1000, async (k, plate) => () => {
       const tool = k.extrude(front, [rect(10, 10, 5, 5)], [0, 0, 30]).shape;
-      const cut = k.boolean('cut', plate, tool);
-      k.release(cut.shape);
+      cutsNotCleared(k, plate, tool, 1);
       k.release(tool);
     });
     console.log(`STL heap growth: 1000 imports of ${triangles} triangles +${imported.toFixed(2)} MiB; 1000 exports +${exported.toFixed(2)} MiB; control 1000 cuts +${control.toFixed(2)} MiB`);

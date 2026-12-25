@@ -22,7 +22,7 @@ import { arcSections, distancesToEdge, rollingBall, sharpCurve } from './roundRe
 import { surfaceDeviation, type Deviation } from './surfaceDeviation';
 import { coaxialRails, stripSurfaces } from './coaxialStrip';
 import { cavityShell, discoverCavitySeals } from './cavity';
-import { Arena, loadOcct, ShapeIndex, type LoadOptions, type OC } from './occt';
+import { Arena, letGo, loadOcct, ShapeIndex, type LoadOptions, type OC } from './occt';
 import {
   KernelError,
   isTrap,
@@ -464,11 +464,11 @@ export class Kernel {
   release(id: ShapeId): void {
     for (const s of this.supports.get(id)?.values() ?? []) s.release();
     this.supports.delete(id);
-    this.shapes.get(id)?.delete();
+    this.drop(this.shapes.get(id));
     this.shapes.delete(id);
     this.meshedTo.delete(id);
     this.madeFrom.delete(id);
-    this.viewMeshes.get(id)?.shape.delete();
+    this.drop(this.viewMeshes.get(id)?.shape);
     this.viewMeshes.delete(id);
   }
 
@@ -1864,17 +1864,9 @@ export class Kernel {
         trsf.SetRotation(axis1, phase + (2 * Math.PI * k) / starts);
         const rename = (o: FaceOrigin): FaceOrigin => (o.rel === 'generated' && o.kind === 'profileEdge' ? { ...o, source: o.source.replace(/@helix:(-?\d+)$/, `@helix${k + 1}:$1`) } : o);
         for (const b of base) {
-          const mk = arena.own(new oc.BRepBuilderAPI_Transform(b.shape, trsf, true, false));
-          const shape = arena.own(mk.Shape());
-          const before = ShapeIndex.of(oc, b.shape, T.FACE, arena);
+          const shape = arena.own(this.movedCopy(b.shape, trsf, arena));
           const after = ShapeIndex.of(oc, shape, T.FACE, arena);
-          const origins: FaceOrigin[][] = after.keys.map(() => []);
-          before.keys.forEach((f, i) => {
-            const image = arena.own(mk.ModifiedShape(f));
-            const j = after.indexOf(image);
-            if (j >= 0) origins[j]!.push(...b.origins[i]!.map(rename));
-          });
-          before.dispose();
+          const origins: FaceOrigin[][] = after.keys.map((_, i) => b.origins[i]!.map(rename)); // the faces keep their order
           after.dispose();
           pieces.push({ shape, origins });
         }
@@ -2059,17 +2051,9 @@ export class Kernel {
         o.rel === 'generated' && o.kind === 'profileEdge'
           ? { ...o, source: straight ? `${o.source}@groove${k}` : o.source.replace(/@helix:(-?\d+)$/, `@knurl${p.tag}${k}:$1`) }
           : o;
-      const mk = arena.own(new oc.BRepBuilderAPI_Transform(base.shape, turn, true, false));
-      const shape = arena.own(mk.Shape());
-      const before = ShapeIndex.of(oc, base.shape, T.FACE, arena);
+      const shape = arena.own(this.movedCopy(base.shape, turn, arena));
       const after = ShapeIndex.of(oc, shape, T.FACE, arena);
-      const origins: FaceOrigin[][] = after.keys.map(() => []);
-      before.keys.forEach((f, i) => {
-        const image = arena.own(mk.ModifiedShape(f));
-        const j = after.indexOf(image);
-        if (j >= 0) origins[j]!.push(...base.origins[i]!.map(rename));
-      });
-      before.dispose();
+      const origins: FaceOrigin[][] = after.keys.map((_, i) => base.origins[i]!.map(rename)); // the faces keep their order
       after.dispose();
       copies.push({ shape, origins });
     }
@@ -2456,11 +2440,52 @@ export class Kernel {
     }
   }
 
+  /** Deletes a shape and lets go of what it holds. */
+  private drop(shape: TopoDS_Shape | undefined): void {
+    if (!shape) return;
+    letGo(shape);
+    shape.delete();
+  }
+
+  /** What `modified` hands to OCCT and uses again: a record that is emptied after each use, a list of messages that stays empty, and an empty shape. */
+  private modifying: { context: InstanceType<OC['ShapeProcess_ShapeContext']>; messages: InstanceType<OC['ShapeExtend_MsgRegistrator']>; nothing: InstanceType<OC['TopoDS_Compound']> } | null = null;
+
+  /**
+   * The shape with `modification` applied: what BRepBuilderAPI_Copy and BRepBuilderAPI_Transform do, with the same modifications and the same answer. Those
+   * two keep the shape they made for good, whatever is deleted (up to 0.4 MiB each time, ADR 1008 §18); here OCCT makes what does the work and frees it itself.
+   */
+  private modified(shape: TopoDS_Shape, modification: InstanceType<OC['BRepTools_Modification']>, arena: Arena): TopoDS_Shape {
+    const oc = this.oc;
+    if (!this.modifying) {
+      const nothing = new oc.TopoDS_Compound();
+      arena.own(new oc.BRep_Builder()).MakeCompound(nothing);
+      this.modifying = { context: new oc.ShapeProcess_ShapeContext(nothing, '', ''), messages: new oc.ShapeExtend_MsgRegistrator(), nothing };
+    }
+    const { context, messages, nothing } = this.modifying;
+    const map = arena.own(new oc.NCollection_DataMap_TopoDS_Shape_TopoDS_Shape_TopTools_ShapeMapHasher());
+    try {
+      return oc.ShapeProcess_OperLibrary.ApplyModifier(shape, context, modification, map, messages, false);
+    } finally {
+      map.Clear(true);
+      context.Init(nothing);
+    }
+  }
+
+  /** A copy of the shape, with its geometry (or sharing it) and without its mesh. */
+  private copied(shape: TopoDS_Shape, arena: Arena, geometry = true): TopoDS_Shape {
+    return this.modified(shape, arena.own(new this.oc.BRepTools_CopyModification(geometry, false)), arena);
+  }
+
+  /** A copy of the shape with its geometry, moved. A turn or a slide keeps its faces, edges and vertices in the order they had. */
+  private movedCopy(shape: TopoDS_Shape, trsf: InstanceType<OC['gp_Trsf']>, arena: Arena): TopoDS_Shape {
+    return this.modified(shape, arena.own(new this.oc.BRepTools_TrsfModification(trsf)), arena);
+  }
+
   /** A copy that shares nothing with the original: two bodies made from one imported file must not share faces. */
   clone(id: ShapeId): ShapeId {
     const arena = new Arena();
     try {
-      return this.put(arena.own(new this.oc.BRepBuilderAPI_Copy(this.get(id), true, false)).Shape());
+      return this.put(this.copied(this.get(id), arena));
     } finally {
       arena.dispose();
     }
@@ -2514,7 +2539,7 @@ export class Kernel {
       } catch (e) {
         throw new KernelError(t('kernel.badMotionWhy', { why: this.errorText(e) }));
       }
-      const moved = this.put(arena.own(new oc.BRepBuilderAPI_Transform(this.get(id), trsf, true, false)).Shape());
+      const moved = this.put(this.movedCopy(this.get(id), trsf, arena));
       this.madeFrom.set(moved, { of: id, m: [...m] });
       return moved;
     } finally {
@@ -6373,8 +6398,8 @@ export class Kernel {
     const fine = Math.min(tolerance, this.meshTolerance(shape, arena));
     let kept = this.viewMeshes.get(id);
     if (!kept || fine < kept.tolerance) {
-      kept?.shape.delete();
-      const copy = arena.own(new oc.BRepBuilderAPI_Copy(shape, false, false)).Shape();
+      this.drop(kept?.shape);
+      const copy = this.copied(shape, arena, false);
       kept = { shape: copy, tolerance: fine };
       this.viewMeshes.set(id, kept);
       arena.own(new oc.BRepMesh_IncrementalMesh(copy, fine, false, 0.1, false));
@@ -7045,8 +7070,7 @@ export class Kernel {
       }
       if (!mk.IsDone()) throw new KernelError(t('surface.offsetFailed', { why: t('surface.notDone') }));
       // copied with its geometry (see offsetFaces)
-      const copier = arena.own(new oc.BRepBuilderAPI_Copy(arena.own(mk.Shape()), true, false));
-      let out = arena.own(copier.Shape());
+      let out = arena.own(this.copied(arena.own(mk.Shape()), arena));
       if (String(out.ShapeType()) === 'TopAbs_SHELL') out = arena.own(arena.own(new oc.BRepBuilderAPI_MakeSolid(oc.TopoDS.Shell(out))).Solid());
       if (!this.valid(out)) throw new KernelError(t('surface.offsetFailed', { why: t('surface.invalid') }));
       const id = this.put(out.Oriented(out.Orientation()));
@@ -7666,7 +7690,7 @@ export class Kernel {
         const a=this.xyz(arena.own(curve.Value(curve.FirstParameter()))),b=this.xyz(arena.own(curve.Value(curve.LastParameter()))),tangent=sub3(b,a);
         if(Math.abs(dot3(tangent,n))>1e-9*Math.hypot(...tangent))throw new KernelError(t('surfaceTools.planarEdge'));
         const v=scale3(cross3(tangent,n),distance/Math.hypot(...tangent)),transform=arena.own(new oc.gp_Trsf());transform.SetTranslation(arena.own(new oc.gp_Vec(...v)));
-        offset=arena.own(arena.own(new oc.BRepBuilderAPI_Transform(edge,transform,true)).Shape());
+        offset=arena.own(this.movedCopy(edge,transform,arena));
       } else if(kind==='circle') {
         const circle=arena.own(curve.Circle()),axis=arena.own(circle.Axis()),direction=this.xyz(arena.own(axis.Direction())),along=dot3(direction,n);
         if(Math.abs(along)<1-1e-9)throw new KernelError(t('surfaceTools.planarEdge'));
@@ -7787,8 +7811,7 @@ export class Kernel {
         const n = frame.normal.map(v=>v/Math.hypot(...frame.normal)) as Vec3;
         const transform = arena.own(new oc.gp_Trsf());
         transform.SetTranslation(arena.own(new oc.gp_Vec(-span*n[0],-span*n[1],-span*n[2])));
-        const moved = arena.own(new oc.BRepBuilderAPI_Transform(wire, transform, true));
-        const start = arena.own(moved.Shape());
+        const start = arena.own(this.movedCopy(wire, transform, arena));
         const prism = arena.own(new oc.BRepPrimAPI_MakePrism(start, arena.own(new oc.gp_Vec(2*span*n[0],2*span*n[1],2*span*n[2])), false, true));
         return arena.own(prism.Shape());
       };

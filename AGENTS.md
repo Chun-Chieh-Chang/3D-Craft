@@ -62,7 +62,13 @@
 ### 3.4 隨機參數壓力測試 (Mandatory Fuzzing Stress Test)
 - 任何參數化核心特徵，必須包含 Fuzzing 隨機測試（至少 100~200 組隨機維度組態），確保極端與退化幾何下 0 崩潰、0 記憶體暴增。
 
-### 3.5 底層布林運算之 B-spline 記憶體洩漏（已知限制，以量測為證）
+### 3.5 OCCT 運算留下的記憶體（以量測為證）
+- **更正（2026-12-25，ADR 1008 §18）：布林的洩漏不在 OCCT 內部，是刪除方式不對。** 布林物件在 `delete()` 前沒有先 `Clear()`，內容就一直留著。改正後：螺紋 30 次 +422.7 → +0，切螺紋 40 次 +532.9 → +0。複製與移動也已改（4000 次 +0）。**以下 2026-12-25 之前的布林、螺牙、壓花、複製與移動數字，都是修正前的量測**，保留作為紀錄，不得再當成現況引用。
+- **硬性約束（刪除方式）**：
+  1. OCCT 物件一律交給 `Arena.own`，由 `letGo` 處理；不經 Arena 而自行刪除時，布林先 `Clear()`、形狀先 `Nullify()`，再 `delete()`。
+  2. 複製與移動用 `Kernel` 的 `copied`／`movedCopy`，不要新增 `BRepBuilderAPI_Copy`／`BRepBuilderAPI_Transform`：它們會抓著結果，且無法清空。
+  3. 要讓測試證明「量得到成長」，用 `tests/support/heapControl.ts`，不要拿產品自己的運算當對照：產品修好之後，對照會跟著失效。
+  4. 「對照組為 0，所以問題在函式庫內部」不成立。下這個結論前，先試過該物件所有的清空方法，並看引用計數。
 - **量測事實（2026-10-11，壓花 C4.9 開發期間隔離量測）**：`BRepAlgoAPI_Common` / `BRepAlgoAPI_Cut` 只要**任一個運算元帶有 B-spline 面**（例如螺旋掃出實體），每次呼叫即永久佔用 Emscripten Heap：
 
   | 隔離實驗（各 100 次，每次獨立 Arena 並 `dispose`） | 每次洩漏 |
@@ -75,7 +81,7 @@
   | **掃出實體 ∩ 方塊（`Common`）** | **2.561 MiB** |
   | 兩顆純解析圓柱互 `Common`（對照組） | **0.000 MiB** |
 
-- **結論**：洩漏位於 OCCT 布林運算對 B-spline 運算元的內部處理，**不在本專案的資源所有權**——所有暫存物件皆經 `arena.own()` 且 `finally { arena.dispose() }` 釋放；對照組（純解析幾何）為 0 即為此結論的直接證據。
+- **結論（已於 2026-12-25 推翻，見本節最前面的更正）**：洩漏位於 OCCT 布林運算對 B-spline 運算元的內部處理，**不在本專案的資源所有權**——所有暫存物件皆經 `arena.own()` 且 `finally { arena.dispose() }` 釋放；對照組（純解析幾何）為 0 即為此結論的直接證據。
 - **影響範圍**：`Kernel.thread` 每次再生洩漏約 10.0 MiB、`Kernel.knurl`（螺旋）約 11.6 MiB；`Kernel.knurl`（直紋，走 `BRepPrimAPI_MakePrism` 且不與掃出體布林）為 0.00 MiB。此為 T-1 起既有之限制（`kernel.ts` 螺牙 `threadProfileTooWide` 註解已記載「融合重疊螺旋體每次消耗 100~250 MB 且永不歸還」）。
 - **現行緩解**：
   1. **產品側**：Worker 記憶體高水位自動重啟（ADR 0126）。`apps/web/src/worker/heap.ts` 以唯一真實路徑讀取堆大小，啟動時取基準；成長超過 `HEAP_GROWTH_LIMIT = 512 MiB` 即由頁面替換 Worker 並重新計算，並通知使用者。決策函式 `shouldRestartHeap` 的門檻以參數提供，使其能在真實量測值上被實質觸發（AGENTS.md §3.2）。
@@ -99,7 +105,7 @@
 - **補充量測（2026-12-17，運動研究 S3，ADR 0301 §9.3；更正上一則）**：每種情境各自全新 Heap、各 12720 次。`transformed` 兩份 **+190.6 MiB**；同兩形狀 `kernel.distance` **+56.4 MiB**；每次新複本再量距離 **+422.7 MiB**；`located`（只改位置、共用幾何）**+0.0**；每次新位置再量距離 **+56.4 MiB**。**更正**：上一則「`kernel.distance` 2000 格皆 +0.0」是被餘裕吸收的結果。逐格移動零件一律用 `located`，不用 `transformed`；掃描 60 次由 +422.7 降到 +93.3 MiB，對照 Common +1904.2。距離仍成長，不得宣稱零洩漏。
 - **補充量測（2026-12-25，沿螺紋軸向的視圖，ADR 1008 §17）：`delete()` 不會放掉形狀的內容**。以引用計數驗證：`shape.delete()` 之後計數不減，先 `shape.Nullify()` 才會減。導螺桿的隱藏線群組（38735 段）取 40 次：只 `delete()` 為 +665 MiB，先 `Nullify()` 為 +0.0。持有形狀的物件（`BRepAdaptor_Curve`、`TopExp_Explorer`、`HLRBRep_PolyHLRToShape`）刪除後也仍抓著內容。
   - **硬性約束**：迴圈中產生大量形狀的新程式，一律先 `Nullify()` 再 `delete()`，並重用讀取物件；記憶體測試要附「拿掉 `Nullify()`」的對照。
-  - `Arena.dispose` 目前只呼叫 `delete()`。本節其他洩漏是否同源**尚未驗證**，不得當成已知事實引用。
+  - `Arena.dispose` 已改為先放手再刪除（見本節最前面的更正）。距離、隱藏線與樣條拔模的成長是否同源**尚未驗證**，不得當成已知事實引用。
 - **禁止事項**：不得以放寬門檻的方式把此洩漏「測成綠燈」（§3.3）；不得以 JS handle 計數宣稱「無洩漏」（§3.1）。任何未來的架構性解法（例如 Worker Heap 高水位回收）必須以 `(oc as any).wasmMemory?.buffer?.byteLength` 為唯一驗收指標，並附 `expect(initial).toBeGreaterThan(0)` 防呆。
 
 ### 3.6 CI 失敗不得標為「既有」後跳過（2026-11-13，使用者規則）

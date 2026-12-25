@@ -1,13 +1,12 @@
 /**
  * How much the geometry kernel's heap has grown, and when to hand the work to a fresh worker (A1b).
  *
- * The Emscripten heap only ever grows: nothing gives a byte of it back to the system. Most of the kernel leaves it alone — a part of planes and cylinders
- * is built and rebuilt for hours without the figure moving at all — but a boolean whose operand carries B-spline faces (a swept thread or knurl, and the
- * cut that trims it to length) takes 2.5–8.3 MiB per call and never returns it (measured; AGENTS.md §3.5). `Kernel.thread` costs about 10.0 MiB a rebuild
- * and a helical `Kernel.knurl` about 11.6, so a threaded part edited a few dozen times runs the kernel out of room and the worker dies mid-rebuild.
+ * The Emscripten heap only ever grows: nothing gives a byte of it back to the system. It used to grow by about 10 MiB for every rebuild of a thread, because a
+ * boolean was deleted without being cleared; that is closed (ADR 1008 §18), and so is what a copy of a body left behind. What is left is small and slow (a distance,
+ * a hidden-line view, a few builders that keep what they made; AGENTS.md §3.5), but a long session adds it up, and a big part makes the heap large by itself.
  *
- * The leak is inside OCCT and cannot be closed from here. What can be done from here is to stop using a heap that has grown: the document lives on the
- * page, so the worker is replaceable, and `restartWorker` already exists for a rebuild that has run too long. This decides when.
+ * What can be done from here is to stop using a heap that has grown: the document lives on the page, so the worker is replaceable, and `restartWorker` already
+ * exists for a rebuild that has run too long. This decides when.
  */
 
 /** The only true measure of the Emscripten heap (AGENTS.md §3.1): `wasmMemory.buffer.byteLength`, not a handle count. `null` when it cannot be read. */
@@ -17,9 +16,9 @@ export function heapOf(oc: unknown): number | null {
 }
 
 /**
- * How much the heap may grow past its size at boot before the worker is replaced. At the measured 10–12 MiB a rebuild of a threaded or knurled part that is
- * about forty rebuilds, and 128 MiB (the heap at boot) plus this is well inside what the module is built to grow to, so the kernel is never the thing that
- * runs out. Replacing the worker is not free — it reloads 43 MB of WASM and rebuilds the part — so it is deliberately not per-rebuild.
+ * How much the heap may grow past its size at boot before the worker is replaced: 128 MiB (the heap at boot) plus this is well inside what the module is built to
+ * grow to, so the kernel is never the thing that runs out. It was about forty rebuilds of a threaded part when those still grew the heap. Replacing the worker is not
+ * free (it reloads 43 MB of WASM and rebuilds the part), so it is deliberately not per-rebuild.
  */
 export const HEAP_GROWTH_LIMIT = 512 * 1024 * 1024;
 

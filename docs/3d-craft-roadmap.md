@@ -483,6 +483,7 @@ C++ 例外一旦穿透 `extern "C"` / `cxx` 邊界進入 Rust stack frame 即屬
    - ~~大型資料先量管道是否夠快，再決定要不要補共用記憶體。~~ **已量（2026-12-24，ADR 1008 §6）**：引擎不補共用記憶體。改由殼層把頁面的共用緩衝區接到管道，並讓「請求小、答案大」的呼叫也走這條路；這不是切換路由的前提。
 3. **崩潰與重開**：原生崩潰會結束整個行程，所以 ADR 0242 的「換模組」改為「換行程」。量重開後恢復文件的時間；查清只有原生才崩的 `BRepOffsetAPI_MakeOffset.Perform`；補原生版的崩潰測試。
 4. **記憶體**：定義原生的指標（`PrivateUsage`）與高水位條件，對應 174 項 WASM 堆積斷言的用意，不刪那些斷言。
+   - ~~WASM 版的布林、複製與移動會留下記憶體。~~ **完成（2026-12-25，ADR 1008 §18）**：根因是刪除前沒有清空，不是 OCCT 內部的洩漏；建螺紋 30 次 +422.7 MiB → +0，答案不變。距離、隱藏線等較小的成長尚未查，高水位重啟保留。
 5. **差異**：查 `loft` 一項，以及 `sds-plus-bit` 的網格數與隱藏線段數。
 6. **切換路由**（路由已寫好；**2026-12-24 量過產品路徑，決定維持關閉**：編輯到視圖更新為 0.69x，多數方法較慢，大型組件的記憶體較多，見 ADR 1008 §8。是否繼續投入待使用者決定）：`drawingViews`、`drawingPreviewMesh`、`drawingFeatures`、`drawingAssemblyEdges`、`drawingElements`、`outlineContours`、`analyzeDraft`、`analyzeUndercut`、`analyzeThickness`、`interference`、`clearance`、`sweep`、`collisions`。
 7. **視圖分工**：把獨立的視圖分給多個引擎行程（驗收項需要，2026-12-24 起不再是選做）。行程數與常駐或臨時，依記憶體成本決定。
