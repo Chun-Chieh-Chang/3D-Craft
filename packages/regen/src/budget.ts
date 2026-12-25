@@ -54,6 +54,6 @@ export function startBudget(kernel: Kernel, limits: BudgetLimits): Budget {
  * the heaviest measured, rolling-ball fuzz seeds whose round is cut at its spline wall's joints, take 27 s alone and 29–44 s with four test files at
  * once (i5-14400, 2026-12-02). Before `freeRounds` stopped asking a round's pieces as each other's supports they took 72 s alone and 136–156 s under
  * that load, and failed here: a run that goes past this is a slow path to find, not a limit to raise (AGENTS §3.3).
- * 512 MiB: the same figure as the app's worker restart (ADR 0126), at about 1.1 MiB per section with a B-spline (AGENTS §3.5).
+ * 512 MiB: the same figure as the app's worker restart (ADR 0126). A section with a B-spline took about 1.1 MiB of it until booleans were cleared (ADR 1008 §18).
  */
 export const RECOGNIZE_LIMITS: BudgetLimits = { ms: 120_000, heapGrowth: 512 * 1024 * 1024 };
