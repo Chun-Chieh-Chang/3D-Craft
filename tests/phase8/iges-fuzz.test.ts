@@ -2,17 +2,17 @@
  * IGES import (F2.2), fuzzing (AGENTS.md §3.4): 200 files made from good ones by cutting them short, changing bytes, dropping and repeating lines and
  * breaking numbers. OCCT's IGES reader loops for ever on some of them (an entity whose record ends before its parameters do, such as `108,0.;`), and a
  * loop in WASM cannot be interrupted, so the app reads an IGES file in a worker of its own under a time limit before importing it (`probeIges`). This
- * test does the same with processes: a child imports the files one by one and writes down what each did; one that runs past the limit has its process
+ * test does the same with processes: a child imports the files one by one and writes down what each did; one that runs past the limit has its processes
  * killed and counts as stopped, and the child is started again after it. Every file must import, be refused with a KernelError, or be stopped — never
  * another error, never a crash. The child then reads a good file to the same volume. In a file of its own.
  */
-import { spawn, spawnSync } from 'node:child_process';
 import { appendFileSync, existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { Kernel, KernelError, type ShapeId } from '@3db/kernel';
 import type { Frame, Region } from '@3db/kernel';
+import { killTree, spawnNodeTree } from '../support/processTree';
 import { breakers, random } from './iges-breakers';
 
 const CASES = 200;
@@ -76,7 +76,7 @@ describe('IGES import fuzzing', () => {
       let goodVolume: number | null = null;
       let from = 0;
       while (from <= CASES) {
-        const child = spawn(process.execPath, [vitest, 'run', 'tests/phase8/iges-fuzz.test.ts'], { env: { ...process.env, IGES_FUZZ_DIR: dir, IGES_FUZZ_FROM: String(from) }, stdio: 'ignore' });
+        const child = spawnNodeTree([vitest, 'run', 'tests/phase8/iges-fuzz.test.ts'], { env: { ...process.env, IGES_FUZZ_DIR: dir, IGES_FUZZ_FROM: String(from) } });
         const exited = new Promise<number | null>((resolve) => child.on('exit', (code) => resolve(code)));
         let stalledAt: number | null = null;
         let lastLines = -1;
@@ -89,8 +89,7 @@ describe('IGES import fuzzing', () => {
           const last = lines.at(-1);
           if (last?.endsWith(' start') && Date.now() - since > STALL_MS) {
             stalledAt = Number(last.split(' ')[0]);
-            if (process.platform === 'win32') spawnSync('taskkill', ['/PID', String(child.pid), '/T', '/F']);
-            else child.kill('SIGKILL');
+            killTree(child);
             await exited;
             break;
           }

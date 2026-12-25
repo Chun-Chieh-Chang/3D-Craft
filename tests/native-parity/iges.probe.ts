@@ -9,7 +9,7 @@
  * Needs `cargo build --release --manifest-path native/Cargo.toml -p craft-worker -p craft-host --example iges_probe`; run with
  * `npx vitest run --config tests/native-parity/vitest.probe.config.ts tests/native-parity/iges.probe.ts`.
  */
-import { spawn, spawnSync } from 'node:child_process';
+import { spawnSync } from 'node:child_process';
 import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
@@ -19,6 +19,7 @@ import { readPartFile } from '@3db/io';
 import { Regenerator } from '@3db/regen';
 import { PlaneGcsSolver } from '@3db/sketch';
 import { breakers, random } from '../phase8/iges-breakers';
+import { killTree, spawnNodeTree } from '../support/processTree';
 
 const ROOT = resolve(import.meta.dirname, '../..');
 const STALL_S = 15;
@@ -63,8 +64,8 @@ async function wasmShare(dir: string, share: number): Promise<void> {
   const now = join(dir, `now-${share}.txt`);
   const log = join(dir, `wasm-${share}.txt`);
   for (;;) {
-    const child = spawn(process.execPath, [join(ROOT, 'node_modules/vitest/vitest.mjs'), 'run', '--config', 'tests/native-parity/vitest.probe.config.ts', 'tests/native-parity/iges.probe.ts'], {
-      cwd: ROOT, env: { ...process.env, IGES_PARITY_DIR: dir, IGES_PARITY_SHARE: String(share) }, stdio: 'ignore',
+    const child = spawnNodeTree([join(ROOT, 'node_modules/vitest/vitest.mjs'), 'run', '--config', 'tests/native-parity/vitest.probe.config.ts', 'tests/native-parity/iges.probe.ts'], {
+      cwd: ROOT, env: { ...process.env, IGES_PARITY_DIR: dir, IGES_PARITY_SHARE: String(share) },
     });
     const exited = new Promise<void>((r) => child.on('exit', () => r()));
     let running = true;
@@ -76,8 +77,7 @@ async function wasmShare(dir: string, share: number): Promise<void> {
       const file = existsSync(now) ? readFileSync(now, 'utf8') : '';
       if (file !== last) (last = file), (since = Date.now());
       if (running && file && file !== 'end' && Date.now() - since > STALL_S * 1000) {
-        if (process.platform === 'win32') spawnSync('taskkill', ['/PID', String(child.pid), '/T', '/F']);
-        else child.kill('SIGKILL');
+        killTree(child);
         await exited;
         appendFileSync(log, `${JSON.stringify({ file, stopped: `looped for ${STALL_S} s` })}\n`);
       }
