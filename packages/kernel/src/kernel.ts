@@ -15,6 +15,7 @@ import { chainBoundary, signedLoopArea, type Seg } from './section-loops';
 import { certifyOffset, type Seg2 } from './section-envelope';
 import { outerContoursFromLines } from './outline';
 import { lyingOn } from './overlap';
+import { alongThread, joinPieces, ontoEdges, type SheetEdge } from './threadView';
 import { approximateSection } from './section-approximation';
 import { chainCurve, deviation, exactify, setRoundDeadline, supportOf, type Support } from './exactRound';
 import { arcSections, distancesToEdge, rollingBall, sharpCurve } from './roundRecognition';
@@ -349,6 +350,14 @@ function smoothNormals(positions: number[], indices: number[], faceRanges: numbe
   return n;
 }
 
+/** The lines of a view before the hidden ones that lie on seen ones are left out. */
+interface ViewPieces {
+  visible: number[][];
+  hidden: number[][];
+  tangent: number[][];
+  tangentHidden: number[][];
+}
+
 /**
  * Coarse-grained facade over OCCT (A1). Every operation reports face provenance so the naming
  * layer can build persistent names (A1.8). Callers own returned shapes and must release them.
@@ -458,7 +467,15 @@ export class Kernel {
     this.shapes.get(id)?.delete();
     this.shapes.delete(id);
     this.meshedTo.delete(id);
+    this.madeFrom.delete(id);
+    this.viewMeshes.get(id)?.shape.delete();
+    this.viewMeshes.delete(id);
   }
+
+  /** What a shape was made from by `transformed` or `join`: a view is of moved copies, and the mesh of the part they are copies of will do for each (`meshedForView`). */
+  private madeFrom = new Map<ShapeId, { of: ShapeId; m: readonly number[] } | { all: readonly ShapeId[] }>();
+  /** For the parts of views along a thread, a copy with the mesh those are drawn from, kept until the part is released. Not the part itself: what it is shown and written with stays as it is. */
+  private viewMeshes = new Map<ShapeId, { shape: TopoDS_Shape; tolerance: number }>();
 
   /** The supports `rollingBall` set up on the faces of each shape, kept until the shape is released. */
   private supports = new Map<ShapeId, Map<number, Support>>();
@@ -2431,7 +2448,9 @@ export class Kernel {
   join(ids: ShapeId[]): ShapeId {
     const arena = new Arena();
     try {
-      return this.put(this.compound(ids.map((id) => this.get(id)), arena));
+      const joined = this.put(this.compound(ids.map((id) => this.get(id)), arena));
+      this.madeFrom.set(joined, { all: [...ids] });
+      return joined;
     } finally {
       arena.dispose();
     }
@@ -2495,7 +2514,9 @@ export class Kernel {
       } catch (e) {
         throw new KernelError(t('kernel.badMotionWhy', { why: this.errorText(e) }));
       }
-      return this.put(arena.own(new oc.BRepBuilderAPI_Transform(this.get(id), trsf, true, false)).Shape());
+      const moved = this.put(arena.own(new oc.BRepBuilderAPI_Transform(this.get(id), trsf, true, false)).Shape());
+      this.madeFrom.set(moved, { of: id, m: [...m] });
+      return moved;
     } finally {
       arena.dispose();
     }
@@ -5989,6 +6010,15 @@ export class Kernel {
     });
   }
 
+  /** How far the mesh of a shape may be from it when nothing else is asked (mm): a share of its size. */
+  private meshTolerance(shape: TopoDS_Shape, arena: Arena, relative = 5e-4): number {
+    const box = arena.own(new this.oc.Bnd_Box());
+    this.oc.BRepBndLib.Add(shape, box, false);
+    const a = this.xyz(arena.own(box.CornerMin()));
+    const b = this.xyz(arena.own(box.CornerMax()));
+    return Math.min(1, Math.max(0.002, Math.hypot(b[0] - a[0], b[1] - a[1], b[2] - a[2]) * relative));
+  }
+
   /**
    * A shape keeps the finest mesh it has had: BRepMesh refines one, never coarsens it. Refining is the trouble: asked for a finer mesh than it has, BRepMesh works from the coarse one, and on
    * a wavy spline face that took 54 s and 3312 MiB against 2.3 s and 265 MiB from nothing (ADR 0242). So a finer mesh starts over, and so does a first one on faces that came with a mesh of
@@ -6001,14 +6031,7 @@ export class Kernel {
     const faces = ShapeIndex.of(oc, shape, T.FACE, arena);
     const edges = ShapeIndex.of(oc, shape, T.EDGE, arena);
     try {
-      let tolerance = options.tolerance;
-      if (tolerance === undefined) {
-        const box = arena.own(new oc.Bnd_Box());
-        oc.BRepBndLib.Add(shape, box, false);
-        const a = this.xyz(arena.own(box.CornerMin()));
-        const b = this.xyz(arena.own(box.CornerMax()));
-        tolerance = Math.min(1, Math.max(0.002, Math.hypot(b[0] - a[0], b[1] - a[1], b[2] - a[2]) * (options.relative ?? 5e-4)));
-      }
+      const tolerance = options.tolerance ?? this.meshTolerance(shape, arena, options.relative);
       const angular = options.angular ?? 0.25;
       const finest = this.meshedTo.get(id);
       if (finest === undefined ? this.anyFaceMeshed(faces.keys, arena) : tolerance < finest) oc.BRepTools.Clean(shape, true);
@@ -6125,13 +6148,8 @@ export class Kernel {
       const size = Math.hypot(b[0] - a[0], b[1] - a[1], b[2] - a[2]);
       const tolerance = options.tolerance ?? Math.min(0.05, Math.max(1e-3, size * 1e-3));
       const angular = options.angular ?? 0.1;
-      const algo = arena.own(new oc.HLRBRep_Algo());
-      algo.Add(shape, 0);
       const axes = arena.own(new oc.gp_Ax2(arena.own(new oc.gp_Pnt(0, 0, 0)), arena.own(new oc.gp_Dir(-d[0], -d[1], -d[2])), arena.own(new oc.gp_Dir(rx[0], rx[1], rx[2]))));
-      algo.Projector(arena.own(new oc.HLRAlgo_Projector(axes)));
-      algo.Update();
-      algo.Hide();
-      const lines = arena.own(new oc.HLRBRep_HLRToShape(algo));
+      const projector = arena.own(new oc.HLRAlgo_Projector(axes));
       const polylines = (compound: TopoDS_Shape | null | undefined): number[][] => {
         const out: number[][] = [];
         if (!compound || compound.IsNull()) return out;
@@ -6150,16 +6168,32 @@ export class Kernel {
         }
         return out;
       };
-      const visible = [...polylines(lines.VCompound()), ...polylines(lines.OutLineVCompound())];
+      const exact = (): ViewPieces => {
+        const algo = arena.own(new oc.HLRBRep_Algo());
+        algo.Add(shape, 0);
+        algo.Projector(projector);
+        algo.Update();
+        algo.Hide();
+        const lines = arena.own(new oc.HLRBRep_HLRToShape(algo));
+        return {
+          visible: [...polylines(lines.VCompound()), ...polylines(lines.OutLineVCompound())],
+          hidden: [...polylines(lines.HCompound()), ...polylines(lines.OutLineHCompound())],
+          tangent: polylines(lines.Rg1LineVCompound()),
+          tangentHidden: polylines(lines.Rg1LineHCompound()),
+        };
+      };
+      // along a screw thread the exact way takes minutes and errs (ADR 1008 §14–§17). The outline is for recognition, which measures it: always exact
+      const pieces = (options.outline ? null : this.threadPieces(id, d, rx, projector, tolerance, angular, arena)) ?? exact();
+      const visible = pieces.visible;
       // a hidden edge that lies wholly on a visible one (the back of the box under its front) is not drawn twice: the visible line is the one to see
       const onVisible = lyingOn(visible, Math.max(2 * tolerance, 1e-4));
-      const hidden = [...polylines(lines.HCompound()), ...polylines(lines.OutLineHCompound())].filter((h) => !onVisible(h));
+      const hidden = pieces.hidden.filter((h) => !onVisible(h));
       // the tangent edges (B2.3): the smooth lines where two faces meet (a fillet meeting a face), apart from the lines above so that a view can leave
       // them out (showTangentEdges). The seen ones and the hidden ones apart (ADR 0146 §7): the hidden ones lie behind the material and are drawn only
       // where hidden lines are (dashed), never as lines on the faces in front of them; one that lies wholly on a seen line is not drawn twice
-      const tangent = polylines(lines.Rg1LineVCompound());
+      const tangent = pieces.tangent;
       const onSeen = lyingOn([...visible, ...tangent], Math.max(2 * tolerance, 1e-4));
-      const tangentHidden = polylines(lines.Rg1LineHCompound()).filter((h) => !onSeen(h));
+      const tangentHidden = pieces.tangentHidden.filter((h) => !onSeen(h));
       let min: [number, number] | null = null;
       let max: [number, number] | null = null;
       for (const line of visible) {
@@ -6205,6 +6239,156 @@ export class Kernel {
       throw new KernelError(t('kernel.projectFailed', { why: this.errorText(e) }));
     } finally {
       arena.dispose();
+    }
+  }
+
+  /**
+   * The lines of a view along a screw thread, from hidden-line removal on the mesh (`HLRBRep_PolyAlgo`), or null when the view is not one, or a face has no mesh: the exact way
+   * then. The mesh's edges have their points on the shape's; what the removal cuts into short pieces is joined again and drawn with the edges' own points.
+   */
+  private threadPieces(id: ShapeId, d: Vec3, rx: Vec3, projector: InstanceType<OC['HLRAlgo_Projector']>, tolerance: number, angular: number, arena: Arena): ViewPieces | null {
+    const oc = this.oc;
+    const shape = this.get(id);
+    const ry: Vec3 = [rx[1] * d[2] - rx[2] * d[1], rx[2] * d[0] - rx[0] * d[2], rx[0] * d[1] - rx[1] * d[0]];
+    const edges = ShapeIndex.of(oc, shape, T.EDGE, arena);
+    try {
+      const kind = oc.GeomAbs_CurveType;
+      const curves = edges.keys.flatMap((e) => {
+        const edge = arena.own(oc.TopoDS.Edge(e));
+        return oc.BRep_Tool.Degenerated(edge) ? [] : [arena.own(new oc.BRepAdaptor_Curve(edge))];
+      });
+      /** The curve's points as the view has them: x, y and the depth. */
+      const seen = (curve: (typeof curves)[number], angle: number, chord: number): number[] => {
+        const pts = new oc.GCPnts_TangentialDeflection(curve, angle, chord);
+        const out: number[] = [];
+        for (let i = 1; i <= pts.NbPoints(); i++) {
+          const q = pts.Value(i);
+          const p: Vec3 = [q.X(), q.Y(), q.Z()];
+          q.delete();
+          out.push(dot3(p, rx), dot3(p, ry), dot3(p, d));
+        }
+        pts.delete();
+        return out;
+      };
+      const splines = curves.filter((c) => c.GetType() === kind.GeomAbs_BSplineCurve || c.GetType() === kind.GeomAbs_BezierCurve);
+      if (!alongThread(splines.map((c) => ({ points: seen(c, 0.1, 1e-3) })))) return null;
+
+      const meshed = this.meshedForView(id, tolerance, arena);
+      if (!meshed) return null;
+      const lines = arena.own(new oc.HLRBRep_PolyHLRToShape());
+      const algo = new oc.HLRBRep_PolyAlgo();
+      try {
+        algo.Load(meshed);
+        algo.Projector(projector);
+        algo.Update();
+        lines.Update(algo);
+      } finally {
+        algo.delete();
+      }
+
+      const flat = (points: readonly number[]) => points.filter((_, i) => i % 3 !== 2);
+      const known = curves.flatMap((c): SheetEdge[] => {
+        const points = flat(seen(c, angular, tolerance));
+        if (points.length < 4 || points.every((v, i) => Math.abs(v - points[i % 2]!) < 1e-4)) return [];
+        if (c.GetType() !== kind.GeomAbs_Circle) return [{ points }];
+        const circle = arena.own(c.Circle());
+        const axis = this.xyz(arena.own(arena.own(circle.Axis()).Direction()));
+        const o = this.xyz(arena.own(circle.Location()));
+        return [Math.abs(dot3(axis, d)) > 1 - 1e-12 ? { points, circle: { x: dot3(o, rx), y: dot3(o, ry), r: circle.Radius() } } : { points }];
+      });
+      const vertices = ShapeIndex.of(oc, shape, T.VERTEX, arena);
+      const corners = vertices.keys.map((v): [number, number] => {
+        const p = this.xyz(arena.own(oc.BRep_Tool.Pnt(arena.own(oc.TopoDS.Vertex(v)))));
+        return [dot3(p, rx), dot3(p, ry)];
+      });
+      vertices.dispose();
+      const onto = ontoEdges(known, 1.5 * tolerance);
+      const at = arena.own(new oc.gp_Pnt());
+      let curve: (typeof curves)[number] | null = null;
+      const whole = (...compounds: (TopoDS_Shape | null | undefined)[]): number[][] => {
+        const pieces: number[][] = [];
+        for (const compound of compounds) {
+          if (!compound) continue;
+          if (compound.IsNull()) {
+            compound.delete();
+            continue;
+          }
+          // tens of thousands of straight pieces, each let go at once. `delete` alone leaves what a shape holds in the heap with this build of OCCT (its count of holders does not
+          // go down): `Nullify` lets go of it. One curve reads every edge, because a curve keeps its edge the same way.
+          const it = new oc.TopoDS_Iterator(compound, false, false);
+          for (; it.More(); it.Next()) {
+            const current = it.Value();
+            const edge = oc.TopoDS.Edge(current);
+            if (curve) curve.Initialize(edge);
+            else curve = arena.own(new oc.BRepAdaptor_Curve(edge));
+            curve.D0(curve.FirstParameter(), at);
+            const x = at.X();
+            const y = at.Y();
+            curve.D0(curve.LastParameter(), at);
+            pieces.push([x, y, at.X(), at.Y()]);
+            edge.Nullify();
+            edge.delete();
+            current.Nullify();
+            current.delete();
+          }
+          it.delete();
+          compound.Nullify();
+          compound.delete();
+        }
+        return onto(joinPieces(pieces, corners));
+      };
+      const view = {
+        visible: whole(lines.VCompound(), lines.OutLineVCompound()),
+        hidden: whole(lines.HCompound(), lines.OutLineHCompound()),
+        tangent: whole(lines.Rg1LineVCompound()),
+        tangentHidden: whole(lines.Rg1LineHCompound()),
+      };
+      // deleted, it would keep the whole calculation: an empty one takes its place
+      lines.Update(arena.own(new oc.HLRBRep_PolyAlgo()));
+      return view;
+    } finally {
+      edges.dispose();
+    }
+  }
+
+  /**
+   * The shape with the mesh a view along a thread is drawn from, or null when OCCT can make none for a face of it. The mesh is made once for the part the shape is a copy of
+   * and used wherever that part is put: meshing a thread takes seconds, and what OCCT keeps of it is tens of MiB.
+   */
+  private meshedForView(id: ShapeId, tolerance: number, arena: Arena): TopoDS_Shape | null {
+    const oc = this.oc;
+    const from = this.madeFrom.get(id);
+    if (from && 'all' in from && from.all.every((part) => this.shapes.has(part))) {
+      const parts = from.all.map((part) => this.meshedForView(part, tolerance, arena));
+      return parts.some((p) => !p) ? null : arena.own(this.compound(parts as TopoDS_Shape[], arena));
+    }
+    if (from && 'of' in from && this.shapes.has(from.of)) {
+      const source = this.meshedForView(from.of, tolerance, arena);
+      if (!source) return null;
+      const trsf = arena.own(new oc.gp_Trsf());
+      (trsf as unknown as { SetValues(...a: number[]): void }).SetValues(...from.m);
+      return arena.own(arena.own(new oc.BRepBuilderAPI_Transform(source, trsf, false, true)).Shape());
+    }
+    const shape = this.get(id);
+    const fine = Math.min(tolerance, this.meshTolerance(shape, arena));
+    let kept = this.viewMeshes.get(id);
+    if (!kept || fine < kept.tolerance) {
+      kept?.shape.delete();
+      const copy = arena.own(new oc.BRepBuilderAPI_Copy(shape, false, false)).Shape();
+      kept = { shape: copy, tolerance: fine };
+      this.viewMeshes.set(id, kept);
+      arena.own(new oc.BRepMesh_IncrementalMesh(copy, fine, false, 0.1, false));
+    }
+    const faces = ShapeIndex.of(oc, kept.shape, T.FACE, arena);
+    try {
+      const all = faces.keys.every((f) => {
+        const tri = oc.BRep_Tool.Triangulation(arena.own(oc.TopoDS.Face(f)), arena.own(new oc.TopLoc_Location()), 0);
+        if (tri) arena.own(tri);
+        return !!tri;
+      });
+      return all ? kept.shape : null;
+    } finally {
+      faces.dispose();
     }
   }
 
