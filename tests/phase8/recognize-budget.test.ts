@@ -8,7 +8,7 @@ import { sha256Hex } from '@3db/io';
 import { PlaneGcsSolver } from '@3db/sketch';
 import { Kernel, type Frame, type Region, type Segment, type ShapeId } from '@3db/kernel';
 import { BudgetError, frameFor, recognize, reconstructImported, RECOGNIZE_LIMITS, Regenerator, startBudget } from '@3db/regen';
-import { cutsNotCleared } from '../support/heapControl';
+import { cutsKept } from '../support/heapControl';
 
 let kernel: Kernel;
 let solver: PlaneGcsSolver;
@@ -98,7 +98,7 @@ it('stops on the real heap once it has really grown', () => {
   expect(start).toBeGreaterThan(0);
   const budget = startBudget(kernel, { ms: 3_600_000, heapGrowth: 1 });
   budget.check();
-  // a cut of a B-spline that is deleted without being cleared stays in a heap that never gives back (ADR 1008 §18); the first ones are absorbed by what is free, so as many as it takes
+  // a cut of a B-spline that is never freed stays in a heap that never gives back (ADR 1008 §20); the first ones are absorbed by what is free, so as many as it takes
   const spline = kernel.extrude(XY, [{ outer: [{ kind: 'spline', points: [[10, 0], [5, 9], [-6, 8], [-10, 0], [-5, -8], [6, -9]], closed: true, source: 's' } as Segment], holes: [] }], [0, 0, 5]).shape;
   const plate = kernel.extrude(XY, [rect(40, 30)], [0, 0, 2.5]).shape;
   let caught: unknown;
@@ -106,7 +106,7 @@ it('stops on the real heap once it has really grown', () => {
   try {
     while (heap() === start) {
       expect(++rounds).toBeLessThan(5000);
-      cutsNotCleared(kernel, spline, plate, 1);
+      cutsKept(kernel, spline, plate, 1);
     }
     expect(heap()).toBeGreaterThan(start);
     budget.check();

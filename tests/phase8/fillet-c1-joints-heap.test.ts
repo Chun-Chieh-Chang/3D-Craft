@@ -2,10 +2,11 @@
  * ADR 0265 memory (AGENTS.md §3.1, §3.5): a fillet made on the body cut at its joints copies the body once (ShapeUpgrade_ShapeDivideContinuity) and
  * fillets the copy. What it makes is released (`liveShapes`, strictly equal over the repetitions); the Emscripten heap is measured by its one true path,
  * `wasmMemory.buffer.byteLength`, over enough repetitions to pass the heap's slack, and set beside the same count of fillets of a box (not cut) — the
- * cost the cut adds. The control, sections of a plate (an OCCT boolean), shows the measure sees growth at all. In a file of its own, for a fresh heap.
+ * cost the cut adds. The control, sections of a plate whose objects are never freed, shows the measure sees growth at all. In a file of its own, for a fresh heap.
  */
 import { beforeAll, describe, expect, it } from 'vitest';
 import { Kernel, type Frame, type Region, type ShapeId } from '@3db/kernel';
+import { freesNothing } from '../support/heapControl';
 import { sample, splineBoss } from './recognize-rolling-ball.kit';
 
 let kernel: Kernel;
@@ -41,7 +42,9 @@ describe('fillet on a body cut at its joints and the heap', () => {
     const cut = run(m.shape, m.edges, s.radius, 'cut');
     const box = run(plate, [0], 2, 'none');
     const beforeControl = heap();
+    const free = freesNothing(kernel);
     for (let n = 0; n < 1000; n++) kernel.sectionView(plate, { origin: [0, 0, 10], normal: [0, 0, 1] }, [0, 1, 0]);
+    free();
     const control = (heap() - beforeControl) / MiB;
     expect(kernel.liveShapes).toBe(live);
     console.info(`heap growth over ${ROUNDS}: cut fillets ${cut.toFixed(1)} MiB, box fillets ${box.toFixed(1)} MiB, control 1000 sections ${control.toFixed(1)} MiB (from ${(initial / MiB).toFixed(0)} MiB)`);

@@ -4,7 +4,7 @@
  *
  * Measured on 10-15, each in a fresh heap, 2000 isometric views of a 40 × 30 × 20 plate (`tests` of the scratch experiments, kept in DEV_LOG): hidden-line removal
  * alone +25.6 MiB (the part meshed before or not), the mesh alone +0.0, the two together +56.4 — so a shaded view costs about 0.015 MiB more than a plain one.
- * A view is shaded once per change and kept; the worker's high-water restart (ADR 0126) bounds what is left. The control below, a section (an OCCT boolean),
+ * A view is shaded once per change and kept; the worker's high-water restart (ADR 0126) bounds what is left. The control below, sections whose objects are never freed,
  * shows that the measure sees growth at all. In a file of its own, for a fresh heap.
  */
 import { beforeAll, describe, expect, it } from 'vitest';
@@ -13,6 +13,7 @@ import { PlaneGcsSolver } from '@3db/sketch';
 import { Kernel, type ShapeId } from '@3db/kernel';
 import { projectDrawingView, Regenerator } from '@3db/regen';
 import { build, extrude, front, rectangle, sketch } from '../phase1/builders';
+import { freesNothing } from '../support/heapControl';
 
 let kernel: Kernel;
 let plate: ShapeId;
@@ -39,7 +40,9 @@ describe('shading and the heap', () => {
       return (heap()! - before) / MiB;
     };
     const shaded = run(2000, undefined, true);
+    const free = freesNothing(kernel);
     const control = run(1000, { origin: [0, 0, 10], normal: [0, 0, 1] }, false);
+    free();
     expect(kernel.liveShapes).toBe(live);
     expect(control).toBeGreaterThan(0);
     console.info(`heap growth: 2000 shaded views ${shaded.toFixed(2)} MiB, control 1000 sections ${control.toFixed(2)} MiB (from ${(initial! / MiB).toFixed(0)} MiB)`);

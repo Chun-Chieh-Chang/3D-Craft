@@ -1,10 +1,11 @@
 /**
  * ADR 1008 §18: a boolean operation is emptied before it is deleted (`Arena.dispose`). Without that every cut of a thread left 13 MiB in the heap, which was taken for a leak inside
- * OCCT. One test makes the same cuts with and without it, each on a heap of its own; the others hold that nothing taken from the operation goes with it.
+ * OCCT; the reason was that `delete` freed nothing (§20). One test makes the same cuts freed and not, each on a heap of its own; the others hold that nothing taken from the operation goes with it.
  */
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { Kernel, type Frame, type OpResult, type Region, type ShapeId } from '../src';
 import { Arena } from '../src/occt';
+import { freesNothing } from '../../../tests/support/heapControl';
 
 const FRAME: Frame = { origin: [0, 0, 0], xDir: [1, 0, 0], yDir: [0, 0, 1], normal: [0, -1, 0] };
 const AXIS = { origin: [0, 0, 0] as [number, number, number], dir: [0, 0, 1] as [number, number, number] };
@@ -15,14 +16,16 @@ const heapOf = (k: Kernel) => (k.oc as unknown as { wasmMemory: { buffer: ArrayB
 
 type Clears = { BRepAlgoAPI_Cut: { prototype: { Clear(): void } } };
 
-/** The heap that `turns` cuts of the thread add, in bytes; `empty` false puts back what was done before. */
-async function growth(turns: number, empty: boolean): Promise<number> {
+/** The heap that `turns` cuts of the thread add, in bytes, with all of it freed or none. */
+async function growth(turns: number, freed: boolean): Promise<number> {
   const k = await Kernel.load();
   const tube = tubeOf(k);
   const tool = toolOf(k);
-  const cut = (k.oc as unknown as Clears).BRepAlgoAPI_Cut.prototype;
-  // an own property of the class of the cut, whether or not Clear is inherited; the heap goes with it
-  if (!empty) Object.defineProperty(cut, 'Clear', { value: () => {}, configurable: true });
+  if (!freed) {
+    // neither emptied nor freed, as it was before §18: an own property of the class of the cut, whether or not Clear is inherited; the heap goes with it
+    Object.defineProperty((k.oc as unknown as Clears).BRepAlgoAPI_Cut.prototype, 'Clear', { value: () => {}, configurable: true });
+    freesNothing(k);
+  }
   const before = heapOf(k);
   expect(before).toBeGreaterThan(0);
   for (let i = 0; i < turns; i++) k.release(k.boolean('cut', tube, tool).shape);
@@ -32,7 +35,7 @@ async function growth(turns: number, empty: boolean): Promise<number> {
 it('cuts of a thread add no more to the heap than a tenth of what they did', async () => {
   const kept = await growth(20, false);
   const now = await growth(80, true);
-  console.log(`heap: 20 cuts only deleted +${(kept / 1048576).toFixed(1)} MiB, 80 emptied first +${(now / 1048576).toFixed(1)} MiB`);
+  console.log(`heap: 20 cuts never freed +${(kept / 1048576).toFixed(1)} MiB, 80 freed +${(now / 1048576).toFixed(1)} MiB`);
   expect(kept).toBeGreaterThan(0);
   expect(now / 80).toBeLessThan(kept / 20 / 10);
 }, 180_000);

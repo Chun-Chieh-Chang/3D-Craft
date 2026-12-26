@@ -10,6 +10,6 @@
   },
   "dependencies": {
     "@3db/i18n": "*",
-    "libcascade": "3.0.2"
+    "libcascade": "3.1.0"
   }
 }

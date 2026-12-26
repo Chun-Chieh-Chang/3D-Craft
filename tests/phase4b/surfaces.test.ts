@@ -370,12 +370,18 @@ describe('B-splines (the way out of the program)', () => {
     expect(kernel.gapReport(nurbs, off.shape, 0).max).toBeLessThan(1e-3);
   });
 
-  it('says so when the converter stops (a freeform side offset round its sharp end edge has B-spline joins that the converter of OCCT cannot take)', () => {
+  it('converts a freeform side offset round its sharp end edge too, whose joins are B-splines already (the converter trapped on them until libcascade 3.1.0)', () => {
     const off = kernel.offsetSolid(lofted([25, 15, 22]), 3);
     const before = kernel.trapsAbsorbed;
-    expect(() => kernel.toBSpline(off.shape)).toThrow(/B 樣條/);
-    // it stops by trapping: the answer is the same, and the module is known not to be trusted (ADR 0242)
-    expect(kernel.trapsAbsorbed).toBe(before + 1);
+    const nurbs = kernel.toBSpline(off.shape);
+    expect(kernel.trapsAbsorbed).toBe(before);
+    const faces = kernel.topology(nurbs).faces;
+    expect(faces.every((f) => f.surface === 'bsplinesurface')).toBe(true);
+    expect(faces).toHaveLength(kernel.topology(off.shape).faces.length);
+    const [now, was] = [nurbs, off.shape].map((s) => kernel.massProps(s).volume) as [number, number];
+    expect(kernel.isValid(nurbs)).toBe(true);
+    expect(Math.abs(now - was) / was).toBeLessThan(5e-5);
+    expect(kernel.gapReport(nurbs, off.shape, 0).max).toBeLessThan(1e-3);
   });
 });
 

@@ -236,7 +236,7 @@ Cargo.lock：423個package條目（含本專案）；`native/Cargo.lock`：51個
 | jpeg-js | 0.4.4 | BSD-3-Clause | production |
 | json-schema-traverse | 1.0.0 | MIT | production |
 | json-schema-typed | 8.0.2 | BSD-2-Clause | production |
-| libcascade | 3.0.2 | LGPL-2.1-only WITH Open-CASCADE-Exception-1.0 | production |
+| libcascade | 3.1.0 | LGPL-2.1-only WITH Open-CASCADE-Exception-1.0 | production |
 | lightningcss | 1.33.0 | MPL-2.0 | development |
 | lightningcss-android-arm64 | 1.33.0 | MPL-2.0 | development／optional |
 | lightningcss-darwin-arm64 | 1.33.0 | MPL-2.0 | development／optional |

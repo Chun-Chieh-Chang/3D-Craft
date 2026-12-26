@@ -2,10 +2,11 @@
  * ADR 0173 / 0174, memory (AGENTS.md §3.1, §3.5): finding where a curve crosses a plane, and the place of a curve nearest a point, only evaluate the curve —
  * no boolean. What they make is released (`liveShapes`); the Emscripten heap is measured by its one true path, `wasmMemory.buffer.byteLength`, after
  * enough repetitions to pass the heap's slack (2000 rounds over the 4 turns of a helix, both calls), and reported — not asserted to be zero. The control, a
- * section of a plate (an OCCT boolean), shows that the measure sees growth at all. In a file of its own, for a fresh heap.
+ * section of a plate whose objects are never freed, shows that the measure sees growth at all. In a file of its own, for a fresh heap.
  */
 import { beforeAll, describe, expect, it } from 'vitest';
 import { Kernel, type Frame, type Region, type ShapeId } from '@3db/kernel';
+import { freesNothing } from '../support/heapControl';
 
 let kernel: Kernel;
 let helix: ShapeId;
@@ -39,7 +40,9 @@ describe('curve evaluation and the heap', () => {
     const curves = (heap()! - before) / MiB;
     expect(found).toBe(2000 * 12); // the 9 places of y = 0, the 3 shared turn ends counted by both turns
     const beforeControl = heap()!;
+    const free = freesNothing(kernel);
     for (let n = 0; n < 1000; n++) kernel.sectionView(plate, { origin: [0, 0, 10], normal: [0, 0, 1] }, [0, 1, 0]);
+    free();
     const control = (heap()! - beforeControl) / MiB;
     expect(kernel.liveShapes).toBe(live);
     expect(control).toBeGreaterThan(0);

@@ -10,7 +10,7 @@ import { PlaneGcsSolver } from '@3db/sketch';
 import { Kernel, type ShapeId } from '@3db/kernel';
 import { motionComponentsOf } from '@3db/assembly';
 import { Regenerator, sweepAssemblyCollisions, sweepAssemblyMotion, type MatePart } from '@3db/regen';
-import { cutsNotCleared } from '../support/heapControl';
+import { cutsKept } from '../support/heapControl';
 import { build, circle, extrude, front, rectangle, sketch } from '../phase1/builders';
 
 const docs: Record<string, PartDoc> = {
@@ -74,7 +74,7 @@ describe('the heap of motion studies with collisions (ADR 0301 S3)', () => {
     const grown = (a.heap() - initial) / MiB;
     expect(a.kernel.liveShapes).toBe(live);
 
-    // the control: the same frames, each a cut of the plate by the pin where the sweep had them, not cleared
+    // the control: the same frames, each a cut of the plate by the pin where the sweep had them, never freed
     const b = await fresh();
     const one = sweepAssemblyCollisions(a.kernel, doc, (c) => a.parts[c] ?? null, 'motion1', components, (k) => a.shapes[k] ?? null);
     const before = b.heap();
@@ -84,14 +84,14 @@ describe('the heap of motion studies with collisions (ADR 0301 S3)', () => {
       for (const f of one.frames) {
         const pin = b.kernel.transformed(b.shapes.pin!, placementRows(f.poses.get('pin')!, false));
         const plate = b.kernel.transformed(b.shapes.plate!, placementRows(f.poses.get('plate')!, false));
-        cutsNotCleared(b.kernel, plate, pin, 1);
+        cutsKept(b.kernel, plate, pin, 1);
         b.kernel.release(pin);
         b.kernel.release(plate);
         cuts++;
       }
     }
     const control = (b.heap() - before) / MiB;
-    console.log(`motion collision heap: ${RUNS} sweeps, ${frames} frames, ${measured} distances: ${(initial / MiB).toFixed(1)} → ${(a.heap() / MiB).toFixed(1)} MiB (+${grown.toFixed(1)}); control ${cuts} cuts not cleared: ${(before / MiB).toFixed(1)} → ${(b.heap() / MiB).toFixed(1)} MiB (+${control.toFixed(1)})`);
+    console.log(`motion collision heap: ${RUNS} sweeps, ${frames} frames, ${measured} distances: ${(initial / MiB).toFixed(1)} → ${(a.heap() / MiB).toFixed(1)} MiB (+${grown.toFixed(1)}); control ${cuts} cuts never freed: ${(before / MiB).toFixed(1)} → ${(b.heap() / MiB).toFixed(1)} MiB (+${control.toFixed(1)})`);
     expect(control).toBeGreaterThan(0);
   }, 600_000);
 });
