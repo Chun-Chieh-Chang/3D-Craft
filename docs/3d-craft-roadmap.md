@@ -139,7 +139,7 @@ M1 的 golden vectors 只覆蓋 `Map` 與少量數值，未覆蓋 Comlink（結�
 ├─ apps/
 │  ├─ desktop/src-tauri/       # Tauri v2 桌面宿主（依賴 craft-host 與 craft-protocol）
 │  ├─ web/                     # React 19 + Three.js 前端（新增 worker/frame.ts 與 worker/transport.ts）
-│  └─ mcp/                     # MCP Server（M5 對接原生 craft-host）
+│  └─ mcp/                     # MCP Server（原訂 M5 對接原生 craft-host，2026-12-26 取消）
 ├─ packages/                   # 既有 TS 套件（維持 @3db/* 命名以保護既有測試與型別穩定）
 ├─ tests/                      # phase0~phase8 / golden / e2e / acceptance 黃金驗證網
 └─ native/                     # ★ 新增：Rust + C++ 原生引擎 Workspace
@@ -156,7 +156,7 @@ M1 的 golden vectors 只覆蓋 `Map` 與少量數值，未覆蓋 Comlink（結�
       ├─ craft-engine/         # [Layer 3] 特徵再生 DAG、組件拘束與 Rayon 運動掃描、特徵辨識、工程圖 AutoDrawer、CAD/Mesh IO
       ├─ craft-worker/         # [Layer 4] 獨立無視窗運算子行程執行檔 (craft-worker.exe)
       ├─ craft-host/           # [Layer 4] 子行程監理器 (Supervisor)、Named Pipe/SHM 通訊、高水位雙緩衝熱替換
-      └─ craft-cli/            # [Layer 5] 原生高速無頭 CLI / 批次驗證入口（M5）
+      └─ craft-cli/            # [Layer 5] 原生高速無頭 CLI / 批次驗證入口（原訂 M5，2026-12-26 取消）
 ```
 
 ```mermaid
@@ -561,31 +561,46 @@ C++ 例外一旦穿透 `extern "C"` / `cxx` 邊界進入 Rust stack frame 即屬
 
 ---
 
-### Milestone 5（M5）：純原生桌面收尾、無頭 CLI / MCP 統一與跨平台 CI 發佈（預估 3～4 週）
+### Milestone 5（M5）：桌面版可安裝、可使用、可發佈
 
-> **狀態：未開工（2026-12-26）**。本節以 M4 完成、原生引擎成為預設為前提；M4 已停止，本節要改寫或取消，待使用者決定。
+> **狀態：計畫已採用，未開工（使用者裁決 2026-12-26）**。M4 停止後，本節改寫成不依賴原生引擎；原條文見 git 歷史。何時開工待使用者指示（安裝檔工作 2026-12-20 裁決暫緩，尚未解除）。
 
-**階段目標**：完成 `3D-Craft` 純原生桌面端打包瘦身，將 MCP Server 與 CLI 全面接上原生 `craft-host`，並建立自動化跨平台建置與發佈管線。
+**階段目標**：在一台沒裝過開發工具的 Windows 電腦上，能安裝 3D-Craft、建模、出圖，也能讓 AI 經 MCP 操作它。速度不是本階段的目標。
 
-#### 具體檔案改動點
-- **新增**：
-  - `native/crates/craft-cli/`（原生高速無頭 CAD CLI）
-  - `.github/workflows/native-ci.yml`（M1b 已建立基本守門；M5 擴充為 Linux 原生建置與快取矩陣；macOS 依使用者 2026-12-23 裁決不做）
-- **修改**：
-  - [apps/mcp/package.json](../apps/mcp/package.json) 與 `packages/cli`：改為直接驅動原生 `craft-host` / `craft-worker`（或提供純 Rust `3d-craft-mcp.exe` 執行檔），卸除無頭模式下載入 43 MB `libcascade` WASM 的啟動瓶頸。
-  - [apps/desktop/src-tauri/tauri.conf.json](../apps/desktop/src-tauri/tauri.conf.json) 與 [apps/desktop/src-tauri/src/main.rs](../apps/desktop/src-tauri/src/main.rs)：桌面版建置預設排除前端 `.wasm` 資產（Web Worker 保留於獨立 `web-legacy` build target 作為永久交叉驗證 Oracle），收斂工作區與啟動器命名至 `3D-Craft`（向下相容讀取既有 `.3dbx` / `.3dba` / `.3dbd` / `.3dbp` 副檔名與舊資料夾）。
-  - [docs/project-state.md](../docs/project-state.md)、[THIRD_PARTY_NOTICES.md](../THIRD_PARTY_NOTICES.md)、[docs/repository-inventory.md](../docs/repository-inventory.md)（`npm run docs:sync`）。
+#### 使用者裁決（2026-12-26）
+- **與 3D-Builder 並存**：3D-Craft 是獨立的程式，有自己的安裝資料夾；安裝、升級、解除安裝都不得更動已安裝的 3D-Builder。
 
-#### Go / No-Go 量化驗收指標
-- [ ] **桌面端 0 WASM 與極速冷啟動**：Tauri 桌面版前端 Bundle 不含 `.wasm`，幾何引擎冷啟動 `init()`（`occtMs + gcsMs`）**< 50 ms**，WebView2 渲染行程常駐記憶體較 WASM 版降低 **> 150 MiB**。
-- [ ] **MCP 引擎時間**：以固定的一份 `bench:agent` 錄製（8 題的全部工具呼叫）在兩個引擎上重播，「伺服器啟動＋工具呼叫」的合計時間較 WASM 版縮短 **≥ 1.8x**。
-  - 兩個引擎交替至少三輪，各題取中位數後加總；機器閒置。
-  - 每次呼叫的成敗與 WASM 相同；忽略耗時後，回答內容相同，數值只容許末位的浮點差。
-  - 另以原生引擎真的跑一次 `bench:agent`，8 題全部通過；總時間只記錄，不設門檻。
-  - ~~原條文：`npm run bench:agent` 端到端總耗時縮短 ≥ 3x。~~ **使用者裁決修改（2026-12-24）**：引擎只佔總時間 2.9%，原條文即使引擎不花時間也只有 1.03x（ADR 1006 §10）。這是量測之後調整的驗收對象與門檻，不是達標；探針實測 2.10x，本項維持未勾，等產品的 MCP 接上原生引擎後量。
-- [ ] **MCP 乾淨安裝**：通過 [docs/mcp-clean-acceptance.md](../docs/mcp-clean-acceptance.md) 乾淨安裝驗收（原與上一項同條，2026-12-24 拆開，內容未改）。
-- [ ] **全量 E2E UI 驗收**：執行完整 `npm run verify:ui`（全部可執行瀏覽器／桌面互動腳本，執行期間嚴禁改碼），**100% 通過**。
-- [ ] **發佈前全綠門檻**：`npm run prepush`、`cargo test --manifest-path native/Cargo.toml --workspace`、`cargo clippy --manifest-path native/Cargo.toml --workspace -- -D warnings` 與 NSIS 安裝包乾淨環境實機啟動驗證全數通過。
+#### 已查到的事實（2026-12-26，只讀設定與紀錄，沒有執行）
+- `windows-release-package.yml` 在本版本庫沒有執行過，GitHub 上也沒有任何發行版與標籤。
+- 它的升級測試要從本版本庫下載 `3D-Builder_0.12.0` 安裝檔，這個檔案不存在。
+- 它到 `%LOCALAPPDATA%\3D-Builder` 找程式；新安裝檔的產品名稱是 `3D-Craft`，識別碼是 `app.3dcraft.desktop`。
+- 目前版本是 0.12.0，本機已有 `v0.13.0`、`v0.13.1` 標籤，依[版本規則](versioning.md)升次版號會被拒絕。
+- 安裝檔沒有設定數位簽章。
+
+#### 工作項目（依序）
+1. **安裝檔與發佈流程**：
+   - 安裝資料夾統一為 `3D-Craft`，流程中的 `3D-Builder` 路徑一併改掉。
+   - 決定 3D-Craft 自己的版本號起點，處理與既有標籤的衝突。
+   - 第一版沒有前一版可升級，升級測試改成 3D-Craft 對 3D-Craft；在有前一版之前，明列為未驗證。
+   - 新增並存檢查：先裝 3D-Builder，再安裝與解除安裝 3D-Craft，確認前者的檔案與登錄項目不變。同時查清兩者有沒有共用資料夾、埠位或檔案關聯。
+2. **MCP 安裝驗收**：以安裝後的程式跑 [mcp-clean-acceptance.md](mcp-clean-acceptance.md)。
+3. **正式版桌面實際操作**：從介面建模、工程圖中文字、匯入 STEP、選用楷體並匯出 PDF。
+4. **長時間使用的記憶體**：升級 libcascade 後，重新量多久會到 512 MiB 的自動重啟門檻，再決定門檻要不要改。
+5. **發行前總檢查**。
+
+#### Go / No-Go 驗收指標
+- [ ] **發佈流程**：`windows-release-package.yml` 在 GitHub 完整通過一次，含安裝、啟動、解除安裝與並存檢查。
+- [ ] **MCP 乾淨安裝**：五步全過；安裝後的檔案與打包內容逐檔一致。
+- [ ] **桌面實際操作**：第 3 項的每個操作都在安裝後的正式版完成，並留下紀錄。
+- [ ] **記憶體**：有長時間實測數據，讀 `wasmMemory`，起始值大於 0。
+- [ ] **總檢查**：`npm run prepush`、完整 `npm test`、完整 `npm run verify:ui`、`cargo test` 與 `cargo clippy -- -D warnings` 全部 0 失敗；跳過的項目逐項列出，不算通過。
+
+#### 不做的項目
+- 桌面版 0 WASM、冷啟動 < 50 ms、記憶體減少 > 150 MiB，以及 MCP 引擎時間 ≥ 1.8x：都以原生引擎為前提。這是範圍取消，不是達標。
+- 原生命令列工具 `craft-cli`：沿用現有的 `packages/cli`。
+- 數位簽章：先不做，說明中要寫明 Windows 可能顯示不明發行者的警告。
+
+已在使用的原生讀檔（`probeIges`、`readStepAssembly`）保留；預設關閉的引擎（約 5 MiB）先留在安裝檔內。
 
 ---
 
