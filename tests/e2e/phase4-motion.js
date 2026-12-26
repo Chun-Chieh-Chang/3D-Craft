@@ -64,8 +64,17 @@ const transform = (pose, [px, py, pz]) => {
   return [m[0] * px + m[4] * py + m[8] * pz + m[12], m[1] * px + m[5] * py + m[9] * pz + m[13], m[2] * px + m[6] * py + m[10] * pz + m[14]];
 };
 /** The lift the pin shows (mm): its flange above the plate top. */
-const liftShown = () => transform(store.assembly.poseOf('pin'), [0, 15, 0])[1] - 15;
-const collided = () => [...store.viewer.collidedInstances].sort().join(',');
+const liftShown = () => {
+  const lift = transform(store.assembly.poseOf('pin'), [0, 15, 0])[1] - 15;
+  if (store.viewer.instances.has('pin')) {
+    const drawn = store.viewer.instances.get('pin').group.matrix.elements;
+    const y = drawn[1] * 0 + drawn[5] * 15 + drawn[9] * 0 + drawn[13] - 15;
+    // what is on the screen, not only where the assembly says it is (until 2026-12-22 the timeline moved the one and not the other)
+    H.check(Math.abs(y - lift) < 1e-6, `the pin is drawn where it is: drawn at lift ${y.toFixed(6)}, it is at ${lift.toFixed(6)}`);
+  }
+  return lift;
+};
+const collided = () => [...store.viewer.collidedInstances, ...store.viewer.collidedParts].sort().join(',');
 const runAndWait = async () => {
   await click('motionRun');
   await H.waitFor(() => draft()?.run && draft().run.status !== 'running', 120000, 'the study to run');

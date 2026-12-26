@@ -4,6 +4,8 @@
 - 狀態：探針報告（未進入正式實作）
 - 相關：G08（plan.md）、C05（acceptance.md）、ADR 0194（延伸既定語意）、trim/extend 實作（`packages/sketch/src/ops.ts`）
 
+> 樣條與 Bézier 的分割已由 [ADR 0314](0314-splitting-splines.md) 實作。
+
 ## 1. 探針目的
 
 G08 要求「獨立 Split 與參照繼承」：分割工具須定義 ID、尺寸與外部參照繼承，不能只畫新線。本探針先證實精確幾何／參照／求解可行，再核定範圍（plan.md P5：每項探針 2–4 日）。

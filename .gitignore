@@ -46,3 +46,7 @@ tests/kit/standard-baseline.kit.ts
 
 # ISO standards are licensed single-user documents; keep them out of the repository
 isodoc/
+
+# Local run dashboards and verify:ui results; machine records, not project files
+.claude/dashboard/
+.claude/verify-ui-*.json

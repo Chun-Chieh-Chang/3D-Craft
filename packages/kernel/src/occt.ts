@@ -74,6 +74,8 @@ export class ShapeIndex {
     oc.TopExp.MapShapes(shape, type as never, map);
     const index = new ShapeIndex(map);
     for (let i = 1; i <= map.Extent(); i++) index.keys.push(map.FindKey(i));
+    // the keys go with the arena too, whether or not the caller disposes of the index before
+    arena.own({ delete: () => index.dispose() });
     return index;
   }
 

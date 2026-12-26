@@ -1,7 +1,7 @@
 import { t } from '@3db/i18n';
 import type { Id, SketchFeature } from '@3db/model';
 import { Nodes, reverseNurbs, signedAreaOf, TOL } from './profiles';
-import { controlSamples } from './interact';
+import { splineSamples } from './interact';
 import { contourArea, textContours } from './font';
 import type { Loop2, P2, Region2, Segment2, SolvedSketch } from './types';
 
@@ -253,7 +253,9 @@ export function findOutlines(sketch: SketchFeature, solved: SolvedSketch): Outli
     } else if (g.type === 'ellipse') {
       loops.push({ loop: [{ kind: 'ellipse', c: g.c, rx: g.majorRadius, ry: g.minorRadius, angle: g.angle, source: e.id }], ccw: true });
     } else if (g.type === 'spline') {
-      if (g.closed) {
+      if (g.closed && g.nurbs) {
+        loops.push({ loop: [{ kind: 'spline', points: splineSamples(g), closed: false, nurbs: { ...g.nurbs, poles: g.points }, source: e.id }], ccw: true });
+      } else if (g.closed) {
         loops.push({ loop: [{ kind: 'spline', points: g.points, closed: true, source: e.id }], ccw: true });
       } else if (g.points.length >= 2 && g.pointIds.length >= 2) {
         edges.push({
@@ -262,7 +264,7 @@ export function findOutlines(sketch: SketchFeature, solved: SolvedSketch): Outli
           // a spline drawn by its poles (Bézier, B-spline) is that curve, the same as in a profile: its samples, and its poles for the solid
           make: (fwd) => ({
             kind: 'spline',
-            points: g.bezier || g.nurbs ? controlSamples(g.points, g.nurbs, !fwd) : fwd ? g.points : [...g.points].reverse(),
+            points: g.bezier || g.nurbs ? splineSamples(g, !fwd) : fwd ? g.points : [...g.points].reverse(),
             closed: false,
             ...(g.bezier ? { bezierPoles: fwd ? g.points : [...g.points].reverse() } : {}),
             ...(g.nurbs ? { nurbs: fwd ? { ...g.nurbs, poles: g.points } : reverseNurbs({ ...g.nurbs, poles: g.points }) } : {}),

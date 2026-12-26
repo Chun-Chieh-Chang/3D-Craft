@@ -930,6 +930,8 @@ export class Viewer {
   private hoveredInstance: string | null = null;
   private selectedInstances = new Set<string>();
   private collidedInstances = new Set<string>();
+  /** Single instances shown red, by their own key (a copy of a pattern, not its seed and the other copies). */
+  private collidedParts = new Set<string>();
   /** A see-through instance following the cursor while a component is being placed. */
   private ghost: Instance | null = null;
   private dragInstances = false;
@@ -1522,9 +1524,10 @@ export class Viewer {
     this.paintInstances();
   }
 
-  /** Components shown red: what a dragged component has run into (A3.6). */
-  setCollidedComponents(keys: Iterable<string>): void {
+  /** Components shown red: what a dragged component has run into (A3.6). `parts`: single instances instead, by their own keys. */
+  setCollidedComponents(keys: Iterable<string>, parts: Iterable<string> = []): void {
     this.collidedInstances = new Set(keys);
+    this.collidedParts = new Set(parts);
     this.paintInstances();
   }
 
@@ -1539,8 +1542,8 @@ export class Viewer {
     // 移除隱藏線 draws the bodies as paper: a component's own color is not shown there
     const own = this.displayMode !== 'hiddenRemoved';
     let colored = false;
-    for (const inst of this.instances.values()) {
-      const state = this.collidedInstances.has(inst.owner) ? COLORS.componentCollided : inst.owner === this.hoveredInstance ? COLORS.componentHover : this.selectedInstances.has(inst.owner) ? COLORS.componentSelected : null;
+    for (const [key, inst] of this.instances) {
+      const state = this.collidedInstances.has(inst.owner) || this.collidedParts.has(key) ? COLORS.componentCollided : inst.owner === this.hoveredInstance ? COLORS.componentHover : this.selectedInstances.has(inst.owner) ? COLORS.componentSelected : null;
       const color = own ? inst.color : null;
       colored ||= color !== null;
       (inst.body.material as THREE.MeshStandardMaterial).color.set(state ?? color ?? COLORS.body);
@@ -3855,6 +3858,7 @@ export class Viewer {
     this.pendingFit = false;
     const box = this.contentBox();
     if (this.overlayGroup) box.union(overlayFitBox(this.overlayGroup));
+    if (this.sketchGroup) box.union(overlayFitBox(this.sketchGroup));
     if (this.picturesGroup) box.union(new THREE.Box3().setFromObject(this.picturesGroup));
     if (box.isEmpty()) box.set(new THREE.Vector3(-50, -50, -50), new THREE.Vector3(50, 50, 50));
     const center = box.getCenter(new THREE.Vector3());
@@ -4138,6 +4142,48 @@ export class Viewer {
     return new Promise((resolve) => this.renderer.domElement.toBlob(resolve, 'image/png'));
   }
 
+  /** While a picture of a film is drawn: its size, in place of the canvas's own. */
+  private filmSize: { w: number; h: number } | null = null;
+
+  /**
+   * Draws pictures of a film (ADR 0313), each `width` x `height` pixels, from the view as it is now: what the canvas shows is all in them, with more round it
+   * where the shapes differ, however the view is moved meanwhile. A picture is drawn, handed to `take` and the screen drawn again in one step, so it is never seen.
+   */
+  film(width: number, height: number): <T>(take: (canvas: HTMLCanvasElement) => T) => T {
+    if (![width, height].every((n) => Number.isInteger(n) && n > 0)) throw new RangeError('Invalid film size');
+    const shot = this.camera.clone(), target = this.controls.target.clone();
+    const { w, h } = this.canvasSize();
+    const cx = (shot.left + shot.right) / 2, cy = (shot.top + shot.bottom) / 2;
+    const unit = Math.max((shot.right - shot.left) / width, (shot.top - shot.bottom) / height);
+    if (w > 1 && h > 1) Object.assign(shot, { left: cx - (unit * width) / 2, right: cx + (unit * width) / 2, top: cy + (unit * height) / 2, bottom: cy - (unit * height) / 2 });
+    return (take) => {
+      const r = this.renderer, ratio = r.getPixelRatio();
+      const kept = this.camera.clone(), keptTarget = this.controls.target.clone();
+      const lines = [...this.measureMaterials, ...this.datumMaterials, ...this.edgeMaterials];
+      const use = (camera: THREE.OrthographicCamera, at: THREE.Vector3, size: { w: number; h: number }) => {
+        this.camera.copy(camera, false);
+        this.camera.updateProjectionMatrix();
+        this.controls.target.copy(at);
+        for (const m of lines) m.resolution.set(size.w, size.h);
+      };
+      try {
+        this.filmSize = { w: width, h: height };
+        r.setPixelRatio(1);
+        r.setSize(width, height, false);
+        use(shot, target, this.filmSize);
+        this.render();
+        return take(r.domElement);
+      } finally {
+        this.filmSize = null;
+        const screen = { w: this.container.clientWidth, h: this.container.clientHeight };
+        r.setPixelRatio(ratio);
+        if (screen.w > 0 && screen.h > 0) r.setSize(screen.w, screen.h);
+        use(kept, keptTarget, screen);
+        this.render();
+      }
+    };
+  }
+
   /** Display only: grid visibility never enables snapping or changes model geometry. */
   setGridVisible(visible: boolean, spacing = 5): void {
     if (typeof visible !== 'boolean' || !Number.isFinite(spacing) || spacing <= 0) throw new RangeError('Invalid viewport grid settings');
@@ -4155,14 +4201,15 @@ export class Viewer {
 
   private updateGrid(): void {
     this.camera.updateMatrixWorld();
-    const key = [this.container.clientHeight, this.gridSpacing, ...this.gridFrame.origin, ...this.gridFrame.xDir, ...this.gridFrame.yDir, ...this.gridFrame.normal, ...this.camera.matrixWorld.elements, ...this.camera.projectionMatrix.elements].join(',');
+    const height = this.filmSize?.h ?? this.container.clientHeight;
+    const key = [height, this.gridSpacing, ...this.gridFrame.origin, ...this.gridFrame.xDir, ...this.gridFrame.yDir, ...this.gridFrame.normal, ...this.camera.matrixWorld.elements, ...this.camera.projectionMatrix.elements].join(',');
     if (key === this.gridKey) return;
     this.gridKey = key;
     if (this.gridGroup) { disposeGroup(this.gridGroup); this.gridScene.remove(this.gridGroup); }
     const group = new THREE.Group();
     // The levels fade continuously with zoom (see referenceGrid), all in the major-line colour. A fading line writes no depth, so one
     // that has almost faded away cannot cut a background-coloured line through the model drawn after it.
-    for (const { positions, opacity } of referenceGrid(this.camera, this.container.clientHeight, this.gridSpacing, this.gridFrame)) {
+    for (const { positions, opacity } of referenceGrid(this.camera, height, this.gridSpacing, this.gridFrame)) {
       const geometry = new THREE.BufferGeometry();
       geometry.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
       group.add(new THREE.LineSegments(geometry, new THREE.LineBasicMaterial({ color: COLORS.grid, transparent: opacity < 1, opacity, depthTest: true, depthWrite: opacity >= GRID_MID_OPACITY })));
@@ -4174,8 +4221,8 @@ export class Viewer {
   private render(): void {
     this.updateSilhouettes();
     const r = this.renderer;
-    const w = this.container.clientWidth;
-    const h = this.container.clientHeight;
+    const w = this.filmSize?.w ?? this.container.clientWidth;
+    const h = this.filmSize?.h ?? this.container.clientHeight;
     r.setViewport(0, 0, w, h);
     r.clear();
     r.render(this.backgroundScene, this.backgroundCamera);

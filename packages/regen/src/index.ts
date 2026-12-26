@@ -22,6 +22,7 @@ export * from './outlineReferenceCore';
 
 export * from './flatDrawing';
 export * from './entrance';
+export * from './valueCorner';
 export * from './recognize';
 export * from './section';
 export * from './budget';

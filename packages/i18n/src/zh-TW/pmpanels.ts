@@ -6,6 +6,7 @@ export const pmpanels = {
   'entity.arc': '圓弧',
   'entity.ellipse': '橢圓',
   'entity.spline': '樣條曲線',
+  'entity.offsetCurve': '偏移曲線',
   'entity.text': '文字',
   'entity.construction': '幾何建構線',
   'dimension.generic': '尺寸',

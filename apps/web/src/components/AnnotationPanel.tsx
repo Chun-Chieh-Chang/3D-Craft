@@ -188,13 +188,23 @@ function AnnotationFields({ a }: { a: Annotation }) {
       onReset={() => d.setAnnotation(a.id, { color: null })}
     />
   );
-  if (a.kind === 'note')
+  if (a.kind === 'note') {
+    // a note linked to a feature shows what it says now; typing over it lets the link go (ADR 0309)
+    const callouts = a.modelText === undefined ? null : d.calloutsOf(a.view);
+    const gone = callouts !== null && !callouts.some((c) => c.key === a.modelText);
+    const read = d.noteAsRead(a);
+    const text = read.kind === 'note' ? read.text : a.text;
     return (
       <>
         {colorControl}
+        {a.modelText !== undefined && (
+          <div className={`pm-row${gone ? ' warning-text' : ''}`} data-field="noteModelText">
+            <span>{gone ? t('drawingUi.modelWordsGone') : t('drawingUi.modelWords', { text })}</span>
+          </div>
+        )}
         <label className="pm-row">
           <span>{t('drawingUi.noteText')}</span>
-          <NoteBox value={a.text} onCommit={(v) => d.setAnnotation(a.id, { text: v })} />
+          <NoteBox value={text} onCommit={(v) => d.setAnnotation(a.id, { text: v })} />
         </label>
         <DrawingTextWidthField field="noteWrapWidth" value={a.wrapWidth} onCommit={(wrapWidth) => d.setAnnotation(a.id, { wrapWidth })} />
         <label className="pm-row">
@@ -218,6 +228,7 @@ function AnnotationFields({ a }: { a: Annotation }) {
         )}
       </>
     );
+  }
   if (a.kind === 'revision') {
     const revOptions = (drw.doc.revisionHistory ?? []).map((r) => r.revision);
     return (
@@ -492,7 +503,7 @@ export function AnnotationPanel() {
             onClick={(e) => d.pick([{ kind: 'annotation', id: a.id }], e.ctrlKey || e.metaKey ? 'toggle' : 'replace')}
             data-annotation={a.id}
           >
-            <span className="name">{annotationLabel(a)}</span>
+            <span className="name">{annotationLabel(d.noteAsRead(a))}</span>
             <button title={t('drawingUi.annDelete')} onClick={(e) => (e.stopPropagation(), d.deleteAnnotations([a.id]))}>
               ✕
             </button>

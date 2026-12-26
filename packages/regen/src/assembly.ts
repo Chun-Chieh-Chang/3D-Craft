@@ -1,5 +1,5 @@
-import { ANGLE_DRIVER_MARGIN, MOTION_DRIVER_TYPES, turnSidesProblem, type MotionStudy, composePose, DATUM_PLANES, mateEnds, evalAngle, evalLength, isDatumPlaneName, motionDriver, motionProblem, motionValues, type AssemblyDoc, type Id, type InnerPoses, type Mate, type MateRef, type PlaneFrame, type Pose, type Ref, type SourceTree, type Vec3 } from '@3db/model';
-import { driverValue, turnProblem, turnValue, MotionError, placed, solve, sweepMotion, type BodyResult, type MateEnd, type MateGeometry, type MateSpec, type MateState, type MotionSweep, type MotionSweepOptions, type MoveGoal, type SolverBody } from '@3db/assembly';
+import { ANGLE_DRIVER_MARGIN, ASSEMBLY_AXES, MOTION_DRIVER_TYPES, turnSidesProblem, type MotionStudy, composePose, DATUM_PLANES, mateEnds, evalAngle, evalLength, isDatumPlaneName, motionDriver, motionProblem, motionValues, type AssemblyDoc, type Id, type InnerPoses, type Mate, type MateRef, type PatternAxis, type PatternLine, type PlaneFrame, type Pose, type Ref, type SourceTree, type Vec3 } from '@3db/model';
+import { axisOf, driverValue, turnProblem, turnValue, MotionError, placed, solve, sweepMotion, type BodyResult, type MateEnd, type MateGeometry, type MateSpec, type MateState, type MotionSweep, type MotionSweepOptions, type MoveGoal, type SolverBody } from '@3db/assembly';
 import { rethrowTrap, type EdgeInfo, type FaceInfo, type Topology } from '@3db/kernel';
 import { resolveRef, type ElementNames } from '@3db/naming';
 import { t } from '@3db/i18n';
@@ -57,7 +57,7 @@ export function solveAssemblyTree(doc: AssemblyDoc, trees: Readonly<Record<Id, S
 }
 
 
-export { MotionError, type ClearancePoint, type MateState } from '@3db/assembly';
+export { motionComponentsOf, MotionError, type ClearancePoint, type MateState } from '@3db/assembly';
 
 /** The solved assembly (A3.2, A3.4): derived from the document and its parts, never stored. */
 export interface AssemblyResult {
@@ -320,6 +320,29 @@ export function mateGeometryIn(ref: Ref, path: readonly Id[] | undefined, source
   if (!pose || !source.parts.has(first)) return t('subassembly.noComponent', { what, id: first });
   const inner = mateGeometryIn(ref, rest, source.parts.get(first) ?? null, what);
   return typeof inner === 'string' ? inner : placed(inner, pose);
+}
+
+/**
+ * A component pattern's direction or axis found in the assembly (C15.13): one of its own axes, or the line an element of a component stands for (a
+ * plane's normal, a straight edge, an axis) where `poseOf` has the component. Null when it cannot be found, and a face or edge only by its own name:
+ * the pattern then has no copies and is reported. For components that are parts, from their rebuilt models (the app finds the same line in what its
+ * worker sent it, `lineOf` in state/assembly.ts).
+ */
+export function patternLineOf(axis: PatternAxis, partOf: (componentId: Id) => MatePart | null, poseOf: (componentId: Id) => Pose | null): PatternLine | null {
+  if (axis.kind === 'axis') return ASSEMBLY_AXES[axis.axis];
+  const { component, path, ref } = axis.ref;
+  if (path?.length) return null;
+  const part = component === null ? null : partOf(component);
+  const pose = component === null ? null : poseOf(component);
+  if (component !== null && (!part || !pose)) return null;
+  const names = ref.kind === 'face' ? part?.names.faces : ref.kind === 'edge' ? part?.names.edges : null;
+  if (names && !names.includes(ref.name)) return null;
+  const own = mateGeometry(ref, part);
+  if (typeof own === 'string') return null;
+  const g = pose ? placed(own, pose) : own;
+  if (g.kind === 'plane') return { origin: g.origin, dir: g.normal };
+  const line = axisOf(g);
+  return line ? { origin: line.p, dir: line.d } : null;
 }
 
 /** The middle of a part or a sub-assembly and about its radius (see `extentOf`). */

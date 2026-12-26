@@ -204,14 +204,14 @@ describe('collisions in a motion study, against closed forms (ADR 0301 S3)', () 
     for (const f of sweep.frames) expect(f.value).toBeLessThan(truth);
   });
 
-  it('a pair further apart than the least clearance so far is only bounded, not measured: a block moving away from the wall is measured twice', () => {
+  it('a pair further apart than the least clearance so far is only bounded, not measured: a block moving away from the wall is measured once', () => {
     const { bodies, specs, clearance, calls } = slider(30, 5);
     const sweep = sweepMotion(bodies, specs, { mate: 'drive', from: 25, to: 5 }, { clearance });
     expect(sweep.stop).toEqual({ reason: 'done' });
-    expect(calls.length).toBe(sweep.frames.length);
-    // at the start (every pair, nothing known) and at the first step (nothing had moved at the start, so no clearance of the study was known yet);
-    // after that the block has moved, its start's 4 mm is the least, and the wall is further than that in every frame
-    expect(sweep.clearance!.measured).toBe(2);
+    expect(calls.length).toBe(sweep.frames.length + 1); // and the start once more, when the block is first seen to move
+    // at the start the pair is only asked whether it touches (it does not); once the block is seen to move, its start's 4 mm is measured and is the
+    // least, and the wall is further than that in every frame
+    expect(sweep.clearance!.measured).toBe(1);
     expect(sweep.clearance!.least!.value).toBe(25);
     expect(Math.abs(sweep.clearance!.least!.distance - 4)).toBeLessThanOrEqual(SOLVED);
   });

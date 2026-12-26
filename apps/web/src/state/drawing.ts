@@ -1,4 +1,4 @@
-import { t } from '@3db/i18n';
+import { getLocale, t, withLocale } from '@3db/i18n';
 import {
   CommandError,
   DrawingHistory,
@@ -11,6 +11,7 @@ import {
   axesOf,
   buildBom,
   isDerived,
+  leafName,
   leavesOf,
   mirrorKey,
   patternLeavesOf,
@@ -53,6 +54,14 @@ import {
   type AnnotationPatch, dimensionRefs,
   displayOf,
   drawingPageForOutput,
+  rightOf,
+  sheetUp,
+  applyDrawingCommand,
+  calloutText,
+  hostsCallout,
+  unsaidCallouts,
+  withModelWords,
+  type FeatureCallout,
   currentDrawingRevision,
   allViews,
   isShaded,
@@ -60,7 +69,8 @@ import {
   type ViewCorner } from '@3db/model';
 import { drawingFileName, writeDrawingFile } from '@3db/io';
 import { alignCollinear, arrangeDimensions, attachedAnnotations, FontError, SHADE_SHEET_PX, type PreviewMesh, readTrueType, resolveLines, revisionTableOverlaps, sectionMissed, toDxf, toPdf, turnLines, visibleElements, type DxfMode, type PresetFontId, type TrueTypeFont, type VisibleElements } from '@3db/drawing';
-import { autoDimensions, buildScene, type DimensionDraft, type DimensionMode, type Pickable, FIRST_OFFSET, OFFSET_STEP, ratio, scaleOf, STANDARD_SCALES, centreViews, fitViews, toSvg, type AutoDimensionOptions, type DimensionOutcome, type ElementsResult, type HoleRow, type PlacedView, type ViewBom, type Scene, type ViewLines } from '@3db/drawing';
+import { clutterOf, drawingSheetMetrics, factsOf, itemsBounds, noteAway, NOTE_REACHES, noteSpots, sheetItems, TEXT_CLEARANCE, textsOnPart, toView } from '@3db/drawing';
+import { autoDimensions, withoutRepeats, buildScene, type DimensionDraft, type DimensionMode, type Pickable, FIRST_OFFSET, OFFSET_STEP, ratio, scaleOf, STANDARD_SCALES, centreViews, fitViews, toSvg, type AutoDimensionOptions, type DimensionOutcome, type ElementsResult, type HoleRow, type PlacedView, type ViewBom, type Scene, type ViewLines } from '@3db/drawing';
 import type { Remote } from 'comlink';
 import { download, fileIn, pathIn, pickDrawingSaveTarget, pickDwgExportTarget, pickFontFile, writeFile } from '../files';
 import type { KernelApi } from '../worker/protocol';
@@ -105,6 +115,17 @@ export interface DrawingSource {
  * is to be (and dragged along it) or where the middle of the circle is (and dragged out to its edge), on the view it is over. `surface`: the next point on the sheet puts a
  * surface finish symbol on the view under it (C16.5).
  */
+/** What an element of a view is to a dimension, from the view alone (`factsOf`); a cylinder seen from the side by its axis. */
+function seenAs(f: ViewFeature | undefined, axes: ViewAxes): ElementFacts | null {
+  if (!f || f.type === 'centre') return null;
+  if (f.type !== 'axis') return factsOf(f, axes);
+  if (f.cone) return null;
+  const l = Math.hypot(f.to[0] - f.from[0], f.to[1] - f.from[1]) || 1;
+  const [r, u] = [rightOf(axes), sheetUp(axes)];
+  const at = (x: number, y: number): [number, number, number] => [r[0] * x + u[0] * y, r[1] * x + u[1] * y, r[2] * x + u[2] * y];
+  return { kind: 'face', type: 'cylinder', point: at(f.from[0], f.from[1]), dir: at((f.to[0] - f.from[0]) / l, (f.to[1] - f.from[1]) / l), radius: f.radius };
+}
+
 /**
  * One thing chosen on the sheet (D-I1a, ADR 0130). Several can be chosen at once (Ctrl and a click, or a box dragged over the paper); what is done to the
  * choice — a tolerance, deleting it — is one step of the history.
@@ -264,7 +285,7 @@ export class DrawingStore {
   private cache = new Map<string, ViewLines | { error: string }>();
   private computing = false;
   private computeAgain = false;
-  private sceneCache: { pageIndex: number; doc: DrawingDoc; lines: DrawingState['lines']; elements: DrawingState['elements']; features: DrawingState['features']; boms: DrawingState['boms']; edges: DrawingState['edges']; value: { scene: Scene; placed: Map<Id, PlacedView>; dimensions: Map<Id, DimensionOutcome>; tables: Map<Id, HoleRow[]> } } | null = null;
+  private sceneCache: { pageIndex: number; doc: DrawingDoc; lines: DrawingState['lines']; elements: DrawingState['elements']; features: DrawingState['features']; boms: DrawingState['boms']; edges: DrawingState['edges']; sources: DrawingState['sources']; value: { scene: Scene; placed: Map<Id, PlacedView>; dimensions: Map<Id, DimensionOutcome>; tables: Map<Id, HoleRow[]> } } | null = null;
   /** What a view can be dimensioned from, by the part's key and where it looks from; and what an element is, by the part's key and the reference. */
   private featureCache = new Map<string, { features: ViewFeature[]; edges?: ViewEdgeSet; sketchCircles?: DrawingSketchCircle[] } | { error: string }>();
   private elementCache = new Map<string, ElementFacts | { error: string }>();
@@ -358,6 +379,17 @@ export class DrawingStore {
     const asm = view ? this.assemblyOf(this.ancestor(allViews(doc), view) ?? view) : null;
     const file = asm?.leaves.find((l) => l.id === leafId)?.file;
     return file ?? null;
+  }
+
+  /** The parts a section view cuts, by the name the assembly's tree has for them, with their place in the order the automatic hatching goes by; none for a part's own drawing. */
+  cutParts(viewId: Id): { id: string; name: string; order: number }[] {
+    const views = allViews(this.state.doc);
+    const view = viewById(views, viewId);
+    const own = view ? this.ancestor(views, view) : null;
+    const data = own ? this.assemblyData(own) : null;
+    const regions = own ? (this.state.lines.get(own.id)?.cutRegions ?? []) : [];
+    if (!data) return [];
+    return regions.filter((r) => r.cut.length > 0).map((r) => ({ id: r.component, order: r.order, name: leafName(data.doc, data.trees, r.component) }));
   }
 
   name(): string {
@@ -644,6 +676,28 @@ export class DrawingStore {
     const values = status?.status === 'ok' ? status.info?.values : undefined;
     if (!values) return null;
     return values[dim.source.constraint ? `${dim.source.feature}/${dim.source.constraint}` : dim.source.feature] ?? 'gone';
+  }
+
+  /** What the part a view shows needs said in words (ADR 0309); null while the part is not read, or for a view of an assembly or of a flat pattern. */
+  calloutsOf(viewId: Id): readonly FeatureCallout[] | null {
+    const views = allViews(this.history.doc);
+    const view = views.find((v) => v.id === viewId);
+    const path = view ? this.pathOf(view, views) : null;
+    const status = path === null ? undefined : this.state.sources.get(path);
+    return status?.status === 'ok' ? (status.info?.callouts ?? null) : null;
+  }
+
+  /** `doc` with the words linked to the part written out as the part says them now: what is drawn, measured and put out (ADR 0309). */
+  worded(doc: DrawingDoc): DrawingDoc {
+    return withModelWords(doc, (view) => this.calloutsOf(view));
+  }
+
+  /** A note as it reads now: one linked to a feature with what the part says of it, any other as it is. */
+  noteAsRead(a: Annotation): Annotation {
+    if (a.kind !== 'note' || a.modelText === undefined) return a;
+    const c = this.calloutsOf(a.view)?.find((x) => x.key === a.modelText);
+    const sheet = this.history.doc.pages.find((p) => p.views.some((v) => v.id === a.view))?.sheet;
+    return c ? { ...a, text: withLocale(sheet?.language ?? getLocale(), () => calloutText(c)) } : a;
   }
 
   private loadSources(): void {
@@ -1321,14 +1375,14 @@ export class DrawingStore {
   scene(pageIndex: number = this.state.activePageIndex): { scene: Scene; placed: Map<Id, PlacedView>; dimensions: Map<Id, DimensionOutcome>; tables: Map<Id, HoleRow[]> } {
     const pIndex = Math.max(0, Math.min(this.state.doc.pages.length - 1, pageIndex));
     const c = this.sceneCache;
-    if (c && c.pageIndex === pIndex && c.doc === this.state.doc && c.lines === this.state.lines && c.elements === this.state.elements && c.features === this.state.features && c.boms === this.state.boms && c.edges === this.state.edges) return c.value;
+    if (c && c.pageIndex === pIndex && c.doc === this.state.doc && c.lines === this.state.lines && c.elements === this.state.elements && c.features === this.state.features && c.boms === this.state.boms && c.edges === this.state.edges && c.sources === this.state.sources) return c.value;
     // the annotations fastened to the model are drawn where the model has their elements now (D-I2)
     const targetPage = page(this.state.doc, pIndex);
     const { annotations, lost } = attachedAnnotations(targetPage.annotations ?? [], this.viewsSeen(pIndex));
-    const singleDoc = drawingPageForOutput(this.state.doc, pageIndex, { ...targetPage, annotations });
+    const singleDoc = this.worded(drawingPageForOutput(this.state.doc, pageIndex, { ...targetPage, annotations }));
     const value = buildScene(singleDoc, this.state.lines, this.state.elements, this.state.features, this.state.boms);
     this.lostCache = lost;
-    this.sceneCache = { pageIndex: pIndex, doc: this.state.doc, lines: this.state.lines, elements: this.state.elements, features: this.state.features, boms: this.state.boms, edges: this.state.edges, value };
+    this.sceneCache = { pageIndex: pIndex, doc: this.state.doc, lines: this.state.lines, elements: this.state.elements, features: this.state.features, boms: this.state.boms, edges: this.state.edges, sources: this.state.sources, value };
     return value;
   }
 
@@ -1487,7 +1541,11 @@ export class DrawingStore {
     return this.state.features.get(viewId) ?? null;
   }
 
-  /** Every dimension of the view that asks for (overall size, holes, where the holes are), added in one step; the ones it already has are not made again. Returns how many were added. */
+  /**
+   * Every dimension of the view that asks for (overall size, holes, where the holes are), added in one step; the ones it already has, and those another view of the model has, are not made again. With the
+   * callouts, also the words no dimension says (ADR 0309): linked to a dimension of the view, or a note with a leader to the feature. Returns how many
+   * dimensions were added; what was added, and what this view cannot show, is said to the user.
+   */
   autoDimension(viewId: Id, options: AutoDimensionOptions): number {
     const features = this.featuresOf(viewId);
     if (!features) {
@@ -1496,7 +1554,8 @@ export class DrawingStore {
     }
     const doc = this.history.doc;
     const same = sameDrawingRef;
-    const have = page(doc).dimensions.filter((d) => d.view === viewId);
+    const pageIndex = Math.max(0, doc.pages.findIndex((p) => p.views.some((v) => v.id === viewId)));
+    const have = page(doc, pageIndex).dimensions.filter((d) => d.view === viewId);
     // a pitch circle diameter names one hole but does not say its size, so it does not stand for that hole's diameter (ADR 0279)
     const said = have.filter((h) => !(h.kind === 'diameter' && h.pitch));
     const isNew = (d: ReturnType<typeof autoDimensions>[number]) =>
@@ -1509,8 +1568,7 @@ export class DrawingStore {
               ? h.axis === d.axis && same(h.origin, d.origin)
               : (h.kind === 'diameter' || h.kind === 'radius') && (d.kind === 'diameter' || d.kind === 'radius') && same(h.ref, d.ref)),
       );
-    const drafts = autoDimensions(features, options).filter(isNew);
-    if (drafts.length === 0) return 0;
+    const { drafts, repeats } = this.notElsewhere(viewId, features, autoDimensions(features, options).filter(isNew));
     // the offsets continue outside the dimension lines the view has already
     const taken = (o: DimensionOrientation, sign: number) => have.filter((h) => h.kind === 'linear' && h.orientation === o && Math.sign(h.offset) === sign).length;
     const stacked = { horizontal: taken('horizontal', -1), vertical: taken('vertical', 1) };
@@ -1519,7 +1577,127 @@ export class DrawingStore {
       const shifted = d.kind === 'linear' && d.orientation !== 'aligned' ? { ...d, offset: d.offset + Math.sign(d.offset) * stacked[d.orientation] * OFFSET_STEP } : d;
       return { ...shifted, id: ids.take('dim'), view: viewId } as Dimension;
     });
-    return this.execute({ type: 'insertDimensions', dimensions }) ? dimensions.length : 0;
+    const words = options.callouts ? this.wordsFor(viewId, pageIndex, dimensions, ids) : { commands: [], added: 0, elsewhere: 0 };
+    const commands: DrawingCommand[] = [...(dimensions.length ? [{ type: 'insertDimensions' as const, pageIndex, dimensions }] : []), ...words.commands];
+    if (commands.length > 0 && !this.execute(commands.length === 1 ? commands[0]! : { type: 'batch', commands })) return 0;
+    // one notice for all of it: a second would take the place of the first
+    this.host.notify(
+      [
+        ...(dimensions.length > 0 ? [t('drawingUi.dimAdded', { n: dimensions.length })] : words.added === 0 && repeats === 0 ? [t('drawingUi.dimNothingNew')] : []),
+        ...(repeats > 0 ? [t('drawingUi.dimElsewhere', { n: repeats })] : []),
+        ...(words.added > 0 ? [t('drawingUi.modelWordsAdded', { n: words.added })] : []),
+        ...(words.elsewhere > 0 ? [t('drawingUi.modelWordsElsewhere', { n: words.elsewhere })] : []),
+      ].join(t('drawingUi.noticeJoin')),
+    );
+    return dimensions.length;
+  }
+
+  /** `drafts` without what another view of the same model says already, on any page (ADR 0310). The flat pattern and the folded part are not the same model. */
+  private notElsewhere(viewId: Id, features: readonly ViewFeature[], drafts: DimensionDraft[]): { drafts: DimensionDraft[]; repeats: number } {
+    const doc = this.history.doc;
+    const views = allViews(doc);
+    const modelOf = (v: DrawingView): string => {
+      let root: DrawingView | undefined = v;
+      for (let i = 0; root && isDerived(root) && i < 64; i++) root = viewById(views, root.parent);
+      return `${sourceOf(views, v)}|${!!root && this.isFlat(root.id)}`;
+    };
+    const target = viewById(views, viewId);
+    if (!target) return { drafts, repeats: 0 };
+    const own = modelOf(target);
+    const seen = doc.pages.flatMap((p) =>
+      p.views.flatMap((v) => {
+        const axes = v.id === viewId || modelOf(v) === own ? axesOf(views, p.sheet.projection, v) : null;
+        return axes ? [{ viewId: v.id, axes, features: v.id === viewId ? features : (this.featuresOf(v.id) ?? []) }] : [];
+      }),
+    );
+    const here = seen.find((v) => v.viewId === viewId);
+    return here ? withoutRepeats(drafts, here, seen, doc.pages.flatMap((p) => p.dimensions), this.state.elements) : { drafts, repeats: 0 };
+  }
+
+  /**
+   * The commands that make the drawing say the callouts of the view's part that no page says yet (ADR 0309): after a diameter or radius of this view (`added` are
+   * those just made), else as a note pointing at the feature. One this view does not show is counted in `elsewhere`; one of no face is a general note.
+   */
+  private wordsFor(viewId: Id, pageIndex: number, added: readonly Dimension[], ids: IdAllocator): { commands: DrawingCommand[]; added: number; elsewhere: number } {
+    const none = { commands: [], added: 0, elsewhere: 0 };
+    const callouts = this.calloutsOf(viewId);
+    const features = this.featuresOf(viewId);
+    if (!callouts?.length || !features) return none;
+    const commands: DrawingCommand[] = [];
+    let trial = this.history.doc;
+    // tried on copies: what is put in a document is frozen with it, and the dimensions here are still to be changed in the batch that adds them
+    const run = (cmd: DrawingCommand) => {
+      trial = applyDrawingCommand(trial, structuredClone(cmd));
+    };
+    if (added.length) run({ type: 'insertDimensions', pageIndex, dimensions: [...added] });
+    let elsewhere = 0;
+    for (const c of callouts) {
+      if (unsaidCallouts(this.worded(trial), [c]).length === 0) continue;
+      const pg = page(trial, pageIndex);
+      const text = withLocale(pg.sheet.language ?? getLocale(), () => calloutText(c));
+      const host = pg.dimensions.find((d) => d.view === viewId && hostsCallout(d, c));
+      let cmd: DrawingCommand | null;
+      if (host) cmd = { type: 'setDimension', pageIndex, dimensionId: host.id, patch: { modelWords: [...(host.modelWords ?? []), { key: c.key, text }] } } as DrawingCommand;
+      else cmd = this.noteFor(trial, viewId, pageIndex, c, text, () => ids.take('ann'));
+      if (!cmd) {
+        elsewhere++;
+        continue;
+      }
+      run(cmd);
+      commands.push(cmd);
+    }
+    return { commands, added: commands.length, elsewhere };
+  }
+
+  /** A note of a callout pointing at the feature where the view shows it, in the place that leaves the sheet least cluttered; null where the view does not show it. */
+  private noteFor(doc: DrawingDoc, viewId: Id, pageIndex: number, c: FeatureCallout, text: string, id: () => Id): DrawingCommand | null {
+    const features = this.featuresOf(viewId) ?? [];
+    const single = drawingPageForOutput(doc, pageIndex);
+    // the dimensions just made are not known to the worker yet: what they point at is read from the view's features, as for the preview of a dimension, so that the
+    // note stays clear of them too
+    const views = allViews(doc);
+    const view = views.find((v) => v.id === viewId);
+    const axes = view && axesOf(views, page(doc, pageIndex).sheet.projection, view);
+    const elements = new Map(this.state.elements);
+    if (axes)
+      for (const x of page(doc, pageIndex).dimensions) {
+        if (x.view !== viewId || elements.has(x.id)) continue;
+        elements.set(x.id, { elements: dimensionRefs(x).map((ref) => seenAs(features.find((y) => sameDrawingRef(y.ref, ref) && y.type !== 'centre'), axes)) });
+      }
+    const drawnWith = (next: DrawingDoc) => buildScene(this.worded(drawingPageForOutput(next, pageIndex)), this.state.lines, elements, this.state.features, this.state.boms);
+    const placed = drawnWith(doc).placed.get(viewId);
+    if (!placed) return null;
+    const r2 = (p: readonly [number, number]): [number, number] => [Math.round(p[0] * 100) / 100, Math.round(p[1] * 100) / 100];
+    const annId = id();
+    const insert = (note: Omit<Extract<Annotation, { kind: 'note' }>, 'id' | 'view' | 'kind' | 'text' | 'modelText'>): DrawingCommand => ({
+      type: 'insertAnnotations',
+      pageIndex,
+      annotations: [{ id: annId, view: viewId, kind: 'note', text, modelText: c.key, ...note }],
+    });
+    if (c.hosts.length === 0) {
+      const area = drawingSheetMetrics(single).area;
+      const rows = (page(doc, pageIndex).annotations ?? []).filter((a) => a.kind === 'note' && !a.leader).length;
+      return insert({ at: r2(toView(placed, [area.x + 2, area.y + 2 + rows * 6])) });
+    }
+    const feature = c.hosts.flatMap((name) => features.find((f) => f.ref.name === name && noteSpots(f, null).length > 0) ?? [])[0];
+    if (!feature) return null;
+    const frame = drawingSheetMetrics(single).frame;
+    const skip = sheetItems(single).length;
+    const viewOfDimension = new Map(page(doc, pageIndex).dimensions.map((x) => [x.id, x.view]));
+    let best: { cmd: DrawingCommand; score: number } | null = null;
+    for (const reach of NOTE_REACHES)
+      for (const spot of noteSpots(feature, resolveLines(single, this.state.lines).get(viewId)?.box)) {
+        // fastened to a hole or a boss seen as a circle, the leader follows its middle (`attachedAnnotations`): pointed there from the start
+        const on = feature.type === 'circle' ? feature.centre : spot.on;
+        const cmd = insert({ at: r2(noteAway(spot, reach, placed.scale)), leader: r2(on), ...(feature.type === 'circle' ? { attach: { ref: feature.ref, u: 0.5 } } : {}) });
+        const items = drawnWith(applyDrawingCommand(doc, cmd)).scene.items.slice(skip);
+        const box = itemsBounds(items);
+        const outside = box !== null && (box.x0 < frame.x || box.y0 < frame.y || box.x1 > frame.x + frame.w || box.y1 > frame.y + frame.h);
+        const score = clutterOf(items, TEXT_CLEARANCE, viewOfDimension).count + textsOnPart(items, annId) + (outside ? 100 : 0);
+        if (!best || score < best.score) best = { cmd, score };
+        if (score === 0) return cmd;
+      }
+    return best?.cmd ?? null;
   }
 
   /** A dimension between two elements of the view (planes, circles, …), the next line out on its side. */
@@ -1681,7 +1859,7 @@ export class DrawingStore {
   /** What 「最適比例」 changes of the sheet; null when nothing (it fits already, or nothing is drawn to fit). */
   private fitSheet(): Extract<DrawingCommand, { type: 'setSheet' }>['sheet'] | null {
     const { doc, lines, elements, features, boms, activePageIndex } = this.state;
-    const curDoc = drawingPageForOutput(doc, activePageIndex);
+    const curDoc = this.worded(drawingPageForOutput(doc, activePageIndex));
     const fit = fitViews(curDoc, lines, elements, features, boms);
     if (!fit) return null;
     const curSheet = page(doc, activePageIndex).sheet;
@@ -1695,7 +1873,7 @@ export class DrawingStore {
   /** The shift that puts the arrangement in the middle at the scale it has, the way a new drawing is put there (with the names under the views, the dimensions, the marks). */
   private centredShift(): [number, number] | null {
     const { doc, lines, elements, features, boms, activePageIndex } = this.state;
-    const curDoc = drawingPageForOutput(doc, activePageIndex);
+    const curDoc = this.worded(drawingPageForOutput(doc, activePageIndex));
     return centreViews(curDoc, lines, elements, features, boms);
   }
 

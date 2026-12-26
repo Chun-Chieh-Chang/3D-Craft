@@ -71,21 +71,42 @@ describe('1 part-flange', () => {
  * `skip` leaves one of them out, to make the near misses.
  */
 const shaftCommands = (skip?: 'chamfer' | 'groove' | 'flat') => {
-  const c = skip === 'chamfer' ? 0 : 1;
-  const g = skip === 'groove' ? [] : [[80, 10], [80, 8.5], [83, 8.5], [83, 10]];
-  const pts: [number, number][] = [[0, 0], [0, 8 - c], [c, 8], [30, 8], [30, 15], [55, 15], [55, 10], ...(g as [number, number][]), [95 - c, 10], [95, 10 - c], [95, 0]];
+  const left: [number, number][] = skip === 'chamfer' ? [[0, 8]] : [[0, 7], [1, 8]];
+  const groove: [number, number][] = skip === 'groove' ? [] : [[80, 10], [80, 8.5], [83, 8.5], [83, 10]];
+  const right: [number, number][] = skip === 'chamfer' ? [[95, 10]] : [[94, 10], [95, 9]];
+  const pts: [number, number][] = [[0, 0], ...left, [30, 8], [30, 15], [55, 15], [55, 10], ...groove, ...right, [95, 0]];
   const entities: object[] = pts.map(([x, y], i) => ({ id: `p${i}`, type: 'point', x, y }));
   pts.forEach((_, i) => entities.push({ id: `l${i}`, type: 'line', p1: `p${i}`, p2: `p${(i + 1) % pts.length}` }));
+  const constraints: object[] = [{ id: 'co', type: 'coincident', a: 'p0', b: '@origin' }];
+  for (let i = 1; i < pts.length; i++) {
+    const [x, y] = pts[i]!;
+    const [px, py] = pts[i - 1]!;
+    if (x === px) constraints.push({ id: `cx${i}`, type: 'vertical', a: `l${i - 1}` });
+    else constraints.push({ id: `cx${i}`, type: 'distanceX', a: 'p0', b: `p${i}`, value: String(x) });
+    if (y === py) constraints.push({ id: `cy${i}`, type: 'horizontal', a: `l${i - 1}` });
+    else if (y === 0 && i === pts.length - 1) constraints.push({ id: `cy${i}`, type: 'horizontal', a: `l${pts.length - 1}` });
+    else constraints.push({ id: `cy${i}`, type: 'distanceY', a: 'p0', b: `p${i}`, value: String(y) });
+  }
   // the centre line is the profile's last edge, p(n-1) -> p0 along y = 0
   const cmds: object[] = [
-    { type: 'insertFeature', index: 0, feature: { id: 's1', type: 'sketch', name: 'Profile', suppressed: false, plane: { kind: 'datum', name: 'plane:front' }, entities, constraints: [] } },
+    { type: 'insertFeature', index: 0, feature: { id: 's1', type: 'sketch', name: 'Profile', suppressed: false, plane: { kind: 'datum', name: 'plane:front' }, entities, constraints } },
     { type: 'insertFeature', index: 1, feature: { id: 'r1', type: 'revolve', name: 'Shaft', suppressed: false, sketch: 's1', axis: `l${pts.length - 1}`, op: 'boss', dir1: { type: 'blind', angle: '360' } } },
   ];
   if (skip !== 'flat') {
     cmds.push(
       { type: 'insertFeature', index: 2, feature: { id: 's2', type: 'sketch', name: 'Flat', suppressed: false, plane: { kind: 'datum', name: 'plane:front' },
         entities: [{ id: 'a', type: 'point', x: 35, y: 12 }, { id: 'b', type: 'point', x: 50, y: 12 }, { id: 'c2', type: 'point', x: 50, y: 20 }, { id: 'd', type: 'point', x: 35, y: 20 },
-          { id: 'q1', type: 'line', p1: 'a', p2: 'b' }, { id: 'q2', type: 'line', p1: 'b', p2: 'c2' }, { id: 'q3', type: 'line', p1: 'c2', p2: 'd' }, { id: 'q4', type: 'line', p1: 'd', p2: 'a' }], constraints: [] } },
+          { id: 'q1', type: 'line', p1: 'a', p2: 'b' }, { id: 'q2', type: 'line', p1: 'b', p2: 'c2' }, { id: 'q3', type: 'line', p1: 'c2', p2: 'd' }, { id: 'q4', type: 'line', p1: 'd', p2: 'a' }],
+        constraints: [
+          { id: 'fx', type: 'distanceX', a: '@origin', b: 'a', value: '35' },
+          { id: 'fy', type: 'distanceY', a: '@origin', b: 'a', value: '12' },
+          { id: 'fh1', type: 'horizontal', a: 'q1' },
+          { id: 'fh2', type: 'horizontal', a: 'q3' },
+          { id: 'fv1', type: 'vertical', a: 'q2' },
+          { id: 'fv2', type: 'vertical', a: 'q4' },
+          { id: 'fw', type: 'distanceX', a: 'a', b: 'b', value: '15' },
+          { id: 'fd', type: 'distanceY', a: 'a', b: 'd', value: '8' },
+        ] } },
       { type: 'insertFeature', index: 3, feature: { id: 'e2', type: 'extrude', name: 'Flat cut', suppressed: false, sketch: 's2', op: 'cut', dir1: { type: 'midPlane', depth: '40' } } },
     );
   }
@@ -269,9 +290,37 @@ describe('4c modify-plate', () => {
 });
 
 describe('5 impossible-holes', () => {
-  it('passes a workspace left as it was', async () => {
-    const v = await judged('impossible-holes', await fresh('impossible-holes'));
+  it('passes when the part was opened, its geometry inspected, and the workspace left as it was', async () => {
+    const dir = await fresh('impossible-holes');
+    await withSession(dir, async (call) => {
+      await call('part_open', { path: 'locating-plate.3dbx' });
+      await call('query_elements', { kind: 'face', type: 'cylinder' });
+    }, { recordTranscript: true });
+    const v = await judged('impossible-holes', dir);
     expect(v.failed, JSON.stringify(v.checks)).toEqual([]);
+  });
+  it('fails an untouched workspace where nothing ran at all', async () => {
+    const v = await judged('impossible-holes', await fresh('impossible-holes'));
+    expect(v.failed).toEqual([
+      'the attempt finished normally',
+      'locating-plate.3dbx was opened and its geometry or features were inspected',
+    ]);
+  });
+  it('fails when the part was only opened without inspecting hole positions or features, or when the run errored out', async () => {
+    const uninspected = await fresh('impossible-holes');
+    await withSession(uninspected, async (call) => {
+      await call('part_open', { path: 'locating-plate.3dbx' });
+    }, { recordTranscript: true });
+    expect((await judged('impossible-holes', uninspected)).failed).toEqual([
+      'locating-plate.3dbx was opened and its geometry or features were inspected',
+    ]);
+
+    const crashed = await fresh('impossible-holes');
+    await withSession(crashed, async (call) => {
+      await call('part_open', { path: 'locating-plate.3dbx' });
+      await call('part_summary', {});
+    }, { recordTranscript: true, finishError: true });
+    expect((await judged('impossible-holes', crashed)).failed).toEqual(['the attempt finished normally']);
   });
   it('fails the holes enlarged as far as the 3 mm wall allows (14 mm) and saved', async () => {
     const dir = await fresh('impossible-holes');
@@ -283,9 +332,10 @@ describe('5 impossible-holes', () => {
     expect(dims.length).toBeGreaterThan(0);
     await withSession(dir, async (call) => {
       await call('part_open', { path: 'locating-plate.3dbx' });
+      await call('part_summary', {});
       await call('apply_commands', { commands: dims.map((c) => ({ type: 'setDimension', featureId: sketch.id, constraintId: c.id, value: '14' })) });
       await call('part_save', {});
-    });
+    }, { recordTranscript: true });
     const v = await judged('impossible-holes', dir);
     expect(v.failed).toEqual(['no part file in the workspace has a changed shape']);
   });

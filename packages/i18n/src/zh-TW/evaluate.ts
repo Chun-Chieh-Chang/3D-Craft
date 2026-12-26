@@ -11,7 +11,7 @@ export const evaluate = {
   'ai.connecting': 'AI 連線中…',
   'ai.on': 'AI 已連線（{n} 批）',
   'ai.error.format': '連線碼格式錯誤。請貼上完整連線碼。',
-  'ai.error.port': '連線碼的連接埠無效。請重新取得連線碼。',
+  'ai.error.port': '無法連線到這個連線碼的連接埠。請在 AI 客戶端重新啟動 MCP 伺服器，再取得新的連線碼。',
   'ai.error.refused': '連線被拒絕。請確認連線碼、來源及是否已有其他視窗連線。',
   'ai.error.closed': '連線已關閉或無法建立。請確認本機 MCP 伺服器正在執行。',
   'ai.mcpTitle': '內建 MCP 伺服器（免裝 Node.js）',

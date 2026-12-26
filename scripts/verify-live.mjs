@@ -83,7 +83,7 @@ try {
   writeFileSync(resolve(root, 'out/live/connected.png'), Buffer.from((await send('Page.captureScreenshot', { format: 'png' })).data, 'base64'));
   await evaluate('S.openDialog(null)');
   const commands = [
-    { type: 'insertFeature', index: 0, feature: { id: 'live-sketch', name: 'Live circle', type: 'sketch', suppressed: false, plane: { kind: 'datum', name: 'plane:top' }, entities: [{ id: 'p', type: 'point', x: 0, y: 0 }, { id: 'c', type: 'circle', center: 'p', radius: 10 }], constraints: [] } },
+    { type: 'insertFeature', index: 0, feature: { id: 'live-sketch', name: 'Live circle', type: 'sketch', suppressed: false, plane: { kind: 'datum', name: 'plane:top' }, entities: [{ id: 'p', type: 'point', x: 0, y: 0 }, { id: 'c', type: 'circle', center: 'p', radius: 10 }], constraints: [{ id: 'k1', type: 'coincident', a: 'p', b: '@origin' }, { id: 'k2', type: 'radius', circle: 'c', value: '10' }] } },
     { type: 'insertFeature', index: 1, feature: { id: 'live-body', name: 'Live cylinder', type: 'extrude', suppressed: false, sketch: 'live-sketch', op: 'boss', dir1: { type: 'blind', depth: '5' } } },
   ];
   assert((await call('apply_commands', { commands })).committed);

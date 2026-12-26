@@ -6,7 +6,7 @@
 import { randomBytes, createHash } from 'node:crypto';
 import { WebSocketServer, type WebSocket } from 'ws';
 import type { IncomingMessage } from 'node:http';
-import { fromBase64, LIVE_CLOSE, LIVE_PROBE_PATH, LIVE_PROBE_REPLY, LIVE_PROTOCOL, liveCode, liveOriginAllowed, type AppMessage, type LiveBatch, type LiveBlobs, type LiveOpen, type ServerMessage } from '@3db/io';
+import { fromBase64, LIVE_BLOCKED_PORTS, LIVE_CLOSE, LIVE_PROBE_PATH, LIVE_PROBE_REPLY, LIVE_PROTOCOL, liveCode, liveOriginAllowed, type AppMessage, type LiveBatch, type LiveBlobs, type LiveOpen, type ServerMessage } from '@3db/io';
 import type { PartDoc } from '@3db/model';
 
 export interface BridgeOptions {
@@ -31,6 +31,35 @@ const LOCK_MS = 60_000;
 export function newToken(): string {
   const bytes = randomBytes(16);
   return Array.from(bytes, (b) => ALPHABET[b % ALPHABET.length]).join('');
+}
+
+const portOf = (wss: Pick<WebSocketServer, 'address'>) => (wss.address() as { port: number }).port;
+
+/** A server listening on 127.0.0.1 at `port` (0: a free port the system gives). */
+function listen(port: number): Promise<WebSocketServer> {
+  return new Promise((resolve, reject) => {
+    const wss = new WebSocketServer({ host: '127.0.0.1', port, maxPayload: 256 * 1024 * 1024 });
+    wss.once('error', reject);
+    wss.once('listening', () => resolve(wss));
+  });
+}
+
+/**
+ * Listens on a port the app's browser will connect to. A free port the system gives may be one browsers block: it is kept until another is found, so
+ * that the system cannot give it again, which also ends the search. A blocked port the user asked for is refused, since no app could ever connect.
+ */
+export async function listenForApp<S extends Pick<WebSocketServer, 'address' | 'close'>>(port: number, open: (port: number) => Promise<S>): Promise<S> {
+  if (LIVE_BLOCKED_PORTS.includes(port)) throw new Error(`browsers block port ${port}, so the app could never connect to it: choose another port, or 0 for a free one`);
+  const blocked: S[] = [];
+  try {
+    for (;;) {
+      const server = await open(port);
+      if (!LIVE_BLOCKED_PORTS.includes(portOf(server))) return server;
+      blocked.push(server);
+    }
+  } finally {
+    for (const server of blocked) server.close();
+  }
 }
 
 /** The blobs of a message, each checked against its hash: data that is not what its name says is left out. */
@@ -96,17 +125,12 @@ export class LiveBridge {
     return this.port;
   }
 
-  start(): Promise<number> {
-    return new Promise((resolve, reject) => {
-      const wss = new WebSocketServer({ host: '127.0.0.1', port: this.options.port ?? 0, maxPayload: 256 * 1024 * 1024 });
-      wss.once('error', reject);
-      wss.once('listening', () => {
-        this.wss = wss;
-        this.port = (wss.address() as { port: number }).port;
-        resolve(this.port);
-      });
-      wss.on('connection', (ws, req) => this.accept(ws, req));
-    });
+  async start(): Promise<number> {
+    const wss = await listenForApp(this.options.port ?? 0, listen);
+    wss.on('connection', (ws, req) => this.accept(ws, req));
+    this.wss = wss;
+    this.port = portOf(wss);
+    return this.port;
   }
 
   stop(): Promise<void> {

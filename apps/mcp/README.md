@@ -43,7 +43,7 @@
 
 > 請用 3D-Craft MCP 把定位板固定，將定位銷與左側孔設為同心，讓銷肩貼合板面。先查詢真實參照，再試建給我預覽、自由度及干涉結果。我確認後才儲存成 jig.3dba，再輸出 jig.step 和零件表 jig.csv。
 
-第一版最多 32 個元件、64 個配合，來源為直接引用的實體零件。若干涉結果是 `incomplete`，檢查其中的 `unknown` 或 `failed`。配合成立後仍可能有干涉。各 Agent 的連線說明見[共用建模指引](../../docs/photo-to-cad.md)。
+最多 32 個元件、64 個配合，來源為直接引用的實體零件。App 建立的零組件陣列與鏡射可以開啟：複本列在 `patterns`（id 如 `pin@pattern1#2`），並計入 `totals`、干涉、預覽圖、運動研究、STEP 與零件表；元件加複本最多 256 個。複本跟著種子走，要移動或配合請用種子；AI 不能新增或修改陣列（[ADR 0305](../../docs/adr/0305-mcp-assembly-patterns.md)）。若干涉結果是 `incomplete`，檢查其中的 `unknown` 或 `failed`。配合成立後仍可能有干涉。各 Agent 的連線說明見[共用建模指引](../../docs/photo-to-cad.md)。
 
 ## 與 Agent 協作出工程圖（ADR 0256）
 

@@ -105,6 +105,9 @@ export interface Clutter {
   groups?: string[];
 }
 
+/** The `slack` that keeps 0.6 mm clear round every text: what automatic dimensions and notes are placed with. */
+export const TEXT_CLEARANCE = -0.6;
+
 /**
  * How cluttered a sheet's texts are (ADR 0256), beyond `overlappingDimensions`: any text over any other (a note over a dimension, a hole callout over a
  * caption), a dimension's text crossed by another dimension's line or by the part's lines, and an annotation's or a caption's text crossed by a dimension's

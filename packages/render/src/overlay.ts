@@ -127,10 +127,18 @@ export function buildOverlayObjects(overlay: SketchOverlay, px: number): THREE.G
   return group;
 }
 
-/** What of the overlay 「全部顯示」 takes in: everything but what is drawn to the edges of the view (`OverlayCurve.fit`). */
+/** What of an overlay or shown-sketch group 「全部顯示」 takes in: everything except items marked `fit: false` (`OverlayCurve.fit`). */
 export function overlayFitBox(group: THREE.Group): THREE.Box3 {
   const box = new THREE.Box3();
-  for (const child of group.children) if (!child.userData.noFit) box.expandByObject(child);
+  const visit = (obj: THREE.Object3D) => {
+    if (obj.userData.noFit) return;
+    if (obj instanceof THREE.Group) {
+      for (const child of obj.children) visit(child);
+    } else {
+      box.expandByObject(obj);
+    }
+  };
+  visit(group);
   return box;
 }
 

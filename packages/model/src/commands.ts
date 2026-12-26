@@ -3,7 +3,7 @@ import { validThreadTolerance } from './threadTolerance';
 import { holeSize } from './holes';
 import { current, produce, type Draft } from 'immer';
 import { countersFor, type Id } from './ids';
-import type { SpurGearFeature, RackFeature, SheetGauge, AppearanceTarget, DocSettings, MaterialRef, Variable, BlobRef, ChamferFeature, FilletKind, FilletVariablePoint, CombineFeature, JogFeature, HoleFeature, ScrewBossFeature, BaseFlangeFeature, MidBendFeature, EdgeFlangeFeature, HemFeature, BreakCornerFeature, SnapHookFeature, SnapCatchFeature, VentFeature, LoftFeature, RibFeature, SweepFeature, Draft as WallDraft, EndCondition, Thin, Expr, Feature, ImportedBodyFeature, ImportedMeshFeature, AxisDefinition, CoordSysFeature, MirrorFeature, PartDoc, PatternDefinition, PatternFeature, PlaneDefinition, PointDefinition, Ref, RevolveCondition, SketchConstraint, SketchEntity, SketchFeature, SketchPatternGroup, SketchPicture, CutWithSurfaceFeature, ThreadFeature, KnurlFeature, CosmeticThreadFeature, HelixFeature, ProjectedCurveFeature, RuledSurfaceFeature, RadiatedSurfaceFeature, ReplaceFaceFeature, SketchAttach, FillContinuity } from './schema';
+import type { SpurGearFeature, RackFeature, SheetGauge, AppearanceTarget, DocSettings, MaterialRef, Variable, BlobRef, ChamferFeature, FilletKind, FilletVariablePoint, CombineFeature, JogFeature, HoleFeature, ScrewBossFeature, BaseFlangeFeature, MidBendFeature, EdgeFlangeFeature, HemFeature, BreakCornerFeature, SnapHookFeature, SnapCatchFeature, VentFeature, LoftFeature, RibFeature, SweepFeature, Draft as WallDraft, EndCondition, Thin, Expr, Feature, ImportedBodyFeature, ImportedMeshFeature, AxisDefinition, CoordSysFeature, MirrorFeature, PartDoc, PatternDefinition, PatternFeature, PlaneDefinition, PointDefinition, Ref, RevolveCondition, SketchConstraint, SketchEntity, SketchCell, SketchFeature, SketchPatternGroup, SketchPicture, SplineNurbs, CutWithSurfaceFeature, ThreadFeature, KnurlFeature, CosmeticThreadFeature, HelixFeature, ProjectedCurveFeature, RuledSurfaceFeature, RadiatedSurfaceFeature, ReplaceFaceFeature, SketchAttach, FillContinuity } from './schema';
 import { isSketchAxis } from './schema';
 import { isDatumPlaneName } from './datums';
 import { canBeSeed } from './patterns';
@@ -43,6 +43,8 @@ export interface SketchPlacement {
 export interface SketchEdit {
   /** Convert a circle to an arc while retaining the entity ID and its references. */
   openCircle?: { id: Id; start: Id; end: Id };
+  /** A spline that becomes one drawn by these poles, retaining its ID (ADR 0314: the first piece of a cut one). */
+  reshapeSpline?: { id: Id; points: Id[] } & ({ bezier: true } | { nurbs: SplineNurbs });
   /** Entities whose points change (a line that now ends elsewhere). */
   entities?: { id: Id; set: EntityRefs }[];
   /** Relations and dimensions that now refer to something else, or whose value changes. */
@@ -180,6 +182,8 @@ ull). */
   | { type: 'setMerge'; featureId: Id; merge: boolean }
   /** The contours of its sketch a boss or cut uses (C1.34): each is the ids of the entities bounding one region; `null` is all of them. */
   | { type: 'setContours'; featureId: Id; contours: Id[][] | null }
+  /** The areas between crossing curves of its sketch a boss or cut uses (ADR 0316); it takes the place of the contours chosen, and `null` goes back to all of the sketch. */
+  | { type: 'setCells'; featureId: Id; cells: SketchCell[] | null }
   /** A cut keeps the material inside the contour and takes away what is outside it (ADR 0231). */
   | { type: 'setKeepInside'; featureId: Id; keepInside: boolean }
   /** What a Combine feature does to which bodies (C7.2). */
@@ -1645,10 +1649,22 @@ export function mutate(draft: Draft<PartDoc>, cmd: Command): void {
       if (f.type !== 'extrude' && f.type !== 'revolve' && f.type !== 'sweep') throw new CommandError(t('cmd.onlyExtrudeRevolveContours'));
       if (cmd.contours === null) {
         delete f.contours;
+        delete f.cells;
         return;
       }
       if (cmd.contours.length === 0 || cmd.contours.some((c) => c.length === 0 || c.some((id) => typeof id !== 'string' || id === ''))) throw new CommandError(t('cmd.contoursEmpty'));
       f.contours = cmd.contours.map((c) => [...c]);
+      delete f.cells;
+      return;
+    }
+    case 'setCells': {
+      const f = feature(draft, cmd.featureId);
+      if (f.type !== 'extrude' && f.type !== 'revolve' && f.type !== 'sweep') throw new CommandError(t('cmd.onlyExtrudeRevolveContours'));
+      const id = (x: unknown) => typeof x === 'string' && x !== '', end = (e: [Id, number] | undefined) => e === undefined || (Array.isArray(e) && id(e[0]) && Number.isInteger(e[1]) && e[1] >= 0);
+      if (cmd.cells !== null && (cmd.cells.length === 0 || cmd.cells.some((c) => c.edges.length === 0 || c.at.length !== 2 || !c.at.every(Number.isFinite) || c.edges.some((e) => !id(e.id) || (e.side !== 1 && e.side !== -1) || !end(e.from) || !end(e.to))))) throw new CommandError(t('cmd.cellsInvalid'));
+      delete f.contours;
+      if (cmd.cells === null) delete f.cells;
+      else f.cells = structuredClone(cmd.cells);
       return;
     }
     case 'setKeepInside': {
@@ -1916,6 +1932,13 @@ export function mutate(draft: Draft<PartDoc>, cmd: Command): void {
         }
         f.entities[index] = { id, type: 'arc', center: circle.center, start, end, construction: circle.construction };
       }
+      if (cmd.reshapeSpline) {
+        const { id, points, ...form } = cmd.reshapeSpline;
+        const index = f.entities.findIndex((e) => e.id === id);
+        const spline = f.entities[index];
+        if (spline?.type !== 'spline' || spline.ref) throw new CommandError(t('cmd.sketchEditField', { id, field: 'reshapeSpline' }));
+        f.entities[index] = { id, type: 'spline', points: [...points], ...structuredClone(form), ...(spline.construction ? { construction: true } : {}) };
+      }
       for (const patch of cmd.entities ?? []) {
         const e = f.entities.find((x) => x.id === patch.id);
         if (!e) throw new CommandError(t('cmd.sketchItemNotFound', { id: patch.id }));
@@ -1927,7 +1950,7 @@ export function mutate(draft: Draft<PartDoc>, cmd: Command): void {
       for (const at of cmd.place ?? []) {
         const e = f.entities.find((x) => x.id === at.id);
         if (!e) throw new CommandError(t('cmd.sketchItemNotFound', { id: at.id }));
-        const fields: Record<SketchEntity['type'], readonly string[]> = { point: ['x', 'y'], circle: ['radius'], ellipse: ['minorRadius'], text: ['size', 'angle'], line: [], arc: [], spline: [] };
+        const fields: Record<SketchEntity['type'], readonly string[]> = { point: ['x', 'y'], circle: ['radius'], ellipse: ['minorRadius'], text: ['size', 'angle'], line: [], arc: [], spline: [], offsetCurve: [] };
         for (const [field, value] of Object.entries(at)) {
           if (field === 'id' || value === undefined) continue;
           if (!fields[e.type].includes(field)) throw new CommandError(t('cmd.sketchEditField', { id: at.id, field }));

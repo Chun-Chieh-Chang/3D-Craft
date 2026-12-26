@@ -678,9 +678,9 @@ function countedAxes(features: readonly ViewFeature[], name: string, count: numb
 export interface CoverageRequirements {
   pathArcs?: readonly string[];
   sweeps?: readonly string[];
-  /** The texts the drawing must carry (ADR 0282), and what it says: its dimensions' own words and its notes. */
+  /** The texts the drawing must carry (ADR 0282), and those of them it does not say (`unsaidCallouts`). */
   texts?: readonly string[];
-  said?: readonly string[];
+  unsaid?: readonly string[];
 }
 
 /** A swept side face's profile, `<sweep>:side:<sketch>.<entity>` of `<sweep>:side:<sketch>.<entity>@<path piece>`, when `<sweep>` is a sweep; otherwise null. */
@@ -807,7 +807,7 @@ export function dimensionCoverage(views: readonly ViewToDimension[], dimensions:
   const arcsSized = new Set(controlling.filter((d) => (d.kind === 'radius' || d.kind === 'diameter') && d.ref.kind === 'sketch').map((d) => (d as { ref: { name: string } }).ref.name));
   const pathArcs = [...new Set(required.pathArcs ?? [])];
   const texts = [...new Set(required.texts ?? [])];
-  const unsaid = texts.filter((x) => !(required.said ?? []).some((s) => s.includes(x)));
+  const unsaid = [...new Set(required.unsaid ?? [])];
   const report: CoverageReport = {
     ways,
     rounds: { total: roundList.length, determined: roundList.filter((r) => r.ok).length, missing: roundList.filter((r) => !r.ok).map(({ ok: _ok, ...r }) => r) },

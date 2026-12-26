@@ -53,6 +53,7 @@ const RELATION_SYMBOL: Record<Exclude<SketchConstraint['type'], 'distance' | 'di
   tangentExternal:'◯◯',
   tangentInternal:'◉◠',
   endpointTangent:'⊙◠',
+  endpointCurvature:'⊙κ',
   concentric: '◎',
   coradial: '◉',
   intersection: '✕',

@@ -2,11 +2,11 @@
 import { afterEach, expect, it } from 'vitest';
 import { createHash } from 'node:crypto';
 import { createEmptyAssembly, createEmptyPart, DocHistory } from '@3db/model';
-import { LiveBridge } from '../src/bridge';
+import { listenForApp, LiveBridge } from '../src/bridge';
 import { AiBridge, type AiBridgeStatus } from '../../web/src/state/aiBridge';
 import { discoverMcp } from '../../web/src/state/mcpDiscovery';
 import { WebSocket as NodeSocket } from 'ws';
-import { LIVE_PROTOCOL, toBase64 } from '@3db/io';
+import { LIVE_BLOCKED_PORTS, LIVE_PROTOCOL, LIVE_SETUP_PORT, liveCode, parseLiveCode, toBase64 } from '@3db/io';
 
 const wait = (ok: () => boolean) => new Promise<void>((resolve, reject) => {
   const t0 = Date.now();
@@ -34,6 +34,47 @@ it('rejects a foreign Origin before accepting its hello', async () => {
   const closed = new Promise<number>((resolve) => ws.on('close', resolve));
   expect(await closed).toBe(4403);
   expect(server.connected).toBe(false);
+});
+
+it('lists the ports this WebSocket and fetch refuse, and gives no code for them', async () => {
+  // asked of the platform itself: a blocked port fails before anything is sent
+  const refused = async (port: number) => fetch(`http://127.0.0.1:${port}/`, { signal: AbortSignal.timeout(3000) }).then(() => false, (e) => /bad port/.test(String(e?.cause?.message)));
+  expect(LIVE_BLOCKED_PORTS.length).toBeGreaterThan(0);
+  for (const port of LIVE_BLOCKED_PORTS) {
+    expect(await refused(port), `port ${port}`).toBe(true);
+    expect(parseLiveCode(liveCode(port, 'a'.repeat(16)))).toEqual({ error: 'port' });
+  }
+  expect(LIVE_BLOCKED_PORTS).not.toContain(LIVE_SETUP_PORT);
+  expect(parseLiveCode(liveCode(LIVE_SETUP_PORT, 'a'.repeat(16)))).toEqual({ port: LIVE_SETUP_PORT, token: 'a'.repeat(16) });
+});
+
+it('passes over the blocked ports the system gives, holding each until it has a good one', async () => {
+  const given = [5060, 5061, 6000, 10080, 40000, 40001];
+  const open = new Set<number>();
+  const asked: number[] = [];
+  const heldAtEachTry: number[] = [];
+  const server = await listenForApp(0, async (port) => {
+    asked.push(port);
+    heldAtEachTry.push(open.size);
+    const mine = given[asked.length - 1]!;
+    open.add(mine);
+    return { address: () => ({ port: mine, address: '127.0.0.1', family: 'IPv4' }), close: () => { open.delete(mine); } };
+  });
+  expect(server.address()).toMatchObject({ port: 40000 });
+  expect(asked).toEqual([0, 0, 0, 0, 0]);
+  expect(heldAtEachTry).toEqual([0, 1, 2, 3, 4]);
+  expect([...open]).toEqual([40000]);
+});
+
+it('refuses to listen on a blocked port it is told to use, and frees the held ones when listening fails', async () => {
+  await expect(new LiveBridge({ port: 6000 }).start()).rejects.toThrow('browsers block port 6000');
+  let closed = 0;
+  let tries = 0;
+  await expect(listenForApp(0, async () => {
+    if (++tries === 3) throw new Error('no free port');
+    return { address: () => ({ port: 6000, address: '127.0.0.1', family: 'IPv4' }), close: () => { closed++; } };
+  })).rejects.toThrow('no free port');
+  expect(closed).toBe(2);
 });
 
 it('detects an opted-in loopback bridge without claiming a session or exposing pairing data', async () => {

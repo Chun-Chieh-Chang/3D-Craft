@@ -153,7 +153,7 @@ describe('serialization', () => {
     expect(parsePart(text)).toEqual(doc);
   });
   it('refuses newer schema versions', () => {
-    const text = serializePart({ ...createDemoPart(), schemaVersion: 99 });
+    const text = serializePart({ ...createDemoPart(), schemaVersion: SCHEMA_VERSION + 1 });
     expect(() => parsePart(text)).toThrow(FormatError);
   });
 });

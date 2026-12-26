@@ -1,6 +1,6 @@
-import { t } from '@3db/i18n';
+import { getLocale, t, withLocale } from '@3db/i18n';
 import { boltCircles, effectiveTolerances, formatNumber, lengthNumber, overlappingDimensions, toView, type EffectiveTolerance } from '@3db/drawing';
-import { DRAWING_TEXT_WIDTH, MM_PER_INCH, allViews, axesOf, baseDimStyle, isSideDiameter, normalizedViewAxes, rightOf, sheetUp, page, resolveDimStyle, validDrawingTextWidth } from '@3db/model';
+import { calloutText, DRAWING_TEXT_WIDTH, MM_PER_INCH, allViews, axesOf, baseDimStyle, isSideDiameter, normalizedViewAxes, rightOf, sheetUp, page, resolveDimStyle, validDrawingTextWidth } from '@3db/model';
 import type { DimStyle, Dimension, DimensionOrientation, DimensionTolerance, DrawingSketchCircle, ViewFeature } from '@3db/model';
 import { ColorRow, DimStyleFields } from './DimStyleFields';
 import { placesLabel } from './GeneralToleranceFields';
@@ -233,11 +233,7 @@ export function DimensionPanel() {
               className="pm-button"
               data-action="autoDimension"
               disabled={!features}
-              onClick={() => {
-                const n = d.autoDimension(view.id, opts);
-                if (n > 0) d.notifyInfo(t('drawingUi.dimAdded', { n }));
-                else if (features) d.notifyInfo(t('drawingUi.dimNothingNew'));
-              }}
+              onClick={() => d.autoDimension(view.id, opts)}
             >
               {t('drawingUi.dimAutoButton')}
             </button>
@@ -569,6 +565,19 @@ export function DimensionPanel() {
                 <span>{t('drawingUi.dimSuffix')}</span>
                 <TextField field="dimSuffix" value={current.suffix ?? ''} onCommit={(v) => d.setDimension(current.id, { suffix: v })} />
               </label>
+              {current.modelWords?.map((w) => {
+                const callouts = d.calloutsOf(current.view);
+                const now = callouts?.find((c) => c.key === w.key);
+                const gone = callouts !== null && !now;
+                return (
+                  <div key={w.key} className={`pm-row${gone ? ' warning-text' : ''}`} data-field="modelWords">
+                    <span>{gone ? t('drawingUi.modelWordsGone') : t('drawingUi.modelWords', { text: now ? withLocale(curPage.sheet.language ?? getLocale(), () => calloutText(now)) : w.text })}</span>
+                    <button className="pm-button" data-action="removeModelWords" title={t('drawingUi.modelWordsRemove')} aria-label={t('drawingUi.modelWordsRemove')} onClick={() => d.setDimension(current.id, { modelWords: current.modelWords!.filter((x) => x.key !== w.key) })}>
+                      ×
+                    </button>
+                  </div>
+                );
+              })}
               {!(current.kind === 'diameter' && current.threadLeader) && <label className="pm-row" title={t('drawingUi.dimTextTip')}>
                 <span>{t('drawingUi.dimText')}</span>
                 <TextField field="dimText" value={current.text ?? ''} multiline={current.kind === 'diameter' && !!current.callout} onCommit={(v) => d.setDimension(current.id, { text: v })} />

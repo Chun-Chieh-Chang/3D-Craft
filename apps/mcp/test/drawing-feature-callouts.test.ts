@@ -48,15 +48,20 @@ async function drawn(name: string, features: unknown[]) {
   await s.save(`${name}.3dbx`);
   const made = text(ok(await callTool(s, 'drawing_create', { picture: false })));
   const doc = drawingOf(s).doc!;
-  const words = doc.pages.flatMap((p) => [...p.dimensions.map((d) => d.suffix ?? ''), ...(p.annotations ?? []).flatMap((a) => (a.kind === 'note' ? [a.text] : []))]).join(' | ');
-  return { coverage: made.drawing.checks.coverage, words };
+  return { coverage: made.drawing.checks.coverage, words: await written(), doc };
+}
+
+/** Every word on the sheet as it is drawn: the texts of the dimensions and the notes, from drawing_inspect. */
+async function written(): Promise<string> {
+  const i = text(ok(await callTool(s, 'drawing_inspect', {})));
+  return [...i.dimensions.map((d: { text: string }) => d.text), ...i.annotations.filter((a: { notDrawn?: string }) => !a.notDrawn).map((a: { text?: string }) => a.text ?? '')].join(' | ');
 }
 
 /** Takes every word away and returns what the self-check then says. */
 function unsaid() {
   const d = drawingOf(s);
   let doc = d.doc!;
-  for (const dim of page(doc).dimensions) if (dim.suffix) doc = applyDrawingCommand(doc, { type: 'setDimension', dimensionId: dim.id, patch: { suffix: null } as never });
+  for (const dim of page(doc).dimensions) if (dim.modelWords) doc = applyDrawingCommand(doc, { type: 'setDimension', dimensionId: dim.id, patch: { modelWords: null } });
   const notes = (page(doc).annotations ?? []).filter((a) => a.kind === 'note').map((a) => a.id);
   if (notes.length) doc = applyDrawingCommand(doc, { type: 'deleteAnnotations', annotationIds: notes });
   (d as unknown as { doc: typeof doc }).doc = doc;
@@ -106,6 +111,24 @@ describe('words the dimension graph cannot carry', () => {
     ]);
     expect(r.words).toContain('TAPER Ø4–Ø4.4 LENGTH 7');
     expect(r.coverage.callouts).toMatchObject({ total: 1, determined: 1 });
+  }, 120_000);
+
+  it('follows the part: a longer thread is written without a new callout, and none is left when the thread is suppressed', async () => {
+    const thread = { id: 't1', type: 'thread', name: 'Thread', suppressed: false, profileMode: 'standard', standardDesignation: 'M6', standardTarget: 'external', axis: { kind: 'face', name: 'e1:side:s1.c1' }, op: 'cut', hand: 'right', length: '12' };
+    const r = await drawn('linked', [...bar(3, '20'), thread]);
+    const counts = () => { const p = page(drawingOf(s).doc!); return [p.dimensions.length, p.annotations.length]; };
+    const before = counts();
+    expect(r.words).toContain('LENGTH 12');
+    const changed = await s.apply([{ type: 'setThread', featureId: 't1', params: { length: '9' } }]);
+    expect(changed.committed, JSON.stringify(changed.error ?? changed.broken)).toBe(true);
+    const now = await written();
+    expect(now).toContain('EXTERNAL THREAD M6 P1 RH LENGTH 9');
+    expect(now).not.toContain('LENGTH 12');
+    expect(counts()).toEqual(before);
+    expect(text(ok(await callTool(s, 'drawing_inspect', {}))).report.checks.coverage.callouts).toMatchObject({ total: 1, determined: 1 });
+    const off = await s.apply([{ type: 'setSuppressed', featureIds: ['t1'], value: true }]);
+    expect(off.committed, JSON.stringify(off.error ?? off.broken)).toBe(true);
+    expect(await written()).not.toContain('THREAD');
   }, 120_000);
 
   it('asks nothing in words of a plain bar', async () => {

@@ -31,7 +31,7 @@
     "sheet-unfold-selected": "Partial sheet unfolding, ADR 0200",
     "sheet-refold": "Editable sheet manufacturing, ADR 0199",
     "cavity-distribution": "cavity distribution overlay (ADR 0246; imported-body discovery ADR 0267)",
-    "motion-study": "motion study, ADR 0301 (C15.19); dedicated browser acceptance tests/e2e/phase4-motion.js, no manual item yet"
+    "motion-study": "motion study, ADR 0301 (C15.19); dedicated browser acceptance tests/e2e/phase4-motion.js and phase4-motion-copies.js, no manual item yet"
   },
   "C1": [
     "equations",

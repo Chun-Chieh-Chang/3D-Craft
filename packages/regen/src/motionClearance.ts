@@ -1,4 +1,4 @@
-import type { ClearancePair, MotionClearance, MotionComponent, MotionSweepOptions } from '@3db/assembly';
+import { CONTACT_DISTANCE, LEAST_RESOLUTION, motionCopyPoses, moverOf, rigidTogether, ringDrift, rowDrift, type ClearancePair, type MotionClearance, type MotionComponent, type MotionSweepOptions } from '@3db/assembly';
 import type { Kernel, ShapeId } from '@3db/kernel';
 import { placementRows, transformPoint, type AssemblyDoc, type Id, type Pose, type Vec3 } from '@3db/model';
 import { sweepAssemblyMotion, type AssemblyMotion, type MateSource } from './assembly';
@@ -49,14 +49,15 @@ export interface MotionClearanceKernel extends MotionClearance {
 }
 
 /**
- * The collision check of `components` for a sweep. Every pair of components on different bodies, not both `fixed`, is a pair; parts of one
- * component, and components on one body, are not compared (ADR 0058). Release with `dispose`.
+ * The collision check of `components` for a sweep. Every pair of components that can move against each other (`rigidTogether`: not on one body, not
+ * both `fixed`) is a pair, copies of patterns and mirrors included; parts of one component are not compared (ADR 0058). Release with `dispose`.
  */
 export function motionClearance(kernel: Kernel, components: readonly MotionComponent[], shapeOf: (part: string) => ShapeId | null, fixed: ReadonlySet<string>, name?: (id: string) => string): MotionClearanceKernel {
   const made: ShapeId[] = [];
   const unknown: string[] = [];
   type Placed = { shape: ShapeId; corners: Vec3[] };
-  const units: { id: string; body: string; parts: Placed[] }[] = [];
+  /** `mover`: what the unit moves as, its body or (a copy) itself. */
+  const units: { id: string; mover: string; of: MotionComponent; parts: Placed[] }[] = [];
   try {
     for (const c of components) {
       const parts: Placed[] = [];
@@ -73,7 +74,7 @@ export function motionClearance(kernel: Kernel, components: readonly MotionCompo
         parts.push({ shape, corners: corners(kernel.bounds(shape)) });
       }
       if (missing) unknown.push(c.id);
-      else if (parts.length > 0) units.push({ id: c.id, body: c.body, parts });
+      else if (parts.length > 0) units.push({ id: c.id, mover: moverOf(c), of: c, parts });
     }
   } catch (e) {
     for (const s of made) kernel.release(s);
@@ -82,26 +83,56 @@ export function motionClearance(kernel: Kernel, components: readonly MotionCompo
   const pairs: [number, number][] = [];
   for (let i = 0; i < units.length; i++) {
     for (let j = i + 1; j < units.length; j++) {
-      const a = units[i]!;
-      const b = units[j]!;
-      if (a.body !== b.body && !(fixed.has(a.body) && fixed.has(b.body))) pairs.push([i, j]);
+      if (!rigidTogether(units[i]!.of, units[j]!.of, fixed)) pairs.push([i, j]);
     }
+  }
+  const byId = new Map(units.map((u) => [u.id, u.of]));
+  const copied = units.filter((u) => u.of.copy);
+  const placedAt = new WeakMap<ReadonlyMap<string, Pose>, ReadonlyMap<string, Pose>>();
+  const place = (poses: ReadonlyMap<string, Pose>) => {
+    if (copied.length === 0) return poses;
+    let all = placedAt.get(poses);
+    if (!all) placedAt.set(poses, (all = new Map([...poses, ...motionCopyPoses(copied.map((u) => u.of), poses)])));
+    return all;
+  };
+  const middle = (parts: readonly Placed[]): Vec3 => {
+    const all = parts.flatMap((p) => p.corners);
+    return [0, 1, 2].map((k) => (Math.min(...all.map((c) => c[k]!)) + Math.max(...all.map((c) => c[k]!))) / 2) as Vec3;
+  };
+  const unitReach = new Map<string, { pivot: Vec3; reach: number }>();
+  for (const u of units) {
+    const pivot = middle(u.parts);
+    let r = 0;
+    for (const p of u.parts) for (const c of p.corners) r = Math.max(r, Math.hypot(c[0] - pivot[0], c[1] - pivot[1], c[2] - pivot[2]));
+    unitReach.set(u.id, { pivot, reach: r });
   }
   let disposed = false;
 
   return {
     unknown,
     ...(name ? { name } : {}),
+    copies: copied.map((u) => ({ id: u.mover, pivot: unitReach.get(u.id)!.pivot })),
+    place,
+    drift(was, is) {
+      const row = rowDrift(was, is);
+      const ring = ringDrift(was, is, (c) => unitReach.get(c.id)!);
+      return (pair) => {
+        const a = byId.get(pair.a)!;
+        const b = byId.get(pair.b)!;
+        return Math.min(row(a, b), ring(a, b));
+      };
+    },
     reach(body, pivot) {
       let r = 0;
-      for (const u of units) if (u.body === body) for (const p of u.parts) for (const c of p.corners) r = Math.max(r, Math.hypot(c[0] - pivot[0], c[1] - pivot[1], c[2] - pivot[2]));
+      for (const u of units) if (u.mover === body) for (const p of u.parts) for (const c of p.corners) r = Math.max(r, Math.hypot(c[0] - pivot[0], c[1] - pivot[1], c[2] - pivot[2]));
       return r;
     },
-    measure(poses, horizon) {
+    measure(bodies, horizon, want) {
       if (disposed) throw new Error('motionClearance: disposed');
+      const poses = place(bodies);
       const boxes = units.map((u) => {
-        const pose = poses.get(u.body);
-        if (!pose) throw new Error(`motionClearance: no pose for ${u.body}`);
+        const pose = poses.get(u.mover);
+        if (!pose) throw new Error(`motionClearance: no pose for ${u.mover}`);
         return { pose, parts: u.parts.map((p) => boxAt(pose, p.corners)) };
       });
       const unitBox = boxes.map((b) => b.parts.reduce((s, q) => ({ min: s.min.map((v, k) => Math.min(v, q.min[k]!)) as Vec3, max: s.max.map((v, k) => Math.max(v, q.max[k]!)) as Vec3 })));
@@ -117,12 +148,11 @@ export function motionClearance(kernel: Kernel, components: readonly MotionCompo
         return s;
       };
       try {
-        return pairs.map(([i, j]): ClearancePair => {
+        const out = pairs.map(([i, j]): ClearancePair => ({ a: units[i]!.id, b: units[j]!.id, bodies: [units[i]!.mover, units[j]!.mover], lower: boxGap(unitBox[i]!, unitBox[j]!), exact: null }));
+        const exactly = (n: number) => {
+          const [i, j] = pairs[n]!;
           const a = units[i]!;
           const b = units[j]!;
-          const base = { a: a.id, b: b.id, bodies: [a.body, b.body] as [string, string] };
-          const lower = boxGap(unitBox[i]!, unitBox[j]!);
-          if (lower > horizon) return { ...base, lower, exact: null };
           // the exact distance of the two: part pairs nearest box first, until no box left is nearer than the closest found
           const candidates: { k: number; l: number; gap: number }[] = [];
           for (let k = 0; k < a.parts.length; k++) for (let l = 0; l < b.parts.length; l++) candidates.push({ k, l, gap: boxGap(boxes[i]!.parts[k]!, boxes[j]!.parts[l]!) });
@@ -133,8 +163,25 @@ export function motionClearance(kernel: Kernel, components: readonly MotionCompo
             const d = kernel.distance(at(i, c.k), at(j, c.l));
             if (!best || d.distance < best.distance) best = { distance: d.distance, pointA: d.pointA, pointB: d.pointB };
           }
-          return { ...base, lower: best!.distance, exact: best };
+          out[n] = { ...out[n]!, lower: best!.distance, exact: best };
+          return best!.distance;
+        };
+        const nearest: number[] = [];
+        out.forEach((p, n) => {
+          const asked = want?.(p) ?? 'nearest';
+          if (asked === 'nearest' && p.lower <= horizon) nearest.push(n);
+          else if (asked === 'contact' && p.lower <= CONTACT_DISTANCE) exactly(n);
         });
+        // the closest of them: nearest boxes first, until no box left can be nearer than the closest found (all within contact are measured). A box is
+        // wider than its part by the shape's tolerance (1e-7): asked for less than `LEAST_RESOLUTION`, every one of a row of equal gaps is measured
+        let least = horizon;
+        if (want) nearest.sort((x, y) => out[x]!.lower - out[y]!.lower);
+        for (const n of nearest) {
+          if (want && out[n]!.lower > CONTACT_DISTANCE && out[n]!.lower >= least - LEAST_RESOLUTION) break;
+          const d = exactly(n);
+          if (want) least = Math.max(CONTACT_DISTANCE, Math.min(least, d));
+        }
+        return out;
       } finally {
         for (const s of temp.values()) kernel.release(s);
       }

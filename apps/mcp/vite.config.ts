@@ -10,7 +10,10 @@ export default defineConfig({
     outDir: 'dist',
     emptyOutDir: true,
     target: 'node22',
-    rollupOptions: { input: { server: 'src/main.ts', cli: 'src/cli.ts', headless: 'src/headless.ts', dwg: 'src/dwgCli.ts' }, output: { entryFileNames: '[name].mjs' } },
+    rollupOptions: {
+      input: { server: 'src/main.ts', cli: 'src/cli.ts', headless: 'src/headless.ts', dwg: 'src/dwgCli.ts', rebuildWorker: 'src/rebuildWorker.ts', assemblyWorker: 'src/assemblyWorker.ts' },
+      output: { entryFileNames: '[name].mjs' },
+    },
   },
   ssr: { noExternal: [/^@3db\//] },
 });

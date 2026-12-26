@@ -65,6 +65,14 @@ export const LIVE_SETUP_PORT = 38923;
 export const LIVE_PROBE_PATH = '/3d-craft/status';
 export const LIVE_PROBE_REPLY = '3d-craft-mcp:ready';
 
+/**
+ * The ports from 1024 up that browsers never connect to, whoever listens there ("bad ports", https://fetch.spec.whatwg.org/#port-blocking; those below
+ * 1024 are no use here either). The system may still give one of them as a free port.
+ */
+export const LIVE_BLOCKED_PORTS: readonly number[] = [
+  1719, 1720, 1723, 2049, 3659, 4045, 4190, 5060, 5061, 6000, 6566, 6665, 6666, 6667, 6668, 6669, 6679, 6697, 10080,
+];
+
 /** The connection code is `<port>-<token>`: the token is 16 letters and digits, the port the one the server listens on. */
 export const LIVE_TOKEN = /^[a-z0-9]{16}$/;
 
@@ -77,7 +85,7 @@ export function parseLiveCode(code: string): { port: number; token: string } | {
   const m = /^(\d{1,5})-([a-z0-9]{16})$/.exec(code.trim().toLowerCase());
   if (!m) return { error: 'format' };
   const port = Number(m[1]);
-  if (!(Number.isInteger(port) && port >= 1024 && port <= 65535)) return { error: 'port' };
+  if (!(Number.isInteger(port) && port >= 1024 && port <= 65535) || LIVE_BLOCKED_PORTS.includes(port)) return { error: 'port' };
   return { port, token: m[2]! };
 }
 

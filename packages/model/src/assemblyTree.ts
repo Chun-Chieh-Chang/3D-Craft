@@ -117,6 +117,23 @@ export function patternLeavesOf(
   return { leaves, problems };
 }
 
+/** What a leaf is called in a list, by its id: 「sub<1>/pin<2>」 as the assembly's tree has its components, and what repeats it 「(pattern 2)」. A part that is gone keeps its id. */
+export function leafName(doc: AssemblyDoc, trees: Readonly<Record<Id, SourceTree>>, id: string): string {
+  const [path, made] = id.split('@') as [string, string | undefined];
+  const names: string[] = [];
+  let level: { doc: AssemblyDoc; children: Readonly<Record<Id, SourceTree>> } | null = { doc, children: trees };
+  for (const step of path.split('/')) {
+    const c = level?.doc.components.find((x) => x.id === step);
+    const file = level?.doc.files.find((x) => x.id === c?.file)?.path;
+    names.push(c && file ? `${file.split('/').pop()!.replace(/\.[^.]+$/, '')}<${c.instance}>` : step);
+    const tree: SourceTree | undefined = level?.children[step];
+    level = tree?.kind === 'assembly' ? tree : null;
+  }
+  if (made === undefined) return names.join('/');
+  const [by, label] = made.split('#') as [string, string | undefined];
+  return `${names.join('/')} (${[doc.patterns?.find((p) => p.id === by)?.name ?? by, ...(label ? [label] : [])].join(' ')})`;
+}
+
 /** The leaf a mate element's component and path lead to, among `leaves` (null: not shown, e.g. its file is missing). */
 export function leafAt(leaves: readonly Leaf[], top: Id, path: readonly Id[] | undefined): Leaf | null {
   const id = [top, ...(path ?? [])].join('/');

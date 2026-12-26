@@ -1,4 +1,4 @@
-import { controlSamples } from './interact';
+import { splineSamples, controlSamples } from './interact';
 import { t } from '@3db/i18n';
 import { SKETCH_ORIGIN, type Id, type SketchFeature } from '@3db/model';
 import { textContours } from './font';
@@ -271,7 +271,10 @@ export function findProfiles(sketch: SketchFeature, solved: Pick<SolvedSketch, '
     } else if (g.type === 'ellipse') {
       loops.push([{ kind: 'ellipse', c: g.c, rx: g.majorRadius, ry: g.minorRadius, angle: g.angle, source: e.id }]);
     } else if (g.type === 'spline') {
-      if (g.closed) {
+      if (g.closed && g.nurbs) {
+        // the offset of a closed spline: one clamped curve that ends where it starts
+        loops.push([{ kind: 'spline', points: splineSamples(g), closed: false, nurbs: { ...g.nurbs, poles: g.points }, source: e.id }]);
+      } else if (g.closed) {
         loops.push([{ kind: 'spline', points: g.points, closed: true, source: e.id }]);
       } else if (g.points.length >= 2 && g.pointIds.length >= 2) {
         edges.push({
@@ -280,7 +283,7 @@ export function findProfiles(sketch: SketchFeature, solved: Pick<SolvedSketch, '
           to: nodes.find(g.pointIds[g.pointIds.length - 1]!),
           make: (fwd) => ({
             kind: 'spline',
-            points: g.bezier||g.nurbs?controlSamples(g.points,g.nurbs,!fwd):fwd ? g.points : [...g.points].reverse(),
+            points: g.bezier||g.nurbs?splineSamples(g,!fwd):fwd ? g.points : [...g.points].reverse(),
             closed: false,
             ...(g.bezier?{bezierPoles:fwd?g.points:[...g.points].reverse()}:{}),
             ...(g.nurbs?{nurbs:fwd?{...g.nurbs,poles:g.points}:reverseNurbs({...g.nurbs,poles:g.points})}:{}),

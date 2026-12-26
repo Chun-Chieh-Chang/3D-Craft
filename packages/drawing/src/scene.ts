@@ -3,7 +3,7 @@ import { cadScene } from './cadScene';
 import type { CadDrawing, CadLayer } from '@3db/model';
 import { bendTableItems } from './bendTable';
 import { getLocale, t, withLocale } from '@3db/i18n';
-import { axesOf, baseDimStyle, DIM_STYLE_DEFAULT, docViews, hatchStyleOf, displayOf, isCorner, isDerived, isShaded, lineGroupOf, page, profileOf, DRAWING_PROFILES, type DrawingProfile, type LineGroup, resolveDimStyle, resolveTitleStyle, sectionEndDirections, sheetTemplateOf, standardOf, type HatchStyle, type CropDrawingView, type DetailDrawingView, type DimStyle, type DrawingDoc, type DrawingSheet, type DrawingView, type Id, type Scale, type LocalSectionDrawingView, type SectionDrawingView, type TitleField, type ViewFeature, normalizedViewAxes, rightOf, sheetUp, type ViewAxes } from '@3db/model';
+import { autoHatchStyle, axesOf, baseDimStyle, DIM_STYLE_DEFAULT, docViews, hatchPartsOf, hatchStyleOf, displayOf, isCorner, isDerived, isShaded, lineGroupOf, page, profileOf, DRAWING_PROFILES, type DrawingProfile, type LineGroup, resolveDimStyle, resolveTitleStyle, sectionEndDirections, sheetTemplateOf, standardOf, type HatchStyle, type CropDrawingView, type DetailDrawingView, type DimStyle, type DrawingDoc, type DrawingSheet, type DrawingView, type Id, type Scale, type LocalSectionDrawingView, type SectionDrawingView, type TitleField, type ViewFeature, normalizedViewAxes, rightOf, sheetUp, type ViewAxes } from '@3db/model';
 import type { ShadeImage } from './shade';
 import { boltCircleOf } from './boltCircle';
 import { centreItems, holeRows, holeTableBox, holeTableItems, threadItems, type HoleRow } from './annotation';
@@ -521,7 +521,7 @@ function breakItems(placed: PlacedView, box: ViewLines['box']): ScenePolyline[] 
 }
 
 /** A view's lines moved and scaled to where the view is on the sheet; for a section, the hatching of the faces it cut. */
-export function viewItems(view: DrawingView, lines: ViewLines | null | undefined, placed: PlacedView, hatchStyle: Readonly<HatchStyle> = hatchStyleOf(view)): ScenePolyline[] {
+export function viewItems(view: DrawingView, lines: ViewLines | null | undefined, placed: PlacedView, hatchStyle: Readonly<HatchStyle> = hatchStyleOf(view), hatchParts: ReadonlyMap<string, Readonly<Partial<HatchStyle>>> = hatchPartsOf(view)): ScenePolyline[] {
   if (!lines) return [];
   const move = (line: readonly number[]): number[] => {
     const out: number[] = [];
@@ -548,8 +548,7 @@ export function viewItems(view: DrawingView, lines: ViewLines | null | undefined
   if (lines.cut) {
     const regions = lines.cutRegions ?? [{ component: '', order: 0, cut: lines.cut }];
     for (const region of regions) {
-      const angle = hatchStyle.angle + (region.order % 2) * 90;
-      const spacing = hatchStyle.spacing * (1 + Math.floor(region.order / 2) * 0.25);
+      const { angle, spacing } = { ...autoHatchStyle(hatchStyle, region.order), ...hatchParts.get(region.component) };
       let strokes = hatch(region.cut, spacing / placed.scale, angle * Math.PI / 180);
       for (const outline of lines.hatchClip ?? []) strokes = strokes.flatMap(l => clipToOutline(l, outline));
       draw(strokes, 'thin');
@@ -738,7 +737,7 @@ function buildSceneIn(
     const image = viewImage(v, resolved.get(v.id), own);
     if (image) images.push(image);
     const ofView = `view:${v.id}`;
-    items.push(...viewItems(v, resolved.get(v.id), own, hatchStyleOf(v, allDocViews)).map((i) => ({ ...i, owner: ofView })));
+    items.push(...viewItems(v, resolved.get(v.id), own, hatchStyleOf(v, allDocViews), hatchPartsOf(v, allDocViews)).map((i) => ({ ...i, owner: ofView })));
     if (!resolved.get(v.id)) continue;
     // Exactly one caption per view; section/detail markers remain attached to their parent geometry.
     // a model view's or projected view's name is drawn when its switch is on (ADR 0297)

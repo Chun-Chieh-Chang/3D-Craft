@@ -3,15 +3,15 @@ import { imageBitmapOf } from '../state/pictures';
 import { t } from '@3db/i18n';
 import { ModelDimensions } from './ModelDimensions';
 import { ExtrudePreviewHandle } from './ExtrudePreviewHandle';
+import { FeatureValueHandle } from './FeatureValueHandle';
 import { InstantDepthHandle } from './InstantDepthHandle';
 import { DATUM_PLANES, findFeature, isDimension, isShown, ORIGIN_KEY, Parameters, settingsOf, type DatumPlaneName, type Id, type Feature, type PlaneFrame, type Ref } from '@3db/model';
 import { ownerFeatures } from '@3db/naming';
-import { cubeFacets, Viewer, type DatumDisplay, type DisplayMode, type OverlayFill, type PlaneDisplay, type SectionPlane, type SketchOverlay, type StandardView } from '@3db/render';
+import { cubeFacets, Viewer, type DatumDisplay, type DisplayMode, type PlaneDisplay, type SectionPlane, type SketchOverlay, type StandardView } from '@3db/render';
 import { ACTIONS, shortcutOf } from '../actions';
 import { chosen, pickable, prompt } from '../state/datumSlots';
-import { layoutSketchDimensions, measuredText, sample } from '@3db/sketch/interact';
-import { sameContour } from '@3db/sketch/profiles';
-import { buildOverlay, dimensionLabel, SKETCH_COLORS } from '../sketcher/overlay';
+import { buildOverlay } from '../sketcher/overlay';
+import { buildShownSketchOverlays } from '../sketcher/shownOverlay';
 import type { EntryView } from '../sketcher/controller';
 import type { P2 } from '@3db/sketch';
 import { store, useSketcherView, useStore } from '../state/store';
@@ -444,62 +444,17 @@ export function Viewport() {
     const v = store.viewer;
     if (!v) return;
     v.setOrigin(isShown(doc, ORIGIN_KEY));
-    const px = v.pixelSize();
-    const overlays: SketchOverlay[] = [];
-    // 「在畫布選取輪廓」 (G10, P3): its sketch is shown (even when a feature has hidden it) and its closed regions are filled —
-    // the one under the cursor, the chosen ones and the rest — with the same choices the list shows.
-    const pickedFeature = contourPick ? doc.features.find((f) => f.id === contourPick.featureId) : undefined;
-    const pickedContours = pickedFeature && 'contours' in pickedFeature ? pickedFeature.contours ?? null : null;
-    const params = new Parameters(doc);
-    const precision = settingsOf(doc).dimensionPrecision;
-    for (const [id, geometry] of result?.sketchGeometry ?? []) {
-      const frame = result?.frames.get(id);
-      const forced = id === contourPick?.sketchId || activeAxis?.sketchId === id;
-      if (!frame || id === editing?.featureId || (!forced && !isShown(doc, id))) continue;
-      const status = result?.features.find((f) => f.id === id)?.sketch?.status;
-      const color = status === 'over' ? SKETCH_COLORS.over : status === 'fully' ? SKETCH_COLORS.fully : SKETCH_COLORS.under;
-      const curves: SketchOverlay['curves'] = [];
-      for (const [eid, g] of geometry) {
-        if (g.type !== 'point') {
-          const curveColor = activeAxis?.sketchId === id && activeAxis.sketchLineId === eid ? SKETCH_COLORS.hover : color;
-          curves.push({ points: sample(g, px), color: curveColor, dashed: g.construction });
-        }
-      }
-      const labels: SketchOverlay['labels'] = [];
-      const sketchFeature = !forced ? doc.features.find((f) => f.id === id) : undefined;
-      if (sketchFeature?.type === 'sketch' && sketchFeature.constraints.some(isDimension)) {
-        const pts = [...geometry.values()].flatMap((g) => (g.type === 'point' ? [g.p] : []));
-        const center: P2 = pts.length ? [pts.reduce((s, p) => s + p[0], 0) / pts.length, pts.reduce((s, p) => s + p[1], 0) / pts.length] : [0, 0];
-        const layouts = layoutSketchDimensions(sketchFeature.constraints, geometry, px, center);
-        for (const c of sketchFeature.constraints) {
-          if (!isDimension(c)) continue;
-          const layout = layouts.get(c.id);
-          if (!layout) continue;
-          const evaluated = params.dimensionValue(sketchFeature, c);
-          const value = evaluated && 'value' in evaluated ? evaluated.value : undefined;
-          for (const [a, b] of layout.segments) curves.push({ points: [a, b], color: SKETCH_COLORS.dimension, fit: false });
-          labels.push({
-            key: `shown-dim:${id}:${c.id}`,
-            p: layout.text,
-            text: dimensionLabel(c, value, measuredText(c, geometry), precision),
-            className: `dimension shown-sketch-dim${c.driving === false ? ' driven' : ''}`,
-            interactive: false,
-            title: c.label ?? undefined,
-          });
-        }
-      }
-      const fills: OverlayFill[] = [];
-      if (forced && contourPick) {
-        contourPick.outlines.forEach((o, i) => {
-          const c = contourPick.choices[i];
-          const on = pickedContours === null || (c !== undefined && pickedContours.some((w) => sameContour(w, c.ids)));
-          const hovered = contourHover === i;
-          fills.push({ outer: o.outer, holes: o.holes, color: hovered ? SKETCH_COLORS.hover : on ? SKETCH_COLORS.selected : SKETCH_COLORS.preview, opacity: hovered ? 0.3 : on ? 0.26 : 0.14 });
-        });
-      }
-      overlays.push({ frame, curves, points: [], labels, ...(fills.length > 0 ? { fills } : {}) });
-    }
-    v.setSketches(overlays);
+    v.setSketches(
+      buildShownSketchOverlays({
+        doc,
+        result,
+        editingFeatureId: editing?.featureId,
+        px: v.pixelSize(),
+        contourPick,
+        contourHover,
+        activeAxis,
+      }),
+    );
   }, [doc, result, editing?.featureId, zoomBand, contourPick, contourHover, activeAxis]);
 
   // The pictures of the sketch being edited, under its curves (ADR 0116): decoded once per image, and drawn again when a picture changes.
@@ -638,6 +593,7 @@ export function Viewport() {
       {!sketching && !editing && <MatingBar />}
       {!sketching && <InstantDepthHandle />}
       {!sketching && <ExtrudePreviewHandle />}
+      {!sketching && <FeatureValueHandle />}
       <div ref={barRef} className="heads-up">
         {ACTIONS.filter((a) => a.group === 'view').map((a) => (
           <button key={a.id} onClick={a.run} disabled={!a.enabled(store.getState())} title={shortcutOf(a) ? `${a.label} (${shortcutOf(a)})` : a.label}>

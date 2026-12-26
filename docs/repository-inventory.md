@@ -6,9 +6,9 @@
 
 | 項目 | 程式來源值 |
 |---|---|
-| 零件／組合件／工程圖 Schema | 98／9／51 |
-| ADR 文件 | 313 |
-| 瀏覽器檔案／可執行腳本／呼叫 | 249／244／306 |
+| 零件／組合件／工程圖 Schema | 101／9／53 |
+| ADR 文件 | 326 |
+| 瀏覽器檔案／可執行腳本／呼叫 | 260／255／323 |
 | 實機清單項目 | 101 |
 | 本地 wiki/ | 不存在；未假定另有遠端 wiki |
 
@@ -682,6 +682,19 @@ Cargo.lock：423個package條目（含本專案）；`native/Cargo.lock`：51個
 - [ADR 0302：3D 視窗質感、設計 Token 刻度與圖示層次](<adr/0302-viewport-look-and-visual-tokens.md>)
 - [ADR 0303：現代淺灰 CAD 視覺語言、常駐可收合 SolidCraft Ribbon 與面板層次改造](<adr/0303-modern-cad-ribbon-and-light-gray-theme.md>)
 - [ADR 0304：曲面建模人體工學升級（草圖平坦曲面、逐邊填補連續性與縫織實體預設命名）](<adr/0304-surface-ergonomics-flat-sketch-fill-continuity-knit-name.md>)
+- [ADR 0305：MCP 接受含陣列與鏡射的組合件](<adr/0305-mcp-assembly-patterns.md>)
+- [ADR 0306: MCP 無頭重建執行緒隔離與單特徵硬超時](<adr/0306-mcp-rebuild-worker-isolation.md>)
+- [ADR 0307: MCP 無頭組合件支援次組合件](<adr/0307-mcp-sub-assemblies.md>)
+- [ADR 0308：MCP 組合件檢視／運動研究執行緒隔離與逾時、及環狀陣列步長捷徑](<adr/0308-mcp-assembly-worker-and-circular-motion-shortcut.md>)
+- [ADR 0309：工程圖的特徵文字跟著模型更新，並接到 App 單視圖自動標註](<adr/0309-drawing-words-follow-the-model.md>)
+- [ADR 0310：自動加入尺寸時，略過其他視圖已標的尺寸](<adr/0310-automatic-dimensions-not-repeated.md>)
+- [ADR 0311：剖面視圖裡單一零件的剖面線](<adr/0311-section-hatching-of-single-parts.md>)
+- [ADR 0312：在模型上拖曳旋轉角、圓角半徑與導角距離](<adr/0312-value-handles-on-the-model.md>)
+- [ADR 0313：把運動研究輸出成 MP4 影片](<adr/0313-motion-study-film.md>)
+- [ADR 0314：分割樣條與 Bézier 曲線](<adr/0314-splitting-splines.md>)
+- [ADR 0315：樣條與 Bézier 曲線的偏移（零件格式 v99）](<adr/0315-spline-offset-curve.md>)
+- [ADR 0316：交叉輪廓的子區域（零件格式 v100）](<adr/0316-areas-between-crossing-curves.md>)
+- [ADR 0317：曲線接點的曲率連續（G2，零件格式 v101）](<adr/0317-equal-curvature-joins.md>)
 - [ADR 1000：頁面與原生 worker 共用 WebView2 共享緩衝區](<adr/1000-shared-buffers-page-to-worker.md>)
 - [ADR 1001：worker 的回覆通道與 stdout 分離](<adr/1001-worker-reply-channel.md>)
 - [ADR 1002：讀檔 job 的 AppContainer 降權與 CraftFrame fuzz](<adr/1002-file-job-sandbox-and-fuzz.md>)
@@ -780,6 +793,8 @@ Cargo.lock：423個package條目（含本專案）；`native/Cargo.lock`：51個
 - [Phase 5 計畫：工程圖](<phase5-plan.md>)
 - [Phase 6 計畫：塑膠件](<phase6-plan.md>)
 - [Phase 7 計畫：鈑金](<phase7-plan.md>)
+- [v0.15.0 後續待辦與執行路線圖（已收尾）](<post-v0.15-roadmap-plan.md>)
+- [v0.17.0 後續待辦與執行路線圖](<post-v0.17-roadmap-plan.md>)
 - [鈑金：平板型式進工程圖、斜接、凸折（計畫）](<sheet-metal-drawing-plan.md>)
 - [零件 / 組合件側邊欄比照工程圖(ADR 0133)重做 — 範圍與方案](<sidebar-parity-plan.md>)
 - [草圖吸附與推斷計畫（參照 SolidWorks；已實作並提交）](<sketch-snapping-plan.md>)

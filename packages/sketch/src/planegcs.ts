@@ -1,6 +1,7 @@
 import { t } from '@3db/i18n';
 import { Algorithm, GcsWrapper, init_planegcs_module, SolveStatus, type SketchPrimitive } from '@salusoft89/planegcs';
 import { relationCrossings } from './ops';
+import { brokenJoin, HANDLE_TRIES, poleEnd } from './curvatureJoin';
 import {
   constraintRefs,
   entityPoints,
@@ -15,11 +16,44 @@ import {
   type SketchEntity,
   type SketchFeature,
 } from '@3db/model';
+import { offsetProblemText, offsetSpline, type OffsetProblem } from './splineOffset';
 import type { EntityFreedom, EntityStatus, SketchSolver, SketchStatus, SolvedGeometry, SolvedSketch, SolveOptions } from './types';
 
 type Prim = SketchPrimitive;
 
 class MappingError extends Error {}
+
+type OffsetEntity = Extract<SketchEntity, { type: 'offsetCurve' }>;
+type SplineEntity = Extract<SketchEntity, { type: 'spline' }>;
+
+/** The ends of an offset curve (ADR 0315): each its point, the point of the spline it is off, and the two whose line is the way the spline runs there. */
+function offsetEnds(e: OffsetEntity, source: SplineEntity): { at: Id; off: Id; from: Id; to: Id }[] {
+  const p = source.points, n = p.length;
+  if (source.closed) return [{ at: e.start, off: p[0]!, from: p[n - 1]!, to: p[1]! }];
+  return [{ at: e.start, off: p[0]!, from: p[0]!, to: p[1]! }, ...(e.end === undefined ? [] : [{ at: e.end, off: p[n - 1]!, from: p[n - 2]!, to: p[n - 1]! }])];
+}
+
+/** How far an offset's end is from its spline, along the normal on the curve's own side: negative on the other side. */
+function offsetAt(end: ReturnType<typeof offsetEnds>[number], side: 1 | -1, at: (id: Id) => [number, number]): { d: number; normal: [number, number] } | null {
+  const [p, o, a, b] = [at(end.at), at(end.off), at(end.from), at(end.to)], [x, y] = [b[0] - a[0], b[1] - a[1]], l = Math.hypot(x, y);
+  if (!(l > 1e-9)) return null;
+  const normal: [number, number] = [(-y / l) * side, (x / l) * side];
+  return { d: (p[0] - o[0]) * normal[0] + (p[1] - o[1]) * normal[1], normal };
+}
+
+/** The curve of an offset as solved, or why there is none. */
+function offsetGeometry(e: OffsetEntity, sketch: Pick<SketchFeature, 'entities'>, geometry: ReadonlyMap<Id, SolvedGeometry>): SolvedGeometry | { problem: OffsetProblem } {
+  const source = sketch.entities.find((x) => x.id === e.source), g = geometry.get(e.source);
+  if (source?.type !== 'spline' || g?.type !== 'spline') return { problem: 'degenerate' };
+  const at = (id: Id): [number, number] => { const q = geometry.get(id); return q?.type === 'point' ? q.p : [0, 0]; };
+  const ends = offsetEnds(e, source), away = ends.map((q) => offsetAt(q, e.side, at)?.d ?? 0);
+  if (!away.every((d) => d > 1e-6)) return { problem: 'degenerate' };
+  const o = offsetSpline(g, away[0]! * e.side);
+  if ('problem' in o) return o;
+  // its ends are the sketch's own points, which the solver put there to the last digit or so
+  const poles = o.poles.map((p, i): [number, number] => (i === 0 ? at(e.start) : i === o.poles.length - 1 ? at(e.end ?? e.start) : p));
+  return { type: 'spline', points: poles, nurbs: o.nurbs, closed: g.closed, pointIds: ends.map((q) => q.at), construction: e.construction ?? false, offsetOf: e.source };
+}
 
 /** End points of an open curve (none for points and circles). */
 function endpoints(e: SketchEntity): Id[] {
@@ -30,6 +64,8 @@ function endpoints(e: SketchEntity): Id[] {
 interface Start {
   points: Map<Id, [number, number]>;
   radii: Map<Id, number>;
+  /** Where the dragged points are being taken: only equal-curvature joins look at it, to let the curve that is not dragged follow. */
+  dragged?: Map<Id, [number, number]>;
 }
 
 function startValues(initial: SolveOptions['initial']): Start {
@@ -78,6 +114,25 @@ function startOf(geometry: Map<Id, SolvedGeometry>): Start {
     else if (g.type === 'circle') out.radii.set(id, g.r);
   }
   return out;
+}
+
+/** Other places to start from: the handles of every spline with an equal-curvature join at both ends at the lengths of `HANDLE_TRIES`. */
+function otherHandles(sketch: SketchFeature, begin: Start): Start[] {
+  const joined = (id: Id, end: 'start' | 'end') => sketch.constraints.some((c) => c.type === 'endpointCurvature' && ((c.a === id && c.aEnd === end) || (c.b === id && c.bEnd === end)));
+  const both = sketch.entities.flatMap((e) => (e.type === 'spline' && e.points.length > 3 && joined(e.id, 'start') && joined(e.id, 'end') ? [e.points] : []));
+  if (both.length === 0) return [];
+  const stored = new Map(sketch.entities.flatMap((e): [Id, [number, number]][] => (e.type === 'point' ? [[e.id, begin.points.get(e.id) ?? [e.x, e.y]]] : [])));
+  return HANDLE_TRIES.map((tries) => {
+    const points = new Map(begin.points);
+    for (const p of both) {
+      const chord = Math.hypot(stored.get(p.at(-1)!)![0] - stored.get(p[0]!)![0], stored.get(p.at(-1)!)![1] - stored.get(p[0]!)![1]);
+      for (const [o, h, k] of [[p[0]!, p[1]!, tries[0]], [p.at(-1)!, p.at(-2)!, tries[1]]] as const) {
+        const [a, b] = [stored.get(o)!, stored.get(h)!], l = Math.hypot(b[0] - a[0], b[1] - a[1]);
+        if (l > 0 && chord > 0) points.set(h, [a[0] + ((b[0] - a[0]) / l) * k * chord, a[1] + ((b[1] - a[1]) / l) * k * chord]);
+      }
+    }
+    return { ...begin, points };
+  });
 }
 
 type CurveShape = Extract<SolvedGeometry, { type: 'line' | 'circle' | 'arc' }>;
@@ -164,6 +219,7 @@ function toPrimitives(sketch: SketchFeature, start: Start, pinned: ReadonlySet<I
     return 0;
   };
   const seeds = intersectionSeeds(sketch, pointXY, radiusAt);
+  const offsets = new Map<Id, number>();
   // Seed an axis dimension on the intended ellipse. Inside the focal segment the native
   // point-on-ellipse residual has zero derivative in the major-point direction; starting
   // there can prevent a valid size increase from converging. These are guesses, not edits.
@@ -171,6 +227,58 @@ function toPrimitives(sketch: SketchFeature, start: Start, pinned: ReadonlySet<I
     const e=byId.get(c.entity);if(e?.type!=='ellipse')continue;
     const center=pointXY(e.center),major=pointXY(e.major),dx=major[0]-center[0],dy=major[1]-center[1],length=Math.hypot(dx,dy),r=evalLength(c.majorRadius);
     seeds.set(e.major,[center[0]+r*(length>1e-9?dx/length:1),center[1]+r*(length>1e-9?dy/length:0)]);
+  }
+
+  // A curve joined with equal curvature starts out joined that way: its first two poles past the join are put where the other curve asks for them, keeping how
+  // far they are along it. The one moved is the spline whose poles fewer relations hold; of two alike the one not being dragged, else the second named.
+  // Were it left to the solver, a pole dragged through the place where its curve is straight would take the other curve's handle down to nothing. A guess like the others.
+  const handles = new Set(sketch.constraints.flatMap((c) => (c.type === 'endpointCurvature' ? ([[c.a, c.aEnd], [c.b, c.bEnd]] as const).flatMap(([id, end]) => { const e = byId.get(id); return e?.type === 'spline' ? poleEnd(e.points, end, e.nurbs)?.poles[1] ?? [] : []; }) : [])));
+  for (const c of sketch.constraints) {
+    if (c.type !== 'endpointCurvature') continue;
+    type P2 = [number, number];
+    const xy = (id: Id): P2 => seeds.get(id) ?? pointXY(id), pulled = (e?: SketchEntity) => e?.type === 'spline' && e.points.some((q) => start.dragged?.has(q)), ends = ([[c.a, c.aEnd], [c.b, c.bEnd]] as const).map(([id, end]) => {
+      const e = byId.get(id), p = e?.type === 'spline' ? poleEnd(e.points, end, e.nurbs) : null;
+      const held = p ? sketch.constraints.filter((k) => k.id !== c.id && constraintRefs(k).some((q) => q === p.poles[1] || q === p.poles[2])).length + p.poles.slice(1).filter((q) => pinned.has(q)).length + (pulled(e) ? 0.5 : 0) : Infinity;
+      return { e, end, p, held };
+    });
+    const [still, moved] = ends[0]!.held < ends[1]!.held ? [ends[1]!, ends[0]!] : [ends[0]!, ends[1]!];
+    if (!moved.p || !still.e) continue;
+    if (!pulled(moved.e) && still.p) for (const q of still.p.poles) { const to = start.dragged?.get(q); if (to) seeds.set(q, to); }
+    // where the still curve ends, the unit way into it, and its curvature vector there
+    let at: P2, into: P2, bend: P2 = [0, 0];
+    if (still.p) {
+      const [o, h, q] = still.p.poles.map(xy) as [P2, P2, P2], l = Math.hypot(h[0] - o[0], h[1] - o[1]);
+      at = o; into = [(h[0] - o[0]) / l, (h[1] - o[1]) / l];
+      const off = ((into[0] * (q[1] - o[1]) - into[1] * (q[0] - o[0])) * still.p.c) / (l * l);
+      bend = [-into[1] * off, into[0] * off];
+    } else if (still.e.type === 'line') {
+      const [o, h] = (still.end === 'start' ? [still.e.p1, still.e.p2] : [still.e.p2, still.e.p1]).map(xy) as [P2, P2], l = Math.hypot(h[0] - o[0], h[1] - o[1]);
+      at = o; into = [(h[0] - o[0]) / l, (h[1] - o[1]) / l];
+    } else if (still.e.type === 'arc') {
+      const o = xy(still.end === 'start' ? still.e.start : still.e.end), m = xy(still.e.center), l = Math.hypot(o[0] - m[0], o[1] - m[1]), n: P2 = [(o[0] - m[0]) / l, (o[1] - m[1]) / l], s = still.end === 'start' ? 1 : -1;
+      at = o; into = [-n[1] * s, n[0] * s]; bend = [-n[0] / l, -n[1] / l];
+    } else continue;
+    const [p0, p1, p2] = moved.p.poles, [o, h, q] = [xy(p0), xy(p1), xy(p2)], l = Math.hypot(h[0] - o[0], h[1] - o[1]), far = ((q[0] - o[0]) * (h[0] - o[0]) + (q[1] - o[1]) * (h[1] - o[1])) / l;
+    if (![...at, ...into, ...bend, far].every(Number.isFinite)) continue; // a curve with no length has no direction: the solve says so
+    seeds.set(p0, at);
+    seeds.set(p1, [at[0] - into[0] * l, at[1] - into[1] * l]);
+    if (!handles.has(p2)) seeds.set(p2, [at[0] - into[0] * far + (bend[0] * l * l) / moved.p.c, at[1] - into[1] * far + (bend[1] * l * l) / moved.p.c]);
+  }
+
+  // An offset's ends start square off its spline, on its side and as far as its dimension says (or as they are, without one): from there the solver keeps the side.
+  for (const e of sketch.entities) {
+    if (e.type !== 'offsetCurve') continue;
+    const source = byId.get(e.source);
+    if (source?.type !== 'spline') throw new MappingError(t('rules.offsetSource', { id: e.id }));
+    const k = sketch.constraints.find((c) => c.type === 'distance' && c.a === e.id && c.driving !== false);
+    const asked = k?.type === 'distance' ? evalLength(k.value) : null;
+    if (asked !== null && !(asked > 1e-6)) throw new MappingError(t('sketch.offsetDistance'));
+    const ends = offsetEnds(e, source), far = asked ?? Math.max(1e-3, offsetAt(ends[0]!, e.side, pointXY)?.d ?? 0);
+    offsets.set(e.id, far);
+    for (const q of ends) {
+      const n = offsetAt(q, e.side, pointXY)?.normal, o = pointXY(q.off);
+      if (n) seeds.set(q.at, [o[0] + n[0] * far, o[1] + n[1] * far]);
+    }
   }
 
   // Rigidly linked arc points already preserve the source arc's radial consistency. Adding the
@@ -261,6 +369,16 @@ function toPrimitives(sketch: SketchFeature, start: Start, pinned: ReadonlySet<I
     }
   }
 
+  // An offset is its two ends to the solver: each square off the spline, both the radius of one hidden circle away. The curve between is worked out after.
+  for (const e of sketch.entities) {
+    if (e.type !== 'offsetCurve') continue;
+    const ends = offsetEnds(e, byId.get(e.source) as SplineEntity);
+    prims.push({ id: `${e.id}#far`, type: 'circle', c_id: ends[0]!.off, radius: offsets.get(e.id)! });
+    ends.forEach((q, i) => prims.push(
+      { id: `${e.id}#square${i}`, type: 'perpendicular_pppp', l1p1_id: q.off, l1p2_id: q.at, l2p1_id: q.from, l2p2_id: q.to },
+      { id: `${e.id}#away${i}`, type: 'p2p_distance', p1_id: q.off, p2_id: q.at, distance: { o_id: `${e.id}#far`, prop: 'radius' } }));
+  }
+
   for(const [copy,source] of linkedArcs) {
     const arc=byId.get(copy) as Extract<SketchEntity,{type:'arc'}>;
     prims.push({id:`${copy}#radius`,type:'equal_radius_aa',a1_id:source,a2_id:copy},
@@ -344,6 +462,65 @@ function toPrimitives(sketch: SketchFeature, start: Start, pinned: ReadonlySet<I
     add(id, cons);
   };
 
+  /**
+   * The rows of equal curvature at a join whose tangents are in line (`curvatureJoin.ts`). In the frame of the join, x along the tangent into the second curve
+   * and N across it through the join: every helper point has the two rows that place it, so the relation takes one freedom. Each line of a row has a
+   * length whatever the curvature, zero too: heights are carried by lines from a handle to N, never by a line from the foot to the point.
+   */
+  const sameCurvature = (id: Id, ...sides: [e: SketchEntity, end: 'start' | 'end', at: Id][]): Prim[] => {
+    const rows: Prim[] = [];
+    type P2 = [number, number];
+    const where = new Map<string, P2>(), xy = (p: string): P2 => where.get(p) ?? seeds.get(p) ?? pointXY(p);
+    const helper = (name: string, p: P2): string => { const h = `${id}:${name}`; where.set(h, p); prims.push({ id: h, type: 'point', x: p[0], y: p[1], fixed: false }); return h; };
+    const param = (o_id: string, prop: 'x' | 'y') => ({ o_id, prop });
+    const minus = (a: string, pa: 'x' | 'y', b: string, pb: 'x' | 'y', d: string, pd: 'x' | 'y') => rows.push({ id, type: 'difference', param1: param(b, pb), param2: param(a, pa), difference: param(d, pd) }); // a − b = d
+    const on = (p: string, a: string, b: string) => rows.push({ id, type: 'point_on_line_ppp', p_id: p, lp1_id: a, lp2_id: b });
+    const seg = (a: string, b: string): string => { const l = `${id}:${a}-${b}`; if (!prims.some((q) => q.id === l)) prims.push({ id: l, type: 'line', p1_id: a, p2_id: b }); return l; };
+    const parallel = (a: string, b: string, c: string, d: string) => rows.push({ id, type: 'parallel', l1_id: seg(a, b), l2_id: seg(c, d) });
+    /** o + k (p − o): each coordinate and its original on a fixed line through nought. */
+    const scaled = (o: string, p: string, k: number): string => {
+      if (k === 1) return p;
+      const [a, b] = [xy(o), xy(p)], q = helper('q', [a[0] + k * (b[0] - a[0]), a[1] + k * (b[1] - a[1])]), n = Math.hypot(k, 1);
+      prims.push({ id: `${id}:o`, type: 'point', x: 0, y: 0, fixed: true }, { id: `${id}:k`, type: 'point', x: k / n, y: 1 / n, fixed: true });
+      for (const [i, v] of (['x', 'y'] as const).entries()) {
+        const u = helper(`q${v}`, [k * (b[i]! - a[i]!), b[i]! - a[i]!]);
+        minus(q, v, o, v, u, 'x'); minus(p, v, o, v, u, 'y'); on(u, `${id}:o`, `${id}:k`);
+      }
+      return q;
+    };
+    const ends = sides.map(([e, end]) => (e.type === 'spline' ? poleEnd(e.points, end, e.nurbs) : null));
+    if (sides.some(([e], i) => e.type === 'spline' && !ends[i]) || !ends.some(Boolean)) throw new MappingError(t('sketch.curvatureNeedsPoles'));
+    const [i, j] = ends[1] ? [0, 1] : [1, 0], other = sides[i]![0], far = ends[i], { poles: [p0, p1, p2], c } = ends[j]!;
+    if (other.type === 'line') { on(p2, p0, p1); return rows; }
+    const o = xy(p0), h = xy(p1), len = Math.hypot(h[0] - o[0], h[1] - o[1]);
+    if (!(len > 1e-9)) throw new MappingError(t('sketch.curvatureNeedsPoles'));
+    const d: P2 = [h[0] - o[0], h[1] - o[1]], n: P2 = [-d[1] / len, d[0] / len], up = (v: number): P2 => [o[0] + n[0] * v, o[1] + n[1] * v];
+    const height = (p: string) => { const q = xy(p); return (q[0] - o[0]) * n[0] + (q[1] - o[1]) * n[1]; };
+    const along = helper('u', d);
+    minus(p1, 'x', p0, 'x', along, 'x'); minus(p1, 'y', p0, 'y', along, 'y');
+    const past = (p: string, name: string): string => { const q = xy(p), m = helper(name, [q[0] + d[0], q[1] + d[1]]); minus(m, 'x', p, 'x', along, 'x'); minus(m, 'y', p, 'y', along, 'y'); return m; };
+    if (other.type === 'arc') {
+      // with the center C at height r: P1–D square to P1–C puts D at −L²/r; from Q at −L/c the parallel to P1–D meets N at L²/(c·r), the height P2 has to have
+      const r = height(other.center) || radiusAt(other.id), at = sides[i]![2], foot = helper('d', up((-len * len) / r)), q = scaled(p0, p1, -1 / c), m = helper('h', up((len * len) / (c * r)));
+      on(foot, at, other.center);
+      rows.push({ id, type: 'perpendicular_ll', l1_id: seg(p1, foot), l2_id: seg(p1, other.center) });
+      on(m, at, other.center);
+      parallel(q, m, p1, foot);
+      on(p2, m, past(m, 'm'));
+      return rows;
+    }
+    // two sets of poles: the height of the second's P2, carried twice from handle to handle through N, comes to (La/Lb)² times itself on the first's side
+    const [, a1, a2] = far!.poles, across = helper('e', [o[0] - d[1], o[1] + d[0]]);
+    minus(p0, 'x', across, 'x', along, 'y'); minus(across, 'y', p0, 'y', along, 'x');
+    const level = (p: string, k: string): string => { const m = helper(`h${k}`, up(height(p))); on(m, p0, across); on(m, p, past(p, `m${k}`)); return m; };
+    const ha = level(a2, 'a'), hb = level(p2, 'b'), a = xy(a1), la = Math.hypot(a[0] - xy(far!.poles[0])[0], a[1] - xy(far!.poles[0])[1]);
+    const s = helper('s', up((-height(p2) * la) / len));
+    on(s, p0, across);
+    parallel(a1, s, p1, hb);
+    parallel(scaled(p0, a1, c / far!.c), ha, p1, s);
+    return rows;
+  };
+
   for (const c of sketch.constraints) {
     if ('driving' in c && c.driving === false) continue; // driven (reference) dimensions are outputs
     const id = c.id;
@@ -376,23 +553,27 @@ function toPrimitives(sketch: SketchFeature, start: Start, pinned: ReadonlySet<I
         const a=radial(c.a),b=radial(c.b);
         add(id,[{id,type:'tangent_circumf',p1_id:a.center,p2_id:b.center,rd1:{o_id:a.id,prop:'radius'},rd2:{o_id:b.id,prop:'radius'},internal:c.type==='tangentInternal'}]);break;
       }
-      case 'endpointTangent': {
+      case 'endpointTangent':
+      case 'endpointCurvature': {
+        // equal curvature where the tangency is a relation of its own adds only itself to it
+        const tangency=c.type==='endpointTangent'||!sketch.constraints.some(k=>k.type==='endpointTangent'&&((k.a===c.a&&k.b===c.b&&k.aEnd===c.aEnd&&k.bEnd===c.bEnd)||(k.a===c.b&&k.b===c.a&&k.aEnd===c.bEnd&&k.bEnd===c.aEnd)));
         const a=byId.get(c.a)!,b=byId.get(c.b)!,pa=endpoints(a)[c.aEnd==='start'?0:1]!,pb=endpoints(b)[c.bEnd==='start'?0:1]!;
         const connected=new Set([pa]);for(let changed=true;changed;){changed=false;for(const k of sketch.constraints)if(k.type==='coincident'&&(connected.has(k.a)||connected.has(k.b)))for(const p of [k.a,k.b])if(!connected.has(p)){connected.add(p);changed=true;}}
         const rows:Prim[]=[];
-        if(!connected.has(pb))rows.push({id,type:'p2p_coincident',p1_id:pa,p2_id:pb});
-        if(a.type==='spline'||b.type==='spline'){
+        if(tangency&&!connected.has(pb))rows.push({id,type:'p2p_coincident',p1_id:pa,p2_id:pb});
+        if(!tangency){/* said already */}else if(a.type==='spline'||b.type==='spline'){
           // A Bezier endpoint derivative is degree * (P1-P0), or degree * (Pn-Pn-1).
           const direction=(e:SketchEntity,end:'start'|'end',at:string):string=>{
             if(e.type==='line')return e.id;
             const l=`${id}:${e.id}:tangent`;
             if(e.type==='spline'){const pts=e.points;prims.push({id:l,type:'line',p1_id:end==='start'?pts[0]!:pts[pts.length-2]!,p2_id:end==='start'?pts[1]!:pts[pts.length-1]!});}
             else if(e.type==='arc'){prims.push({id:l,type:'line',p1_id:e.center,p2_id:at});}
-            else throw new MappingError(t('sketch.bezierRequired'));return l;
+            else throw new MappingError(t('sketch.curvatureNeedsPoles'));return l;
           };
           const la=direction(a,c.aEnd,pa),lb=direction(b,c.bEnd,pb),arc=a.type==='arc'||b.type==='arc';
           rows.push(arc?{id,type:'perpendicular_ll',l1_id:la,l2_id:lb}:{id,type:'parallel',l1_id:la,l2_id:lb});
-        }else rows.push({id,type:'angle_via_point',crv1_id:a.id,crv2_id:b.id,p_id:pa,angle:c.opposed?Math.PI:0});
+        }else rows.push({id,type:'angle_via_point',crv1_id:a.id,crv2_id:b.id,p_id:pa,angle:c.type==='endpointTangent'&&c.opposed?Math.PI:0});
+        if(c.type==='endpointCurvature')rows.push(...sameCurvature(id,[a,c.aEnd,pa],[b,c.bEnd,pb]));
         add(id,rows);break;
       }
       case 'ellipseAxes': {
@@ -574,7 +755,9 @@ function toPrimitives(sketch: SketchFeature, start: Start, pinned: ReadonlySet<I
           conditioned(id, c.a, c.b, c.condition, value);
           break;
         }
-        if (c.b === undefined) {
+        if (c.b === undefined && a?.type === 'offsetCurve') {
+          add(id, [{ id, type: 'circle_radius', c_id: `${a.id}#far`, radius: value }]);
+        } else if (c.b === undefined) {
           const l = line(c.a);
           add(id, [{ id, type: 'p2p_distance', p1_id: l.p1, p2_id: l.p2, distance: value }]);
         } else if (a?.type === 'line' && b?.type === 'line') {
@@ -958,6 +1141,8 @@ function readGeometry(values: Values, sketch: SketchFeature): Map<Id, SolvedGeom
         });
         break;
       }
+      case 'offsetCurve':
+        break; // below, once its spline is there
       case 'text': {
         const at = pt(e.at);
         out.set(e.id, {
@@ -976,6 +1161,11 @@ function readGeometry(values: Values, sketch: SketchFeature): Map<Id, SolvedGeom
         break;
       }
     }
+  }
+  for (const e of sketch.entities) {
+    if (e.type !== 'offsetCurve') continue;
+    const g = offsetGeometry(e, sketch, out);
+    if (!('problem' in g)) out.set(e.id, g);
   }
   return out;
 }
@@ -1105,7 +1295,7 @@ export class PlaneGcsSolver implements SketchSolver {
   }
 
   solve(sketch: SketchFeature, options: SolveOptions = {}): SolvedSketch {
-    const begin = startValues(options.initial);
+    const begin: Start = { ...startValues(options.initial), dragged: new Map((options.drag?.points ?? []).map((p) => [p.id, [p.x, p.y]])) };
     let prims: Prim[];
     try {
       prims = toPrimitives(sketch, begin);
@@ -1125,6 +1315,15 @@ export class PlaneGcsSolver implements SketchSolver {
     const pull = dragPrimitives(sketch, options.drag);
     let run = this.run([...prims, ...pull]);
     let ok = run.ok;
+    // curves that meet with equal curvature only because they turn back on each other, or because one shrank to a point, are no answer; the handles of splines joined at both ends are tried at other lengths
+    let broken = ok ? brokenJoin(sketch.constraints, readGeometry(run.values, sketch)) : null;
+    if ((!ok || broken) && run.conflicting.length + run.redundant.length === 0) for (const start of otherHandles(sketch, begin)) {
+      const again = this.run([...toPrimitives(sketch, start), ...pull]);
+      if (!again.ok || brokenJoin(sketch.constraints, readGeometry(again.values, sketch))) continue;
+      [run, ok, broken] = [again, true, null];
+      break;
+    }
+    if (broken) return { geometry: readGeometry(startValuesOf(prims), sketch), status: 'failed', dof: 0, conflicting: [], redundant: [], message: t(broken === 'gone' ? 'sketch.curvatureGone' : 'sketch.curvatureFolded') };
     // a line the relations shrank to a point is not a solution (ADR 0211): the solve is made again with each such line held at the length it had, which
     // makes the relations turn it or move it; then the sketch is solved once more as it is, from where that left it, for its own freedoms and conflicts
     const before = lineLengths(sketch, begin);
@@ -1194,6 +1393,11 @@ export class PlaneGcsSolver implements SketchSolver {
       ...(ok ? {} : { message: t('regen.sketchUnsolved') }),
     };
     for(const g of result.geometry.values())if(g.type==='spline'&&g.bezier&&(!(Math.hypot(g.points[1]![0]-g.points[0]![0],g.points[1]![1]-g.points[0]![1])>1e-8)||!(Math.hypot(g.points[g.points.length-1]![0]-g.points[g.points.length-2]![0],g.points[g.points.length-1]![1]-g.points[g.points.length-2]![1])>1e-8))){result.status='failed';result.message=t('sketch.bezierInvalid');}
+    for (const e of sketch.entities) {
+      if (e.type !== 'offsetCurve' || result.geometry.has(e.id) || !ok) continue;
+      const g = offsetGeometry(e, sketch, result.geometry);
+      if ('problem' in g) { result.status = 'failed'; result.message = offsetProblemText(g.problem); }
+    }
     if (options.analyze) Object.assign(result, this.analyzeApart(sketch, result, ok));
     return result;
   }

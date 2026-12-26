@@ -13,7 +13,7 @@ export const evaluate: Translation = {
   'ai.connecting': 'AI connecting…',
   'ai.on': 'AI connected ({n} batches)',
   'ai.error.format': 'Invalid code format. Paste the complete connection code.',
-  'ai.error.port': 'Invalid port in the code. Request a new connection code.',
+  'ai.error.port': 'The app cannot connect to the port in this code. Restart the MCP server in your AI client, then get a new connection code.',
   'ai.error.refused': 'Connection refused. Check the code, origin and whether another window is connected.',
   'ai.error.closed': 'Connection closed or could not be established. Check that the local MCP server is running.',
   'ai.mcpTitle': 'Bundled MCP Server (No Node.js required)',

@@ -3,10 +3,15 @@
  * dimension the part needs to be fully determined — checked by the same graph that planned them. Used by the MCP server and by the app's kernel worker, so
  * it reads no file and no system font: whoever uses it gives the part (`DrawingHost`) and, where it has one, a font.
  */
-import { t } from '@3db/i18n';
+import { getLocale, t, withLocale } from '@3db/i18n';
 import {
   allViews,
   applyDrawingCommand,
+  calloutText,
+  hostsCallout,
+  unsaidCallouts,
+  withModelWords,
+  type FeatureCallout,
   axesOf,
   axesToOrientation,
   orientationAxes,
@@ -69,6 +74,11 @@ import {
   MIN_DETAIL_INK,
   minViewClearance,
   nearestFreeSpot,
+  noteAway,
+  NOTE_REACHES,
+  noteSpots,
+  TEXT_CLEARANCE,
+  type NoteSpot,
   overlappingDimensions,
   planDrawingDimensions,
   projectionEntities,
@@ -274,6 +284,7 @@ export class AutoDrawer {
   protected lineCache = new Map<string, ViewLines>();
   protected featureCache = new Map<string, ViewFeature[]>();
   protected elementCache = new Map<string, Exclude<ReturnType<typeof elementFacts>, { error: string }> | null>();
+  protected calloutCache: FeatureCallout[] | null = null;
   protected cacheFor: unknown = null;
 
   constructor(protected readonly host: DrawingHost) {}
@@ -295,6 +306,7 @@ export class AutoDrawer {
       this.lineCache.clear();
       this.featureCache.clear();
       this.elementCache.clear();
+      this.calloutCache = null;
       this.cacheFor = s.built;
     }
     return s;
@@ -723,32 +735,43 @@ export class AutoDrawer {
     return this.settleAngles(draft, dimensions, 0);
   }
 
-  /** What the part needs said in words (ADR 0282). */
-  protected callouts() {
+  /** What the part needs said in words (ADR 0282), worked out once per build. */
+  protected callouts(): FeatureCallout[] {
     const s = this.source();
-    return featureCallouts(s.doc, s.body.topology, s.body.names, s.built.sketches);
+    return (this.calloutCache ??= featureCallouts(s.doc, s.body.topology, s.body.names, s.built.sketches));
   }
 
-  /** Every word the drawing says of its own: what is written around its dimensions, and its notes. */
-  protected said(doc: DrawingDoc): string[] {
-    return doc.pages.flatMap((p) => [
-      ...p.dimensions.map((d) => `${d.prefix ?? ''} ${d.text ?? ''} ${d.suffix ?? ''}`),
-      ...(p.annotations ?? []).flatMap((a) => (a.kind === 'note' ? [a.text] : [])),
-    ]);
+  /** The drawing with the words linked to the part written out as the part says them now (ADR 0309). */
+  protected worded(doc: DrawingDoc): DrawingDoc {
+    return withModelWords(doc, () => this.callouts());
   }
 
-  /** Writes each missing callout after the diameter or radius of the face it belongs to, where the drawing has one. */
+  /** What the self-check counts of the words: each the part needs, and those the drawing lacks. */
+  protected wordCoverage(doc: DrawingDoc): { texts: string[]; unsaid: string[] } {
+    const say = (c: FeatureCallout) => this.wordsOn(doc, 0, c);
+    return { texts: this.callouts().map(say), unsaid: this.unsaid(doc).map(say) };
+  }
+
+  /** What a callout says on a page, in the language of its sheet. */
+  protected wordsOn(doc: DrawingDoc, pageIndex: number, c: FeatureCallout): string {
+    return withLocale(page(doc, pageIndex).sheet.language ?? getLocale(), () => calloutText(c));
+  }
+
+  /** The callouts the drawing does not say anywhere. */
+  protected unsaid(doc: DrawingDoc): FeatureCallout[] {
+    return unsaidCallouts(this.worded(doc), this.callouts());
+  }
+
+  /** Links each missing callout to the diameter or radius of the face it belongs to, where the drawing has one: its words are written after it. */
   protected writeCallouts(doc: DrawingDoc): DrawingDoc {
     let next = doc;
     for (const c of this.callouts()) {
-      if (this.said(next).some((x) => x.includes(c.text))) continue;
-      const on = (d: Dimension) =>
-        (d.kind === 'diameter' || d.kind === 'radius') ? c.hosts.includes(d.ref.name) : d.kind === 'linear' && d.a.name === d.b.name && c.hosts.includes(d.a.name);
-      const pi = next.pages.findIndex((p) => p.dimensions.some(on));
+      if (!this.unsaid(next).includes(c)) continue;
+      const pi = next.pages.findIndex((p) => p.dimensions.some((d) => hostsCallout(d, c)));
       if (pi < 0) continue;
-      const d = page(next, pi).dimensions.find(on)!;
-      const suffix = `${d.suffix ?? ''} ${c.text}`;
-      next = onPage(next, pi, (single) => applyDrawingCommand(single, { type: 'setDimension', dimensionId: d.id, patch: { suffix } }));
+      const d = page(next, pi).dimensions.find((x) => hostsCallout(x, c))!;
+      const modelWords = [...(d.modelWords ?? []), { key: c.key, text: this.wordsOn(next, pi, c) }];
+      next = onPage(next, pi, (single) => applyDrawingCommand(single, { type: 'setDimension', dimensionId: d.id, patch: { modelWords } }));
     }
     return next;
   }
@@ -756,17 +779,18 @@ export class AutoDrawer {
   /** What has no diameter to go after is written as a note: with a leader to its face where a view can point at it, else as a general note. */
   protected noteCallouts(): void {
     for (const c of this.callouts()) {
-      if (this.said(this.need()).some((x) => x.includes(c.text))) continue;
+      if (!this.unsaid(this.need()).includes(c)) continue;
+      const note = { kind: 'note' as const, text: this.wordsOn(this.need(), 0, c), modelText: c.key };
       const pointed = c.hosts.some((target) => {
         try {
-          this.annotate({ kind: 'note', text: c.text, target });
+          this.annotate({ ...note, target });
           return true;
         } catch (e) {
           if (e instanceof AgentError) return false; // no view shows the face
           throw e;
         }
       });
-      if (!pointed) this.annotate({ kind: 'note', text: c.text });
+      if (!pointed) this.annotate(note);
     }
   }
 
@@ -791,7 +815,7 @@ export class AutoDrawer {
     const tryOn = (size: SheetSize, orientation: 'landscape' | 'portrait') => {
       const d = onPage(doc, pageIndex, (s) => applyDrawingCommand(s, { type: 'setSheet', sheet: { size, orientation } }));
       const b = this.build(d, pageIndex);
-      const single = drawingPageForOutput(d, pageIndex);
+      const single = drawingPageForOutput(this.worded(d), pageIndex);
       // Keep the base views of ordinary parts at 2:1 or below. Detail views have their own scale.
       const spans = [...b.lines.values()].flatMap((lines) => {
         const box = lines?.box;
@@ -1702,7 +1726,8 @@ export class AutoDrawer {
   }
 
   /** Everything a picture, a check or an export of `doc` needs for `pageIndex`. */
-  build(doc: DrawingDoc = this.need(), pageIndex = 0): Built {
+  build(source: DrawingDoc = this.need(), pageIndex = 0): Built {
+    const doc = this.worded(source);
     const pg = page(doc, pageIndex);
     const single = drawingPageForOutput(doc, pageIndex);
     if (pg.cad) {
@@ -1932,7 +1957,7 @@ export class AutoDrawer {
       mainView,
       pass: pageLayouts.every((p) => p.pass) && dominantFillOk && multiPage.pass && mainView.pass,
     };
-    const coverage = dimensionCoverage(this.dimensionViews(doc, true), allDims, true, { ...sweptPaths(this.source().doc), texts: this.callouts().map((c) => c.text), said: this.said(doc) });
+    const coverage = dimensionCoverage(this.dimensionViews(doc, true), allDims, true, { ...sweptPaths(this.source().doc), ...this.wordCoverage(doc) });
     const odd = heights.filter((x) => {
       const [lo, hi] = x.caption ? TEXT_RANGE.caption : x.stacked ? TEXT_RANGE.stacked : TEXT_RANGE.text;
       return x.h < lo - 1e-9 || x.h > hi + 1e-9;
@@ -2063,7 +2088,11 @@ export class AutoDrawer {
     });
     return {
       dimensions: dims,
-      annotations: (pg.annotations ?? []).map((a) => ({ ...a, page: pageIndex })),
+      // a note linked to a feature with what it says now; one whose feature is gone is not drawn, and says so
+      annotations: (pg.annotations ?? []).map((a) => {
+        const now = (page(this.worded(doc), pageIndex).annotations ?? []).find((x) => x.id === a.id);
+        return { ...a, ...(a.kind === 'note' && now?.kind === 'note' ? { text: now.text } : {}), ...(now ? {} : { notDrawn: 'its feature is no longer in the part' }), page: pageIndex };
+      }),
       surfaceFinishes: pg.surfaceFinishes.map((f) => ({ ...f, page: pageIndex })),
       views,
     };
@@ -2226,41 +2255,7 @@ export class AutoDrawer {
     const halfW = lines ? (lines.max[0] - lines.min[0]) / 2 : 0;
     const halfH = lines ? (lines.max[1] - lines.min[1]) / 2 : 0;
     // where on the element it can go, and which ways out from there: tried in turn, the one that leaves the sheet least cluttered kept
-    const spots: { on: [number, number]; out: [number, number] }[] = [];
-    const ways = (base: [number, number]): [number, number][] => [base, [base[0] + base[1] * 0.7, base[1] - base[0] * 0.7], [base[0] - base[1] * 0.7, base[1] + base[0] * 0.7]];
-    if (feature?.type === 'plane') {
-      const sgn = Math.sign(feature.coord - (feature.axis === 'x' ? mid[0] : mid[1])) || 1;
-      for (const t of [0.3, 0.5, 0.7, 0.15, 0.85]) {
-        const on: [number, number] = feature.axis === 'x' ? [feature.coord, mid[1] - halfH + 2 * halfH * t] : [mid[0] - halfW + 2 * halfW * t, feature.coord];
-        for (const out of ways(feature.axis === 'x' ? [sgn, 0.6] : [0.6, sgn])) spots.push({ on, out });
-      }
-    } else if (feature?.type === 'circle') {
-      for (const deg of [feature.outward, 45, 135, 225, 315]) {
-        const th = (deg * Math.PI) / 180;
-        spots.push({ on: [feature.centre[0] + feature.radius * Math.cos(th), feature.centre[1] + feature.radius * Math.sin(th)], out: [Math.cos(th), Math.sin(th)] });
-      }
-    } else if (feature?.type === 'torus' || feature?.type === 'slant') {
-      const on: [number, number] = [feature.at[0], feature.at[1]];
-      for (const out of ways([Math.sign(on[0] - mid[0]) || 1, Math.sign(on[1] - mid[1]) || 1])) spots.push({ on, out });
-    } else if (feature?.type === 'axis') {
-      for (const t of [0.5, 0.25, 0.75]) {
-        const on: [number, number] = [feature.from[0] + (feature.to[0] - feature.from[0]) * t, feature.from[1] + (feature.to[1] - feature.from[1]) * t + feature.radius];
-        for (const out of ways([0.6, 1])) spots.push({ on, out });
-      }
-      // then either side of the axis, the leader slanting either way along it (ADR 0290): a part lying flat has its rows of dimensions above or below it, and the
-      // side the first spots are on can be the one taken
-      const dx = feature.to[0] - feature.from[0];
-      const dy = feature.to[1] - feature.from[1];
-      const len = Math.hypot(dx, dy) || 1;
-      const u: [number, number] = [dx / len, dy / len];
-      const n: [number, number] = [-u[1], u[0]];
-      for (const side of [1, -1])
-        for (const along of [0.6, -0.6])
-          for (const t of [0.5, 0.25, 0.75]) {
-            const on: [number, number] = [feature.from[0] + dx * t + n[0] * side * feature.radius, feature.from[1] + dy * t + n[1] * side * feature.radius];
-            spots.push({ on, out: [n[0] * side + u[0] * along, n[1] * side + u[1] * along] });
-          }
-    }
+    const spots = feature ? noteSpots(feature, lines) : [];
     const ids = new IdAllocator(doc.idCounters, drawingIdsInUse(doc));
     const attach = refName && feature ? { attach: { ref: { kind: feature.ref.kind, name: feature.ref.name } as never, u: 0.5 } } : {};
     const angleOf = (out: [number, number]) => Math.round((Math.atan2(out[1], out[0]) * 180) / Math.PI);
@@ -2274,14 +2269,11 @@ export class AutoDrawer {
       make = ({ on, out }, reach) => ({ type: 'insertSurfaceFinishes', finishes: [{ id, view: viewId, at: pt(on), angle: angleOf(out), ...(reach > 10 ? { leader: reach - 10 } : {}), ...(a.ra !== undefined ? { ra: a.ra } : {}), ...(a.method ? { method: a.method } : {}), ...(a.text ? { note: a.text } : {}), ...(a.process ? { kind: a.process } : {}) } satisfies SurfaceFinish] });
     } else {
       id = ids.take('ann');
-      const away = ({ on, out }: { on: [number, number]; out: [number, number] }, reach: number): [number, number] => {
-        const n = Math.hypot(out[0], out[1]) || 1;
-        return pt([on[0] + (out[0] / n) * (reach / placed.scale), on[1] + (out[1] / n) * (reach / placed.scale)]);
-      };
+      const away = (spot: NoteSpot, reach: number): [number, number] => pt(noteAway(spot, reach, placed.scale));
       if (a.kind === 'note') {
         if (!a.text) throw new AgentError('a note needs its text');
         const text = a.text;
-        make = (spot, reach) => ({ type: 'insertAnnotations', annotations: [{ id, view: viewId, kind: 'note', at: away(spot, reach), text, wrapWidth: a.wrapWidth, ...(a.enclosure ? { enclosure: a.enclosure } : {}), leader: pt(spot.on), ...attach } satisfies Annotation] });
+        make = (spot, reach) => ({ type: 'insertAnnotations', annotations: [{ id, view: viewId, kind: 'note', at: away(spot, reach), text, ...(a.modelText ? { modelText: a.modelText } : {}), wrapWidth: a.wrapWidth, ...(a.enclosure ? { enclosure: a.enclosure } : {}), leader: pt(spot.on), ...attach } satisfies Annotation] });
       } else if (a.kind === 'datum') {
         if (!a.label) throw new AgentError('a datum needs its letter (A, B, …)');
         if (!feature) throw new AgentError('a datum goes on a feature: give its target');
@@ -2311,12 +2303,12 @@ export class AutoDrawer {
         const lines = (pg.annotations ?? []).filter((x) => x.kind === 'note' && !x.leader).length;
         const sheetAt: [number, number] = [area.x + 2, area.y + 2 + lines * 6];
         const viewAt = pt([placed.centre[0] + (sheetAt[0] - placed.at[0]) / placed.scale, placed.centre[1] + (sheetAt[1] - placed.at[1]) / placed.scale]);
-        this.apply([{ type: 'insertAnnotations', annotations: [{ id, view: viewId, kind: 'note', at: viewAt, text, wrapWidth: a.wrapWidth, ...(a.enclosure ? { enclosure: a.enclosure } : {}) } satisfies Annotation] }], pi);
+        this.apply([{ type: 'insertAnnotations', annotations: [{ id, view: viewId, kind: 'note', at: viewAt, text, ...(a.modelText ? { modelText: a.modelText } : {}), wrapWidth: a.wrapWidth, ...(a.enclosure ? { enclosure: a.enclosure } : {}) } satisfies Annotation] }], pi);
         return id;
       }
     }
     let best: { doc: DrawingDoc; score: number } | null = null;
-    search: for (const reach of [14, 22, 32, 44, 58])
+    search: for (const reach of NOTE_REACHES)
       for (const spot of spots) {
         let trial: DrawingDoc;
         try {
@@ -2535,7 +2527,7 @@ const viewsOfDimensions = (doc: DrawingDoc) => new Map(page(doc).dimensions.map(
 export const TEXT_RANGE = { text: [2.5, 5], caption: [3.5, 7], stacked: [STACK_MIN_HEIGHT, 5] } as const;
 
 /** How clear of other lines and texts a text must stay (mm on the sheet): a box 0.6 mm larger than the text is checked, so that nothing touches it either. */
-const CLEARANCE = -0.6;
+const CLEARANCE = TEXT_CLEARANCE;
 
 /** A detail view's scales, largest first: the standard ones only (ISO 5455, ADR 0261), and the largest radius its circle may have on the sheet (52 mm across). */
 const DETAIL_SCALES: readonly Scale[] = [[20, 1], [10, 1], [5, 1], [2, 1], [1, 1]];
@@ -2564,6 +2556,8 @@ export interface AnnotateInput {
   view?: Id;
   target?: string;
   text?: string;
+  /** A note: the callout of the part its text follows (ADR 0309). */
+  modelText?: string;
   revision?: string;
   enclosure?: Extract<Annotation, { kind: 'note' }>['enclosure'];
   wrapWidth?: number;

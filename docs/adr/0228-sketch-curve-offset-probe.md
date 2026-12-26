@@ -1,5 +1,7 @@
 # ADR 0228: 草圖自由曲線 offset 探針 (G09, D2)
 
+> **後續**：已實作，見 [ADR 0315](0315-spline-offset-curve.md)。
+
 - 日期：2026-11-02
 - 狀態：探針報告（未進入正式實作）
 - 相關：G09（plan.md）、C04（acceptance.md）、ADR 0195（草圖拘束擴充）
