@@ -4,7 +4,7 @@
 
 ---
 
-## 目前位置與下一步（2026-12-25，先讀這一節）
+## 目前位置與下一步（2026-12-26，先讀這一節）
 
 **開發在原本的電腦（i3-12100）繼續**（使用者 2026-12-24 指示），另一台須停手。同一時間只在一台電腦上改這個專案；要換電腦時，準備步驟在本節最後。
 
@@ -21,6 +21,42 @@
 
 **2026-12-25 完成**（總結見 `DEV_LOG.md` 同日，細節見 ADR 1008 §17、§18）：慢視圖的多邊形法；布林、複製與移動留下的記憶體。兩批都先在分支跑 CI 完整測試，通過後才進 `main`。
 
+### 下一步：在 Windows 驗證 M4 的兩個加速方案（2026-12-26 交接，尚未開始）
+
+**要回答的問題**：兩項都用上後，桌面版「編輯 → 四個視圖」原生引擎能不能不慢於 WebView2 內的 WASM？結果用來決定 M4 值不值得做完。只驗證，**不接進產品預設路徑**，引擎路由維持預設關閉。
+
+**只能在 Windows 本機做**：雲端是 Linux，沒有 WebView2。已兩次誤開在雲端，都沒有量到東西，也沒有改程式。開工先確認自己在 Windows 上，不是就停。
+
+**已知的 Linux 數字**（Linux 4 核心、Node 26.15.1、OCCT 8.0.1 -O2；對照是 **Node 裡的 WASM**，不是 WebView2。數字是 WASM 時間除以原生時間，順序為 `locating-plate`／`diamond-pin`／`v-block`，兩輪平均，各版答案相同）：
+
+| 運算 | 目前的原生版 | ＋一次讀完 | ＋一次讀完＋換配置器 |
+|---|---|---|---|
+| 重建 | 1.26／1.17／1.04 | 1.24／0.99／1.12 | 1.40／1.38／1.32 |
+| 網格 | 1.57／1.59／1.20 | 3.42／3.92／2.88 | 3.64／4.26／3.26 |
+| 四個視圖 | 1.41／1.30／1.09 | 1.64／1.46／1.40 | 1.80／1.69／1.65 |
+| 剖面 | 1.42／1.47／1.09 | 1.41／1.66／1.23 | 1.56／1.84／1.42 |
+
+產品裡上次量到的是 0.69x（ADR 1008 §8，六個零件幾何平均）。套上表中的改善只是粗估，大約追平或略慢，不能當結論。上次用 libcascade 3.0.2，現在是 3.1.0，所以 WASM 與目前原生版的基準都要重量。
+
+原生版重建約六成、網格約四成、視圖約五成的時間不在主要的 OCCT 運算裡，而是 TypeScript 與零碎的小呼叫。單次成本（Linux）：讀一個值原生約 0.1 微秒、WASM 約 0.15；建立加刪除一個 `gp_Pnt` 原生約 0.8～1.3 微秒、WASM 約 0.7。
+
+**兩個方案**
+- **A. 一次讀完**：加兩個原生函式，取代 `Kernel.mesh` 與 `Kernel.along` 逐點讀取的迴圈（只在原生綁定存在時）。程式碼在本檔最後的附錄。Linux 上四個零件的網格與三個零件的視圖，與逐點讀取的結果雜湊相同；Windows 要重做比對。只用 g++ 編過，MSVC 未試。
+- **B. 換記憶體配置器**：Linux 是用 jemalloc 代替 glibc 量的，Windows 改試 oneTBB。以下是讀原始碼與套件查到的，未在 Windows 試過：
+  - 先試 `tbbmalloc_proxy.dll`，不必重編 OCCT。OCCT 自己的 `USE_MMGR_TYPE=TBB` 是編譯選項（預設 `NATIVE`），要重編。
+  - 鎖定的 oneTBB 2022.0.0 壓縮檔裡有 `redist/intel64/vc14/tbbmalloc_proxy.dll`，但 SDK 沒有複製它。手動取出，並搭配同一份壓縮檔的 `tbbmalloc.dll`。
+  - DLL 要放在引擎資料夾（`native/engine/build.mjs` 產生的那個），並確認沙箱讀得到。
+  - 量之前先證明配置器真的換掉了（例如 `TBB_malloc_replacement_log`），否則「無效」可能只是沒生效。
+  - 實驗階段**不要改** `native/deps/build-occt.cmake` 與 `scripts/setup-native-deps.mjs`：兩者的雜湊是 CI 的 OCCT 快取鍵，改了要重建 25～45 分鐘。
+
+**步驟**
+1. 確認沒有別的工作階段在用同一個資料夾，`git status` 乾淨，再 `git pull`、`npm install`。工作放 `.claude/worktrees/` 內的 worktree，量測檔放 `scratch/`。
+2. 找上次的量測程式 `scratch/engine-product/`（不在版本庫，應在原本的電腦）；沒有就照 ADR 1008 §8 重寫。
+3. 先在 Node 裡快速量一次：各零件重建 8 次，網格、四視圖（前、上、右、等角）、剖面、質量各 5 次，熱身一次後取中位數；零件讀自 `tests/golden/*.3dbx`，並比對體積、頂點數與線條數。**A、B 都無效就停下回報**，不做產品量測。
+4. 產品量測四個版本：WebView2 WASM、目前的原生版、原生＋A、原生＋A＋B。照 §8：release 殼層、六個零件三輪、`sds-plus-bit` 兩輪、每輪重開程式、交替順序、記錄總記憶體。每輪結果立刻寫入磁碟，中斷後能接續；量測時不跑別的重工作。
+5. 判準照 §8，不放寬：真實零件「編輯 → 視圖更新」不慢於 WASM、多數方法較快、沒有方法明顯變慢。
+6. 交出四個版本的比較表與「值得／不值得做完」的建議，寫進 ADR 1008 新的一節、`DEV_LOG.md`、本檔與 roadmap。提交、推送、開 PR 前先問使用者。若值得，下一個候選是減少重建裡的小呼叫，先提出、不直接開始。
+
 ### 先由使用者決定
 
 0. **原生路線是否繼續**：原本看到的加速是對 Node 裡的 WASM；產品的 WASM 跑在 WebView2，本來就比較快，引擎接上後大多較慢（ADR 1008 §8）。選項：
@@ -30,7 +66,7 @@
    - 停在這裡，引擎保持預設關閉。
 
 1. **M2「對照 100% 一致」**：正常檔與組件 STEP 全部一致，但 334 個 IGES 檔中有 10 個損壞檔判定不同。使用者裁決：仍不同就不算通過。要讓它通過，得改條文（例如只要求正常檔），或讓兩個引擎對損壞檔的判定相同；後者 ADR 1003 §1 認為無法靠我們的程式做到。
-2. **M4 是否值得做完**：引擎大多只快 1.2～1.5x，主要好處是啟動（91 對 854 ms）與記憶體（59 對 311 MiB）。
+2. **M4 是否值得做完**：引擎大多只快 1.2～1.5x，主要好處是啟動（91 對 854 ms）與記憶體（59 對 311 MiB）。**等上方 Windows 驗證的結果再決定**（2026-12-26）。
 3. **DFM「≥ 4x」**：原本假設以 Rust 多執行緒重寫，新路線不重寫，沒有實測支持。
 4. **上游的凍結點**（Q13：自 M4 開工起上游只收缺陷修正）：原本為 Rust 移植而設，是否取消。
 
@@ -202,3 +238,63 @@ M2 依計畫的原生化已收尾（第 1 節）。接下來依序：
 - 嚴格遵守 [AGENTS.md](AGENTS.md) 全量紅隊與零代理指標規範：
   - 原生記憶體守門一律以 `craft_kernel::mem::process_memory()`（`PrivateUsage`）且 `initial > 0` 為準，不得以 `live_shapes() == 0` 宣稱無底層記憶體滯留。
   - 文件內 Markdown 連結僅能指向已納入 Git 版本庫追蹤之檔案（`native/target/`、`native/.deps/`、`out/` 等一律使用行內反引號）。
+
+---
+
+## 附錄：方案 A「一次讀完」的原型（2026-12-26，Linux g++ 編譯並驗證過，尚未寫進產品）
+
+供上方「在 Windows 驗證 M4 的兩個加速方案」使用；驗證結束後刪除本附錄。
+
+### 一、`native/binding/register.inc`
+
+檔頭加：
+
+```cpp
+#include <Poly_Triangulation.hxx>
+#include <BRep_Tool.hxx>
+#include <GCPnts_TangentialDeflection.hxx>
+#include <cstring>
+#include <vector>
+```
+
+在 `binWrite` 前加：
+
+```cpp
+napi_value typed(napi_env env, napi_typedarray_type t, size_t each, const void* d, size_t n) { void* to = nullptr; napi_value b, o; napi_create_arraybuffer(env, n * each, &to, &b); if (n) memcpy(to, d, n * each); napi_create_typedarray(env, t, n, b, 0, &o); return o; }
+napi_value faceMesh(napi_env env, napi_callback_info info) {
+  return rt::guard(env, [&]() -> napi_value { size_t n = 1; napi_value a[1]; napi_get_cb_info(env, info, &n, a, nullptr, nullptr);
+    TopoDS_Shape* s = gen::as_TopoDS_Shape(rt::holder(env, a[0])); if (!s) return rt::throwType(env, "TopoDS_Shape");
+    const TopoDS_Face f = TopoDS::Face(*s); TopLoc_Location l; const occ::handle<Poly_Triangulation> t = BRep_Tool::Triangulation(f, l); if (t.IsNull()) return rt::null(env);
+    const gp_Trsf m = l.Transformation(); std::vector<double> v; v.reserve(3 * t->NbNodes()); for (int i = 1; i <= t->NbNodes(); i++) { const gp_Pnt p = t->Node(i).Transformed(m); v.push_back(p.X()); v.push_back(p.Y()); v.push_back(p.Z()); }
+    const bool r = f.Orientation() == TopAbs_REVERSED; std::vector<int32_t> k; k.reserve(3 * t->NbTriangles()); for (int i = 1; i <= t->NbTriangles(); i++) { int x, y, z; t->Triangle(i).Get(x, y, z); k.push_back(x - 1); k.push_back((r ? z : y) - 1); k.push_back((r ? y : z) - 1); }
+    napi_value o; napi_create_array_with_length(env, 2, &o); napi_set_element(env, o, 0, typed(env, napi_float64_array, 8, v.data(), v.size())); napi_set_element(env, o, 1, typed(env, napi_int32_array, 4, k.data(), k.size())); return o; });
+}
+napi_value curvePoints(napi_env env, napi_callback_info info) {
+  return rt::guard(env, [&]() -> napi_value { size_t n = 3; napi_value a[3]; napi_get_cb_info(env, info, &n, a, nullptr, nullptr);
+    occ::handle<Adaptor3d_Curve> c = occ::handle<Adaptor3d_Curve>::DownCast(rt::holder(env, a[0])->h); if (c.IsNull()) return rt::throwType(env, "BRepAdaptor_Curve"); double g, h; napi_get_value_double(env, a[1], &g); napi_get_value_double(env, a[2], &h);
+    GCPnts_TangentialDeflection q; q.Initialize(*c, c->FirstParameter(), c->LastParameter(), g, h, 2, 1e-9, 1e-7); std::vector<double> v; v.reserve(3 * q.NbPoints()); for (int i = 1; i <= q.NbPoints(); i++) { const gp_Pnt p = q.Value(i); v.push_back(p.X()); v.push_back(p.Y()); v.push_back(p.Z()); }
+    return typed(env, napi_float64_array, 8, v.data(), v.size()); });
+}
+```
+
+在 `Init` 裡、註冊 `setRoot` 之前加：
+
+```cpp
+  for (const auto& [name, cb] : { std::pair<const char*, napi_callback>{ "faceMesh", faceMesh }, { "curvePoints", curvePoints } }) { napi_create_function(env, name, NAPI_AUTO_LENGTH, cb, nullptr, &fn); napi_set_named_property(env, exports, name, fn); }
+```
+
+### 二、`packages/kernel/src/kernel.ts`
+
+Linux 上是載入時以 vitest 外掛替換，沒有改檔案；兩個函式掛在 `oc` 物件上。行號以 `88141a38` 為準：`mesh` 約 6257～6274 行，`along` 在 4912 行。同樣的 `const loc = …` 在檔案裡不只一處，要確認改到的是 `mesh`。
+
+`mesh`：從 `const loc = arena.own(new oc.TopLoc_Location())` 到 `faceRanges.push(start…` 之前，換成：
+
+```ts
+const got = (oc as any).faceMesh(face); if (!got) return; const base = positions.length / 3; const start = indices.length; for (const v of got[0]) positions.push(v); for (const v of got[1]) indices.push(base + v);
+```
+
+`along` 的本體換成：
+
+```ts
+const v = (this.oc as any).curvePoints(curve, angular, chord) as Float64Array; const out: Vec3[] = []; for (let i = 0; i < v.length; i += 3) out.push([v[i]!, v[i + 1]!, v[i + 2]!]); return out;
+```
