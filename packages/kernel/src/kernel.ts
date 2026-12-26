@@ -903,7 +903,7 @@ export class Kernel {
    * inside the profile are the body (fused when more than one). A positive `angle` narrows along `vector`. Volumes equal DraftAngle's to 1e-15 on
    * outlines it can do too (concave corners and holes included). Origins: a wall from its profile edge, the start face the start cap, the far face the
    * end cap. Where a wall leaning into its wire closes it before the far end (a hole, an arc shrinking to its apex, a curve bending tighter than it
-   * moves), it is refused before anything is cut (AGENTS §2.2). The Boolean of B-spline walls holds Emscripten heap per call, as §3.5 records.
+   * moves), it is refused before anything is cut (AGENTS §2.2). The Boolean of B-spline walls would keep 4 MiB of heap per call; `emptyCells` drops them.
    */
   private draftWires(profile: TopoDS_Shape, sources: Map<TopoDS_Shape, string>, vector: Vec3, angle: number, arena: Arena): { shape: TopoDS_Shape; origins: FaceOrigin[][] } {
     const oc = this.oc;
@@ -918,6 +918,7 @@ export class Kernel {
     };
     // indexes hold shapes the arena does not own: disposed at the end, after the last comparison against them
     const indexes: ShapeIndex[] = [];
+    let cells: InstanceType<OC['BOPAlgo_MakerVolume']> | null = null;
     const indexOf = (shape: TopoDS_Shape, type: string) => {
       const i = ShapeIndex.of(oc, shape, type, arena);
       indexes.push(i);
@@ -1098,7 +1099,7 @@ export class Kernel {
         const surface = arena.own(oc.GeomFill.Surface(longer, far));
         return arena.own(arena.own(new oc.BRepBuilderAPI_MakeFace(surface, 1e-7)).Face());
       };
-      const mv = arena.own(new oc.BOPAlgo_MakerVolume());
+      const mv = (cells = arena.own(new oc.BOPAlgo_MakerVolume()));
       const origin = new Map<TopoDS_Shape, FaceOrigin>();
       const tag = (sheet: TopoDS_Shape, o: FaceOrigin | null) => {
         if (o) for (const f of indexOf(sheet, T.FACE).keys) origin.set(f, o);
@@ -1224,6 +1225,21 @@ export class Kernel {
       return { shape: body.shape.Oriented(body.shape.Orientation()), origins: body.origins };
     } finally {
       for (const i of indexes) i.dispose();
+      if (cells) this.emptyCells(cells, arena);
+    }
+  }
+
+  /**
+   * Lets go of the intersections a `BOPAlgo_MakerVolume` keeps, 4 MiB for each drafted spline outline: its `Clear` leaves them, and performing again, on nothing, drops them
+   * (ADR 1008 §19). What was taken from it before stays.
+   */
+  private emptyCells(cells: InstanceType<OC['BOPAlgo_MakerVolume']>, arena: Arena): void {
+    try {
+      cells.Clear();
+      cells.Perform(arena.own(new this.oc.Message_ProgressRange()));
+    } catch (e) {
+      rethrowTrap(e);
+      // only the heap is at stake: the body, or the reason there is none, is what the caller gets
     }
   }
 
@@ -3311,7 +3327,7 @@ export class Kernel {
         builder.Add(compound, edge);
       }
       const vertex = arena.own(arena.own(new oc.BRepBuilderAPI_MakeVertex(this.pnt(arena, point))).Vertex());
-      const distance = arena.own(new (oc.BRepExtrema_DistShapeShape as unknown as new (a: TopoDS_Shape, b: TopoDS_Shape) => InstanceType<OC['BRepExtrema_DistShapeShape']>)(vertex, compound));
+      const distance = this.apart(vertex, compound);
       if (!distance.IsDone() || !(distance.Value() > 0) || !Number.isFinite(distance.Value())) throw new KernelError(t('entrance.pick'));
       return distance.Value();
     } finally { edges.dispose(); arena.dispose(); }
@@ -4808,13 +4824,78 @@ export class Kernel {
     }
   }
 
-  /** The shortest distance between two shapes, exactly, whatever they are (a point and a face, a hole and a pin) (E1.1). */
-  distance(a: ShapeId, b: ShapeId): Distance {
+  private sampler: InstanceType<OC['GCPnts_TangentialDeflection']> | null = null;
+  private walker: InstanceType<OC['TopExp_Explorer']> | null = null;
+  private reader: InstanceType<OC['BRepAdaptor_Curve']> | null = null;
+
+  /**
+   * Points along a curve, no farther apart than the angle and the chord allow. One object works them all out, because each one deleted leaves its points in the heap (ADR 1008 §19).
+   * All eight arguments: `Initialize` with three never returns on some curves, and with six the binding takes the angle and the chord for the first and last parameter. The last
+   * three are the ones OCCT takes when they are not given.
+   */
+  private along(curve: InstanceType<OC['BRepAdaptor_Curve']>, angular: number, chord: number): Vec3[] {
+    const s = (this.sampler ??= new this.oc.GCPnts_TangentialDeflection());
+    s.Initialize(curve, curve.FirstParameter(), curve.LastParameter(), angular, chord, 2, 1e-9, 1e-7);
+    return Array.from({ length: s.NbPoints() }, (_, i): Vec3 => {
+      const p = s.Value(i + 1);
+      const out: Vec3 = [p.X(), p.Y(), p.Z()];
+      p.delete();
+      return out;
+    });
+  }
+
+  /** The edges of flat lines (z left out), each as x, y, x, y …. One explorer and one curve read them all: each one deleted would keep what it read. */
+  private edgeLines(lines: TopoDS_Shape, angular: number, chord: number): number[][] {
     const oc = this.oc;
+    const out: number[][] = [];
+    if (lines.IsNull()) return out;
+    const E = oc.TopAbs_ShapeEnum;
+    if (this.walker) this.walker.Init(lines, E.TopAbs_EDGE, E.TopAbs_SHAPE);
+    else this.walker = new oc.TopExp_Explorer(lines, E.TopAbs_EDGE, E.TopAbs_SHAPE);
     const arena = new Arena();
     try {
-      // the binding's declarations ask for every optional argument; the two shapes are all that is needed
-      const d = arena.own(new (oc.BRepExtrema_DistShapeShape as unknown as new (a: TopoDS_Shape, b: TopoDS_Shape) => InstanceType<OC['BRepExtrema_DistShapeShape']>)(this.get(a), this.get(b)));
+      for (const ex = this.walker; ex.More(); ex.Next()) {
+        const edge = arena.own(oc.TopoDS.Edge(arena.own(ex.Current())));
+        if (oc.BRep_Tool.Degenerated(edge)) continue;
+        if (this.reader) this.reader.Initialize(edge);
+        else this.reader = new oc.BRepAdaptor_Curve(edge);
+        const flat = this.along(this.reader, angular, chord).flatMap((p) => [p[0], p[1]]);
+        if (flat.length >= 4) out.push(flat);
+      }
+      return out;
+    } finally {
+      arena.dispose();
+    }
+  }
+
+  private extrema: InstanceType<OC['BRepExtrema_DistShapeShape']> | null = null;
+
+  /**
+   * The nearest points of two shapes. One object works out every distance, because each one deleted leaves some 9 KiB in the heap and has nothing to clear it with (ADR 1008 §19): read
+   * the answer before the next call, and do not delete it. It holds the last two shapes until then.
+   */
+  private apart(a: TopoDS_Shape, b: TopoDS_Shape): InstanceType<OC['BRepExtrema_DistShapeShape']> {
+    const d = (this.extrema ??= new this.oc.BRepExtrema_DistShapeShape());
+    const range = new this.oc.Message_ProgressRange();
+    try {
+      d.LoadS1(a);
+      d.LoadS2(b);
+      d.Perform(range);
+      return d;
+    } catch (e) {
+      // what a failed calculation leaves in it is not used again
+      this.extrema = null;
+      throw e;
+    } finally {
+      range.delete();
+    }
+  }
+
+  /** The shortest distance between two shapes, exactly, whatever they are (a point and a face, a hole and a pin) (E1.1). */
+  distance(a: ShapeId, b: ShapeId): Distance {
+    const arena = new Arena();
+    try {
+      const d = this.apart(this.get(a), this.get(b));
       if (!d.IsDone() || d.NbSolution() < 1) throw new KernelError(t('measure.noDistance'));
       return { distance: d.Value(), pointA: this.xyz(arena.own(d.PointOnShape1(1))), pointB: this.xyz(arena.own(d.PointOnShape2(1))) };
     } finally {
@@ -5747,7 +5828,7 @@ export class Kernel {
       const inside = (shape: ReturnType<typeof face>, p: P2) =>
         arena.own(new oc.BRepClass_FaceClassifier(shape, this.pnt(arena, [...p, 0]), 1e-7)).State() === oc.TopAbs_State.TopAbs_IN;
       const distance = (a: TopoDS_Shape, b: TopoDS_Shape) => {
-        const extrema = arena.own(new (oc.BRepExtrema_DistShapeShape as unknown as new (x: TopoDS_Shape, y: TopoDS_Shape) => InstanceType<OC['BRepExtrema_DistShapeShape']>)(a, b));
+        const extrema = this.apart(a, b);
         if (!extrema.IsDone()) throw new KernelError(t('sectionClearance.distance'));
         return extrema.Value();
       };
@@ -5855,7 +5936,7 @@ export class Kernel {
         let anchor = center;
         if (classifier.State() !== oc.TopAbs_State.TopAbs_IN) {
           const vertex = arena.own(arena.own(new oc.BRepBuilderAPI_MakeVertex(point)).Vertex());
-          const d = arena.own(new (oc.BRepExtrema_DistShapeShape as unknown as new (a: TopoDS_Shape, b: TopoDS_Shape) => InstanceType<OC['BRepExtrema_DistShapeShape']>)(vertex, piece));
+          const d = this.apart(vertex, piece);
           if (!d.IsDone() || d.NbSolution() < 1) throw new KernelError(t('measure.noDistance'));
           anchor = this.xyz(arena.own(d.PointOnShape2(1)));
         }
@@ -6140,13 +6221,8 @@ export class Kernel {
             if (1 - Math.abs(dot3(cDir, g0.axis)) <= 1e-6) return;
           }
         }
-        // Exactly three arguments: with six, arity-based dispatch picks the (first, last parameter) overload.
-        const pts = arena.own(new oc.GCPnts_TangentialDeflection(curve, angular, tolerance));
         const start = edgePoints.length / 3;
-        for (let i = 1; i <= pts.NbPoints(); i++) {
-          const p = arena.own(pts.Value(i));
-          edgePoints.push(p.X(), p.Y(), p.Z());
-        }
+        for (const p of this.along(curve, angular, tolerance)) edgePoints.push(p[0], p[1], p[2]);
         edgeRanges.push(start, edgePoints.length / 3 - start, ei);
       });
 
@@ -6192,24 +6268,7 @@ export class Kernel {
       const angular = options.angular ?? 0.1;
       const axes = arena.own(new oc.gp_Ax2(arena.own(new oc.gp_Pnt(0, 0, 0)), arena.own(new oc.gp_Dir(-d[0], -d[1], -d[2])), arena.own(new oc.gp_Dir(rx[0], rx[1], rx[2]))));
       const projector = arena.own(new oc.HLRAlgo_Projector(axes));
-      const polylines = (compound: TopoDS_Shape | null | undefined): number[][] => {
-        const out: number[][] = [];
-        if (!compound || compound.IsNull()) return out;
-        arena.own(compound);
-        for (const ex = arena.own(new oc.TopExp_Explorer(compound, T.EDGE, oc.TopAbs_ShapeEnum.TopAbs_SHAPE)); ex.More(); ex.Next()) {
-          const edge = arena.own(oc.TopoDS.Edge(ex.Current()));
-          if (oc.BRep_Tool.Degenerated(edge)) continue;
-          const curve = arena.own(new oc.BRepAdaptor_Curve(edge));
-          const pts = arena.own(new oc.GCPnts_TangentialDeflection(curve, angular, tolerance));
-          const flat: number[] = [];
-          for (let i = 1; i <= pts.NbPoints(); i++) {
-            const p = arena.own(pts.Value(i));
-            flat.push(p.X(), p.Y());
-          }
-          if (flat.length >= 4) out.push(flat);
-        }
-        return out;
-      };
+      const polylines = (compound: TopoDS_Shape | null | undefined): number[][] => (compound ? this.edgeLines(arena.own(compound), angular, tolerance) : []);
       const exact = (): ViewPieces => {
         const algo = arena.own(new oc.HLRBRep_Algo());
         algo.Add(shape, 0);
@@ -6301,15 +6360,8 @@ export class Kernel {
       });
       /** The curve's points as the view has them: x, y and the depth. */
       const seen = (curve: (typeof curves)[number], angle: number, chord: number): number[] => {
-        const pts = new oc.GCPnts_TangentialDeflection(curve, angle, chord);
         const out: number[] = [];
-        for (let i = 1; i <= pts.NbPoints(); i++) {
-          const q = pts.Value(i);
-          const p: Vec3 = [q.X(), q.Y(), q.Z()];
-          q.delete();
-          out.push(dot3(p, rx), dot3(p, ry), dot3(p, d));
-        }
-        pts.delete();
+        for (const p of this.along(curve, angle, chord)) out.push(dot3(p, rx), dot3(p, ry), dot3(p, d));
         return out;
       };
       const splines = curves.filter((c) => c.GetType() === kind.GeomAbs_BSplineCurve || c.GetType() === kind.GeomAbs_BezierCurve);
@@ -6600,12 +6652,8 @@ export class Kernel {
         const edge = this.subShape(cut.shape, 'edge', ei);
         made.push(edge);
         const curve = arena.own(new oc.BRepAdaptor_Curve(arena.own(oc.TopoDS.Edge(this.get(edge)))));
-        const pts = arena.own(new oc.GCPnts_TangentialDeflection(curve, angular, tolerance));
         const flat: number[] = [];
-        for (let i = 1; i <= pts.NbPoints(); i++) {
-          const p = arena.own(pts.Value(i));
-          flat.push(p.X() * R3[0] + p.Y() * R3[1] + p.Z() * R3[2], p.X() * U[0] + p.Y() * U[1] + p.Z() * U[2]);
-        }
+        for (const p of this.along(curve, angular, tolerance)) flat.push(p[0] * R3[0] + p[1] * R3[1] + p[2] * R3[2], p[0] * U[0] + p[1] * U[1] + p[2] * U[2]);
         if (flat.length >= 4) outlines.push(flat);
       });
       return { ...seen, cut: outlines };
@@ -6731,12 +6779,8 @@ export class Kernel {
           const edge = this.subShape(cap.shape, 'edge', ei);
           made.push(edge);
           const curve = arena.own(new oc.BRepAdaptor_Curve(arena.own(oc.TopoDS.Edge(this.get(edge)))));
-          const pts = arena.own(new oc.GCPnts_TangentialDeflection(curve, angular, tolerance));
           const flat: number[] = [];
-          for (let i = 1; i <= pts.NbPoints(); i++) {
-            const p = arena.own(pts.Value(i));
-            flat.push(p.X() * R3[0] + p.Y() * R3[1] + p.Z() * R3[2], p.X() * U[0] + p.Y() * U[1] + p.Z() * U[2]);
-          }
+          for (const p of this.along(curve, angular, tolerance)) flat.push(p[0] * R3[0] + p[1] * R3[1] + p[2] * R3[2], p[0] * U[0] + p[1] * U[1] + p[2] * U[2]);
           if (flat.length >= 4) outlines.push(flat);
         });
       }
@@ -6873,12 +6917,8 @@ export class Kernel {
         const edge = this.subShape(kept.shape, 'edge', ei);
         made.push(edge);
         const curve = arena.own(new oc.BRepAdaptor_Curve(arena.own(oc.TopoDS.Edge(this.get(edge)))));
-        const pts = arena.own(new oc.GCPnts_TangentialDeflection(curve, angular, tolerance));
         const flat: number[] = [];
-        for (let i = 1; i <= pts.NbPoints(); i++) {
-          const p = arena.own(pts.Value(i));
-          flat.push(p.X() * R3[0] + p.Y() * R3[1] + p.Z() * R3[2], p.X() * U[0] + p.Y() * U[1] + p.Z() * U[2]);
-        }
+        for (const p of this.along(curve, angular, tolerance)) flat.push(p[0] * R3[0] + p[1] * R3[1] + p[2] * R3[2], p[0] * U[0] + p[1] * U[1] + p[2] * U[2]);
         if (flat.length >= 4) outlines.push(flat);
       });
       return { ...seen, cut: outlines };
@@ -6921,7 +6961,7 @@ export class Kernel {
       for (let i = 0; i < n; i += step) {
         const p: Vec3 = [mesh.positions[3 * i]!, mesh.positions[3 * i + 1]!, mesh.positions[3 * i + 2]!];
         const vertex = arena.own(arena.own(new oc.BRepBuilderAPI_MakeVertex(this.pnt(arena, p))).Vertex());
-        const d = arena.own(new (oc.BRepExtrema_DistShapeShape as unknown as new (a: TopoDS_Shape, b: TopoDS_Shape) => InstanceType<OC['BRepExtrema_DistShapeShape']>)(vertex, ref));
+        const d = this.apart(vertex, ref);
         if (!d.IsDone() || d.NbSolution() < 1) continue;
         const dist = d.Value();
         min = Math.min(min, dist);
@@ -7361,7 +7401,7 @@ export class Kernel {
           if (origins[j]!.length > 0) return;
           const i = mids.findIndex((mid) => {
             const vertex = arena.own(arena.own(new oc.BRepBuilderAPI_MakeVertex(this.pnt(arena, mid))).Vertex());
-            const d = arena.own(new (oc.BRepExtrema_DistShapeShape as unknown as new (a: TopoDS_Shape, b: TopoDS_Shape) => InstanceType<OC['BRepExtrema_DistShapeShape']>)(vertex, face));
+            const d = this.apart(vertex, face);
             return d.IsDone() && d.NbSolution() > 0 && d.Value() < 1e-5;
           });
           if (i >= 0) origins[j]!.push({ rel: 'generated', kind: 'edge', index: i });
@@ -7604,7 +7644,7 @@ export class Kernel {
           }
           const boundary = ShapeIndex.of(oc, grown, T.EDGE, arena);
           try {
-            const d = arena.own(new (oc.BRepExtrema_DistShapeShape as unknown as new (a: TopoDS_Shape, b: TopoDS_Shape) => InstanceType<OC['BRepExtrema_DistShapeShape']>)(mid, this.compound(boundary.keys, arena)));
+            const d = this.apart(mid, this.compound(boundary.keys, arena));
             if (d.IsDone() && d.NbSolution() > 0 && d.Value() > far) {
               far = d.Value();
               best = k;
@@ -7673,7 +7713,7 @@ export class Kernel {
   private ruledFace(first:TopoDS_Shape,second:TopoDS_Shape,arena:Arena):TopoDS_Shape {
     const oc=this.oc,a=arena.own(oc.TopoDS.Edge(first)),b=arena.own(oc.TopoDS.Edge(second));
     const distance=(a:TopoDS_Shape,b:TopoDS_Shape)=>{
-      const d=arena.own(new (oc.BRepExtrema_DistShapeShape as unknown as new(a:TopoDS_Shape,b:TopoDS_Shape)=>InstanceType<OC['BRepExtrema_DistShapeShape']>)(a,b));
+      const d=this.apart(a,b);
       if(!d.IsDone())throw new KernelError(t('surfaceTools.invalid'));return d.Value();
     };
     if(distance(a,b)<1e-7)throw new KernelError(t('surfaceTools.crossing'));
@@ -8059,7 +8099,7 @@ export class Kernel {
         const vertex = arena.own(arena.own(new oc.BRepBuilderAPI_MakeVertex(this.pnt(arena, flat))).Vertex());
         let best = { index: -1, distance: Infinity };
         for (const c of candidates) {
-          const d = arena.own(new (oc.BRepExtrema_DistShapeShape as unknown as new (a: TopoDS_Shape, b: TopoDS_Shape) => InstanceType<OC['BRepExtrema_DistShapeShape']>)(vertex, c.edge));
+          const d = this.apart(vertex, c.edge);
           if (d.IsDone() && d.NbSolution() > 0 && d.Value() < best.distance) best = { index: c.index, distance: d.Value() };
         }
         return { kind: 'side', edge: best.index, inner: best.distance > offset + width / 2 };
