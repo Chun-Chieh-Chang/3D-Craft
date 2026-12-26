@@ -6,6 +6,7 @@ import { PlaneGcsSolver } from '@3db/sketch';
 import { Regenerator, projectDrawingView } from '@3db/regen';
 import { viewVectors } from '@3db/model';
 import { statuses } from '../phase1/builders';
+import { freesNothing } from '../support/heapControl';
 
 it('measures the heap across 200 randomized set screw builds and a growth-producing control', async () => {
   const kernel = await Kernel.load();
@@ -31,7 +32,9 @@ it('measures the heap across 200 randomized set screw builds and a growth-produc
   const shape = regen.rebuild(standardPartDoc({ kind: 'setScrew', size: 'M8', length: 20 })).body!.shape;
   const parts = [{ shape, pose: { position: [0, 0, 0] as [number, number, number], rotation: [0, 0, 0, 1] as [number, number, number, number] }, mirrored: false }];
   const beforeControl = heap()!;
+  const free = freesNothing(kernel);
   for (let i = 0; i < 1000; i++) projectDrawingView(kernel, parts, viewVectors('front'), { origin: [0, 0, 0], normal: [0, 0, 1] }, false);
+  free();
   const afterControl = heap()!;
   expect(afterControl - beforeControl).toBeGreaterThan(0);
   process.stdout.write(`WASM heap MiB: initial ${(initial! / 1048576).toFixed(2)}, after 200 builds ${(afterBuilds / 1048576).toFixed(2)}, control growth ${((afterControl - beforeControl) / 1048576).toFixed(2)}\n`);

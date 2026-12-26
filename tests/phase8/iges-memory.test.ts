@@ -7,7 +7,7 @@
 import { describe, expect, it } from 'vitest';
 import { Kernel, type ShapeId } from '@3db/kernel';
 import type { Frame, Region } from '@3db/kernel';
-import { cutsNotCleared } from '../support/heapControl';
+import { cutsKept } from '../support/heapControl';
 
 const MiB = 1024 * 1024;
 const heapOf = (k: Kernel) => (k.oc as unknown as { wasmMemory?: { buffer?: ArrayBuffer } }).wasmMemory?.buffer?.byteLength;
@@ -57,7 +57,7 @@ describe('IGES and the heap', () => {
     });
     const control = await measure(1000, (k, p) => {
       const tool = k.extrude(front, [rect(10, 10, 5, 5)], [0, 0, 30]).shape;
-      cutsNotCleared(k, p, tool, 1);
+      cutsKept(k, p, tool, 1);
       k.release(tool);
     });
     expect(control.growth).toBeGreaterThan(0);

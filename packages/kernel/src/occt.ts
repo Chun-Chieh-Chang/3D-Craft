@@ -19,7 +19,8 @@ export async function loadOcct(options: LoadOptions = {}): Promise<OC> {
 }
 
 /**
- * Lets go of what an object holds, before it is deleted: `delete` alone leaves it all in the heap with this build of OCCT (ADR 1008 §18). A boolean
+ * Lets go of what an object holds, before it is deleted. Until libcascade 3.1.0 `delete` freed nothing of most classes, and this is what kept the heap down (ADR 1008 §18, §20); it
+ * frees them now, and this only does it a moment earlier. A boolean
  * operation (BRepAlgoAPI_*, BOPAlgo_*: whatever has a fuzzy value) is cleared, 13 MiB for each cut of a thread; a shape is made null; a hidden-line removal
  * (HLRBRep_Algo) has its shapes removed, 44 KiB for each view of a box (§19). What was taken from the object before (the shape an operation made, a face of a
  * shape) holds its own share and stays.

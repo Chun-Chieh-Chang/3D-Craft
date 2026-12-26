@@ -21,7 +21,7 @@
     "@modelcontextprotocol/sdk": "1.32.2",
     "@salusoft89/planegcs": "^1.2.0",
     "jpeg-js": "^0.4.4",
-    "libcascade": "3.0.2",
+    "libcascade": "3.1.0",
     "pdfjs-dist": "^6.5.438",
     "ws": "8.18.3",
     "zod": "^4.6.7"

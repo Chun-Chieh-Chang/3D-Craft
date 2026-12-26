@@ -10,7 +10,7 @@ import { sha256Hex, writeStl } from '@3db/io';
 import { Kernel, type Frame, type Region, type ShapeId } from '@3db/kernel';
 import { PlaneGcsSolver } from '@3db/sketch';
 import { Regenerator } from '@3db/regen';
-import { cutsNotCleared } from '../support/heapControl';
+import { cutsKept } from '../support/heapControl';
 
 const MiB = 1024 * 1024;
 const heapOf = (k: Kernel) => (k.oc as unknown as { wasmMemory?: { buffer?: ArrayBuffer } }).wasmMemory?.buffer?.byteLength;
@@ -66,7 +66,7 @@ describe('STL and the heap', () => {
     const exported = await measure(1000, async (k, plate) => (i) => void writeStl([k.mesh(plate)], 'p', { format: i % 2 ? 'ascii' : 'binary' }));
     const control = await measure(1000, async (k, plate) => () => {
       const tool = k.extrude(front, [rect(10, 10, 5, 5)], [0, 0, 30]).shape;
-      cutsNotCleared(k, plate, tool, 1);
+      cutsKept(k, plate, tool, 1);
       k.release(tool);
     });
     console.log(`STL heap growth: 1000 imports of ${triangles} triangles +${imported.toFixed(2)} MiB; 1000 exports +${exported.toFixed(2)} MiB; control 1000 cuts +${control.toFixed(2)} MiB`);

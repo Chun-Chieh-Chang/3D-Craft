@@ -6,7 +6,7 @@
  */
 import { beforeAll, describe, expect, it } from 'vitest';
 import { Kernel, type Frame, type Region, type Segment, type ThreadSpec, type Vec3 } from '@3db/kernel';
-import { cutsNotCleared } from '../../../tests/support/heapControl';
+import { cutsKept } from '../../../tests/support/heapControl';
 import { HEAP_GROWTH_LIMIT, heapOf, shouldRestartHeap } from '../src/worker/heap';
 
 let kernel: Kernel;
@@ -73,7 +73,7 @@ describe('the heap high-water policy (A1b)', () => {
     expect(shouldRestartHeap(base! + rebuilt * 8, base)).toBe(false); // forty rebuilds at this rate, what used to cost a restart
 
     const rod = kernel.revolve(XZ, [region([[0, 0], [3.5, 0], [3.5, 40], [0, 40]], 'r')], Z_AXIS, 2 * Math.PI).shape;
-    cutsNotCleared(kernel, rod, kernel.thread(XZ, [profile], spec).shape, 5);
+    cutsKept(kernel, rod, kernel.thread(XZ, [profile], spec).shape, 5);
 
     const grown = heapOf(kernel.oc);
     expect(grown).toBeGreaterThan(base! + rebuilt); // the growth is real, and this metric is the thing that sees it

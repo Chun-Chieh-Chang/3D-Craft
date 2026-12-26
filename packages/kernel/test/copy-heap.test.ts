@@ -1,10 +1,11 @@
 /**
- * ADR 1008 §18: a copy and a moved copy of a body (`Kernel.clone`, `Kernel.transformed`) no longer stay in the heap. BRepBuilderAPI_Copy and _Transform hold what they made for good,
+ * ADR 1008 §18: a copy and a moved copy of a body (`Kernel.clone`, `Kernel.transformed`) no longer stay in the heap. With libcascade before 3.1.0 BRepBuilderAPI_Copy and _Transform held what they made for good (§20),
  * so the kernel has OCCT apply the same modification without them. One test counts the heap against those two builders, each on a heap of its own; the other holds the two ways to the
  * same bytes.
  */
 import { expect, it } from 'vitest';
 import { Kernel, type Frame, type Region, type ShapeId } from '../src';
+import { freesNothing } from '../../../tests/support/heapControl';
 
 const FRAME: Frame = { origin: [0, 0, 0], xDir: [1, 0, 0], yDir: [0, 0, 1], normal: [0, -1, 0] };
 const AXIS = { origin: [0, 0, 0] as [number, number, number], dir: [0, 0, 1] as [number, number, number] };
@@ -42,23 +43,24 @@ function byBuilder(k: Kernel, id: ShapeId, m: number[] | null): ShapeId {
   return out;
 }
 
-async function growth(turns: number, make: (k: Kernel, id: ShapeId) => ShapeId): Promise<number> {
+async function growth(turns: number, make: (k: Kernel, id: ShapeId) => ShapeId, freed = true): Promise<number> {
   const k = await Kernel.load();
   const id = threaded(k);
   const before = heapOf(k);
   expect(before).toBeGreaterThan(0);
+  if (!freed) freesNothing(k);
   const live = k.liveShapes;
   for (let i = 0; i < turns; i++) k.release(make(k, id));
   expect(k.liveShapes).toBe(live);
   return heapOf(k) - before;
 }
 
-it('copies and moves add no more to the heap than a tenth of what the builders do', async () => {
+it('copies and moves add no more to the heap than a tenth of what the builders do when nothing is freed', async () => {
   const mib = (n: number) => (n / 1048576).toFixed(1);
   for (const [what, m] of [['copy', null], ['move', TURN]] as const) {
-    const kept = await growth(2000, (k, id) => byBuilder(k, id, m as number[] | null));
+    const kept = await growth(2000, (k, id) => byBuilder(k, id, m as number[] | null), false);
     const now = await growth(4000, (k, id) => (m ? k.transformed(id, m) : k.clone(id)));
-    console.log(`heap, ${what}: 2000 by the builder +${mib(kept)} MiB, 4000 now +${mib(now)} MiB`);
+    console.log(`heap, ${what}: 2000 by the builder, never freed +${mib(kept)} MiB, 4000 now +${mib(now)} MiB`);
     expect(kept).toBeGreaterThan(0);
     expect(now / 4000).toBeLessThan(kept / 2000 / 10);
   }

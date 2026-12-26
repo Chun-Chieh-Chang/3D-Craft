@@ -1,14 +1,15 @@
 /**
- * ADR 1008 §17: a view along a thread makes tens of thousands of short edges. With this build of OCCT `delete` alone leaves what a shape, or the maker of the lines, holds in the
- * heap: 3 to 47 MiB a view on real parts. This holds that they are let go of, against the same lines made and only deleted. A file of its own, for a heap of its own; it does not
+ * ADR 1008 §17: a view along a thread makes tens of thousands of short edges. Until libcascade 3.1.0 `delete` left what a shape, or the maker of the lines, holds in the
+ * heap: 3 to 47 MiB a view on real parts (§20). This holds that they are let go of, against the same lines made and neither let go of nor freed. A file of its own, for a heap of its own; it does not
  * say that nothing at all stays (AGENTS.md §3.5).
  */
 import { expect, it } from 'vitest';
 import { Kernel, type Frame, type Region, type ShapeId } from '@3db/kernel';
+import { freesNothing } from '../support/heapControl';
 
 const VIEWS = 60;
 
-/** The heap the views add, in bytes; `letGo` false leaves out what `Nullify` does. */
+/** The heap the views add, in bytes; `letGo` false leaves out what `Nullify` and `delete` do. */
 async function growth(letGo: boolean): Promise<number> {
   const kernel = await Kernel.load();
   const heap = () => (kernel.oc as unknown as { wasmMemory: { buffer: ArrayBuffer } }).wasmMemory.buffer.byteLength;
@@ -23,6 +24,7 @@ async function growth(letGo: boolean): Promise<number> {
   const proto = (kernel.oc as unknown as { TopoDS_Shape: { prototype: { Nullify(): void } } }).TopoDS_Shape.prototype;
   const nullify = proto.Nullify;
   if (!letGo) proto.Nullify = () => {};
+  const free = letGo ? () => {} : freesNothing(kernel);
   try {
     const before = heap();
     expect(before).toBeGreaterThan(0);
@@ -30,13 +32,14 @@ async function growth(letGo: boolean): Promise<number> {
     return heap() - before;
   } finally {
     proto.Nullify = nullify;
+    free();
   }
 }
 
 it('lets go of the lines of a view along a thread', async () => {
   const held = await growth(false);
   const let_ = await growth(true);
-  console.log(`${VIEWS} views: heap +${(let_ / 1048576).toFixed(1)} MiB, with the lines only deleted +${(held / 1048576).toFixed(1)} MiB`);
+  console.log(`${VIEWS} views: heap +${(let_ / 1048576).toFixed(1)} MiB, with the lines never freed +${(held / 1048576).toFixed(1)} MiB`);
   expect(held).toBeGreaterThan(0);
   expect(let_).toBeLessThan(held / 4);
 }, 120_000);

@@ -25,7 +25,7 @@
 | [@salusoft89/planegcs](https://github.com/Salusoft89/planegcs) | 1.2.0 | LGPL-2.0-or-later | **LGPL。** FreeCAD PlaneGCS 的 WebAssembly 版（草圖求解）；見第 2 節。 |
 | [comlink](https://github.com/GoogleChromeLabs/comlink) | 4.4.2 | Apache-2.0 |  |
 | [immer](https://github.com/immerjs/immer#readme) | 11.1.18 | MIT |  |
-| [libcascade](https://github.com/taucad/opencascade.js#readme) | 3.0.2 | LGPL-2.1-only WITH Open-CASCADE-Exception-1.0 | **LGPL。** Open CASCADE（B-Rep 核心）的 WebAssembly 版；見第 2 節。 |
+| [libcascade](https://github.com/taucad/opencascade.js#readme) | 3.1.0 | LGPL-2.1-only WITH Open-CASCADE-Exception-1.0 | **LGPL。** Open CASCADE（B-Rep 核心）的 WebAssembly 版；見第 2 節。 |
 | [react](https://react.dev/) | 19.3.0 | MIT |  |
 | [react-dom](https://react.dev/) | 19.3.0 | MIT |  |
 | [scheduler](https://react.dev/) | 0.28.0 | MIT |  |
