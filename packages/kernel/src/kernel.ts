@@ -17,7 +17,7 @@ import { outerContoursFromLines } from './outline';
 import { lyingOn } from './overlap';
 import { alongThread, joinPieces, ontoEdges, type SheetEdge } from './threadView';
 import { approximateSection } from './section-approximation';
-import { chainCurve, deviation, exactify, setRoundDeadline, supportOf, type Support } from './exactRound';
+import { chainCurve, deviation, exactify, inArena, setRoundDeadline, supportOf, type Support } from './exactRound';
 import { arcSections, distancesToEdge, rollingBall, sharpCurve } from './roundRecognition';
 import { surfaceDeviation, type Deviation } from './surfaceDeviation';
 import { coaxialRails, stripSurfaces } from './coaxialStrip';
@@ -2635,9 +2635,11 @@ export class Kernel {
       if (fromCut && fromCut.tolerance < this.maxTolerance(final)) {
         this.lastFilletCut = 'cut';
         this.exactRoundLog = fromCut.log as typeof this.exactRoundLog;
+        for (const s of new Set([made.out, final])) s.delete();
         return { shape: this.put(fromCut.shape), faceOrigins: fromCut.faceOrigins };
       }
       if (fromCut) { this.lastFilletCut = 'uncut tighter'; fromCut.shape.delete(); }
+      if (final !== made.out) made.out.delete();
       return { shape: this.put(final), faceOrigins };
     } finally {
       cut?.faces.dispose();
@@ -2938,8 +2940,8 @@ export class Kernel {
       }
       return false;
     });
-    const freeform = beside.some((f) => { const ty = arena.own(new oc.BRepAdaptor_Surface(oc.TopoDS.Face(f), false)).GetType(); return !ANALYTIC.some((a) => a === ty); }) ||
-      filletEdges.some((e) => { const ty = arena.own(new oc.BRepAdaptor_Curve(oc.TopoDS.Edge(e))).GetType(); return ty !== C.GeomAbs_Line && ty !== C.GeomAbs_Circle; });
+    const freeform = beside.some((f) => { const ty = arena.own(new oc.BRepAdaptor_Surface(arena.own(oc.TopoDS.Face(f)), false)).GetType(); return !ANALYTIC.some((a) => a === ty); }) ||
+      filletEdges.some((e) => { const ty = arena.own(new oc.BRepAdaptor_Curve(arena.own(oc.TopoDS.Edge(e)))).GetType(); return ty !== C.GeomAbs_Line && ty !== C.GeomAbs_Circle; });
     if (!freeform) return null;
     const C2 = oc.GeomAbs_Shape.GeomAbs_C2;
     const div = arena.own(new oc.ShapeUpgrade_ShapeDivideContinuity());
@@ -2962,7 +2964,7 @@ export class Kernel {
     // The analytic faces the cut changed BRepCheck'd (not the body, nor its B-spline pieces: BRepCheck of a new body or piece kept it alive, 93 MiB
     // over 300 cut fillets; none when the same body was checked 300 times, 2026-11-25). A cup's cylinder cut along a window's drafted spline came out
     // invalid every time (window-rounds fuzz 20: 40 of 48 such faces, in every one of its 24 fillets), and the fillet on it failed — after up to 24 s.
-    if (cf.keys.some((f) => faces.indexOf(f) < 0 && ANALYTIC.some((a) => a === arena.own(new oc.BRepAdaptor_Surface(oc.TopoDS.Face(f), false)).GetType()) && !this.valid(f))) return drop();
+    if (cf.keys.some((f) => faces.indexOf(f) < 0 && ANALYTIC.some((a) => a === arena.own(new oc.BRepAdaptor_Surface(arena.own(oc.TopoDS.Face(f)), false)).GetType()) && !this.valid(f))) return drop();
     const history = arena.own(ctx.History());
     // where each shape of the uncut body went: the pieces the cut made of it, or itself where it was left alone
     const images = (s: TopoDS_Shape): TopoDS_Shape[] => { if (history.IsRemoved(s)) return []; const m = this.list(history.Modified(s)); for (const x of m) arena.own(x); return m.length > 0 ? m : [s]; };
@@ -2990,24 +2992,27 @@ export class Kernel {
   private exactRounds(original: TopoDS_Shape, out: TopoDS_Shape, mk: any, r: number, arena: Arena): TopoDS_Shape {
     const oc = this.oc as any;
     const FACE = oc.TopAbs_ShapeEnum.TopAbs_FACE, EDGE = oc.TopAbs_ShapeEnum.TopAbs_EDGE;
-    const facesOf = (s: TopoDS_Shape): any[] => { const fs: any[] = []; for (const ex = arena.own(new oc.TopExp_Explorer(s, FACE, oc.TopAbs_ShapeEnum.TopAbs_SHAPE)); ex.More(); ex.Next()) fs.push(oc.TopoDS.Face(ex.Current())); return fs; };
+    const facesOf = (s: TopoDS_Shape): any[] => { const fs: any[] = []; for (const ex = arena.own(new oc.TopExp_Explorer(s, FACE, oc.TopAbs_ShapeEnum.TopAbs_SHAPE)); ex.More(); ex.Next()) fs.push(arena.own(oc.TopoDS.Face(arena.own(ex.Current())))); return fs; };
     const T2 = oc.GeomAbs_SurfaceType; const ANALYTIC = [T2.GeomAbs_Plane, T2.GeomAbs_Cylinder, T2.GeomAbs_Cone, T2.GeomAbs_Sphere, T2.GeomAbs_Torus];
     const analytic = (f: any) => { const t2 = arena.own(new oc.BRepAdaptor_Surface(f, false)).GetType(); return ANALYTIC.some((x) => x === t2); };
     let current = out;
+    // the bodies made on the way, tried or built on: all but the one handed back go with the arena
+    const bodies: TopoDS_Shape[] = [];
+    const mine = <S extends TopoDS_Shape>(s: S): S => { bodies.push(s); return s; };
     const outFaces = facesOf(out);
     const log: { contour: number; outcome: string; detail?: string }[] = (this.exactRoundLog = []);
     for (let c = 1; c <= mk.NbContours(); c++) {
       const note = (outcome: string, detail?: string) => log.push({ contour: c, outcome, ...(detail ? { detail } : {}) });
       setRoundDeadline(performance.now() + EXACT_ROUND_MS);
       try {
-        const chain: any[] = []; for (let j = 1; j <= mk.NbEdges(c); j++) chain.push(mk.Edge(c, j));
+        const chain: any[] = []; for (let j = 1; j <= mk.NbEdges(c); j++) chain.push(arena.own(mk.Edge(c, j)));
         // the round faces of this contour, as indices of the body's faces
-        const roundIdx = [...new Set(chain.flatMap((e) => this.list(mk.Generated(e)).map((g) => outFaces.findIndex((f) => f.IsSame(g))).filter((i) => i >= 0)))];
+        const roundIdx = [...new Set(chain.flatMap((e) => this.list(mk.Generated(e)).map((g) => arena.own(g)).map((g) => outFaces.findIndex((f) => f.IsSame(g))).filter((i) => i >= 0)))];
         if (roundIdx.length === 0 || roundIdx.every((i) => analytic(outFaces[i]))) { note('analytic'); continue; }
-        const adj = (e: any) => facesOf(original).filter((f) => { for (const ex = arena.own(new oc.TopExp_Explorer(f, EDGE, oc.TopAbs_ShapeEnum.TopAbs_SHAPE)); ex.More(); ex.Next()) if (ex.Current().IsSame(e)) return true; return false; });
+        const adj = (e: any) => facesOf(original).filter((f) => { for (const ex = arena.own(new oc.TopExp_Explorer(f, EDGE, oc.TopAbs_ShapeEnum.TopAbs_SHAPE)); ex.More(); ex.Next()) if (arena.own(ex.Current()).IsSame(e)) return true; return false; });
         const same = (a: any[], b: any[]) => a.length === 2 && b.length === 2 && a.every((f) => b.some((g) => g.IsSame(f)));
         // the chain in stretches that roll on the same two faces: a wall can turn smoothly from one face to the next under the round (C2.11)
-        const whole = chain.length > 1 ? chainCurve(oc, chain) : null;
+        const whole = chain.length > 1 ? inArena(arena, () => chainCurve(oc, chain)) : null;
         const ordered: any[] = whole ? whole.order.map((o: any) => o.e) : chain;
         const stretches: { edges: any[]; lo: number; hi: number; pair: any[] }[] = [];
         ordered.forEach((e, k) => { const pr = adj(e); const lo = whole ? whole.cum[k] : 0, hi = whole ? whole.cum[k + 1] : 0; const last = stretches[stretches.length - 1]; if (last && same(last.pair, pr)) { last.edges.push(e); last.hi = hi; } else stretches.push({ edges: [e], lo, hi, pair: pr }); });
@@ -3018,15 +3023,15 @@ export class Kernel {
         type Plan = { roundIdx: number[]; supIdx: number[]; sharp: any; sgn: number; devOcct: number; area: number };
         const plans: Plan[] = []; let refused = false;
         // which round faces roll on which stretch: OCCT's history names several edges for one face, so it is read off the faces each touches
-        const edgesOf = (f: any) => { const es: any[] = []; for (const ex = arena.own(new oc.TopExp_Explorer(f, EDGE, oc.TopAbs_ShapeEnum.TopAbs_SHAPE)); ex.More(); ex.Next()) es.push(ex.Current()); return es; };
+        const edgesOf = (f: any) => { const es: any[] = []; for (const ex = arena.own(new oc.TopExp_Explorer(f, EDGE, oc.TopAbs_ShapeEnum.TopAbs_SHAPE)); ex.More(); ex.Next()) es.push(arena.own(ex.Current())); return es; };
         const touching = new Map(roundIdx.map((q) => { const es = edgesOf(outFaces[q]); return [q, outFaces.map((_, k) => k).filter((k) => k !== q && edgesOf(outFaces[k]).some((x) => es.some((y) => y.IsSame(x))))]; }));
         for (const st of stretches) {
-          const supIdx = st.pair.map((f) => { if (mk.IsDeleted(f)) return -1; const m = this.list(mk.Modified(f)); const img = m.length === 1 ? m[0] : m.length === 0 ? f : null; return img ? outFaces.findIndex((g) => g.IsSame(img)) : -1; });
+          const supIdx = st.pair.map((f) => { if (mk.IsDeleted(f)) return -1; const m = this.list(mk.Modified(f)).map((g) => arena.own(g)); const img = m.length === 1 ? m[0] : m.length === 0 ? f : null; return img ? outFaces.findIndex((g) => g.IsSame(img)) : -1; });
           const rIdx = stretches.length === 1 ? roundIdx : roundIdx.filter((q) => supIdx.every((k) => touching.get(q)!.includes(k)));
           if (supIdx.some((q) => q < 0) || rIdx.length === 0) { note('support not kept'); refused = true; break; }
           // a stretch's own edges, run on past its ends along their own curves (not onto the next stretch's edges: the curvature changes there, and the sections
           // would bunch where it does)
-          const sharp = stretches.length > 1 ? chainCurve(oc, st.edges) : whole ?? arena.own(new oc.BRepAdaptor_Curve(oc.TopoDS.Edge(chain[0])));
+          const sharp = stretches.length > 1 ? inArena(arena, () => chainCurve(oc, st.edges)) : whole ?? arena.own(new oc.BRepAdaptor_Curve(arena.own(oc.TopoDS.Edge(chain[0]))));
           const supF = supIdx.map((q) => now[q]); const rounds = rIdx.map((q) => now[q]);
           const sup = supF.map((f) => {
             const support = supportOf(oc, f);
@@ -3036,6 +3041,7 @@ export class Kernel {
           // which side of the supports the ball is on, read off OCCT's round (within 1e-3 of the ball)
           let sgn = 1;
           { const ad = arena.own(new oc.BRepAdaptor_Surface(rounds[0], true)); const d = ad.EvalD1((ad.FirstUParameter() + ad.LastUParameter()) / 2, (ad.FirstVParameter() + ad.LastVParameter()) / 2);
+            for (const o of [d.Point, d.D1U, d.D1V]) arena.own(o);
             const p = [d.Point.X(), d.Point.Y(), d.Point.Z()]; const du = [d.D1U.X(), d.D1U.Y(), d.D1U.Z()], dv = [d.D1V.X(), d.D1V.Y(), d.D1V.Z()];
             const n = [du[1]! * dv[2]! - du[2]! * dv[1]!, du[2]! * dv[0]! - du[0]! * dv[2]!, du[0]! * dv[1]! - du[1]! * dv[0]!]; const ln = Math.hypot(n[0]!, n[1]!, n[2]!);
             let best = Infinity, center: number[] = p;
@@ -3059,15 +3065,15 @@ export class Kernel {
         for (const seamSwap of [true, false]) {
           // exactify edits the vertices and edges it shares with the rest of the body in place: each try works on its own copy, so a refused one leaves
           // `current` (and OCCT's body) as they were. The stretches of one chain go in turn on the same copy, and stand or fall together.
-          let work = arena.own(new oc.BRepBuilderAPI_Copy(current, true, false)).Shape();
+          let work = mine(arena.own(new oc.BRepBuilderAPI_Copy(current, true, false)).Shape());
           let res: any = null; const infos: any[] = [];
           try {
             for (const pl of todo) {
               const wf = facesOf(work); if (wf.length !== now.length) throw new Error('face count');
               const wRounds = pl.roundIdx.map((q) => wf[q]), wSup = pl.supIdx.map((q) => wf[q]);
               const others = allRounds.filter((q) => !pl.roundIdx.includes(q)).map((q) => wf[q]);
-              res = exactify(oc, work, wRounds.length > 1 ? wRounds : wRounds[0], wSup, pl.sharp, r, pl.sgn, seamSwap, original, others);
-              work = res.shape; infos.push(res.info);
+              res = inArena(arena, () => exactify(oc, work, wRounds.length > 1 ? wRounds : wRounds[0], wSup, pl.sharp, r, pl.sgn, seamSwap, original, others));
+              work = mine(res.shape); infos.push(res.info);
             }
           } catch (e) { rethrowTrap(e); note('threw', this.errorText(e)); break; }
           res.info = Object.fromEntries(['clamped', 'vertexTol', 'endGap', 'pcurveRemade', 'pjointGap', 'endCorners'].map((k) => [k, infos.flatMap((x) => x[k] ?? [])]));
@@ -3086,6 +3092,7 @@ export class Kernel {
         setRoundDeadline(Infinity);
       }
     }
+    for (const s of bodies) if (s !== current) arena.own(s);
     return current;
   }
 
@@ -3119,7 +3126,7 @@ export class Kernel {
     // the two ends of the edge, each with the parameter its own vertex has on the edge
     const ends: { p: Vec3; u: number }[] = [];
     for (const ex = arena.own(new oc.TopExp_Explorer(edge, oc.TopAbs_ShapeEnum.TopAbs_VERTEX, oc.TopAbs_ShapeEnum.TopAbs_SHAPE)); ex.More(); ex.Next()) {
-      const v = arena.own(oc.TopoDS.Vertex(ex.Current()));
+      const v = arena.own(oc.TopoDS.Vertex(arena.own(ex.Current())));
       ends.push({ p: this.xyz(arena.own(oc.BRep_Tool.Pnt(v))), u: oc.BRep_Tool.Parameter(v, e) });
     }
     // the fraction the caller wrote runs from the smaller-coordinate end; a closed edge has none, so it runs with its own parameter
@@ -4707,7 +4714,7 @@ export class Kernel {
     let kind: 'analytic' | 'knotted' = 'analytic';
     const ex = arena.own(new oc.TopExp_Explorer(shape, oc.TopAbs_ShapeEnum.TopAbs_FACE, oc.TopAbs_ShapeEnum.TopAbs_SHAPE));
     for (; ex.More(); ex.Next()) {
-      const face = arena.own(oc.TopoDS.Face(ex.Current()));
+      const face = arena.own(oc.TopoDS.Face(arena.own(ex.Current())));
       const ad = arena.own(new oc.BRepAdaptor_Surface(face, true));
       const type = String(ad.GetType()).replace('GeomAbs_', '').toLowerCase();
       if (type === 'surfaceofextrusion' || type === 'surfaceofrevolution') return 'swept';
@@ -6172,8 +6179,8 @@ export class Kernel {
     const arena = new Arena();
     try {
       let max = 0;
-      for (const ex = arena.own(new oc.TopExp_Explorer(shape, oc.TopAbs_ShapeEnum.TopAbs_EDGE, oc.TopAbs_ShapeEnum.TopAbs_SHAPE)); ex.More(); ex.Next()) max = Math.max(max, oc.BRep_Tool.Tolerance(arena.own(oc.TopoDS.Edge(ex.Current()))));
-      for (const ex = arena.own(new oc.TopExp_Explorer(shape, oc.TopAbs_ShapeEnum.TopAbs_VERTEX, oc.TopAbs_ShapeEnum.TopAbs_SHAPE)); ex.More(); ex.Next()) max = Math.max(max, oc.BRep_Tool.Tolerance(arena.own(oc.TopoDS.Vertex(ex.Current()))));
+      for (const ex = arena.own(new oc.TopExp_Explorer(shape, oc.TopAbs_ShapeEnum.TopAbs_EDGE, oc.TopAbs_ShapeEnum.TopAbs_SHAPE)); ex.More(); ex.Next()) max = Math.max(max, oc.BRep_Tool.Tolerance(arena.own(oc.TopoDS.Edge(arena.own(ex.Current())))));
+      for (const ex = arena.own(new oc.TopExp_Explorer(shape, oc.TopAbs_ShapeEnum.TopAbs_VERTEX, oc.TopAbs_ShapeEnum.TopAbs_SHAPE)); ex.More(); ex.Next()) max = Math.max(max, oc.BRep_Tool.Tolerance(arena.own(oc.TopoDS.Vertex(arena.own(ex.Current())))));
       return max;
     } finally {
       arena.dispose();
@@ -8604,7 +8611,7 @@ export class Kernel {
       // what ShapeUpgrade_ShapeDivideClosed does, for these faces only: each face cut in one context, which also cuts the edges the neighbours share
       let any = false;
       for (const ex = arena.own(new oc.TopExp_Explorer(shape, oc.TopAbs_ShapeEnum.TopAbs_FACE, oc.TopAbs_ShapeEnum.TopAbs_SHAPE)); ex.More(); ex.Next()) {
-        const face = arena.own(oc.TopoDS.Face(ex.Current()));
+        const face = arena.own(oc.TopoDS.Face(arena.own(ex.Current())));
         if (!closedBothWays.has(String(arena.own(new oc.BRepAdaptor_Surface(face, true)).GetType()))) continue;
         const divide = arena.own(new oc.ShapeUpgrade_ClosedFaceDivide(face));
         divide.SetNbSplitPoints(1);
@@ -8823,10 +8830,10 @@ export class Kernel {
           proto.shape = id;
           const faces = ShapeIndex.of(oc, shape, T.FACE, arena);
           const colors: (string | null)[] = faces.keys.map(() => null);
-          const subs = new oc.NCollection_Sequence_TDF_Label();
+          const subs = arena.own(new oc.NCollection_Sequence_TDF_Label());
           oc.XCAFDoc_ShapeTool.GetSubShapes(label, subs);
           for (let i = 1; i <= subs.Length(); i++) {
-            const sub = oc.XCAFDoc_ShapeTool.GetShape(subs.Value(i));
+            const sub = arena.own(oc.XCAFDoc_ShapeTool.GetShape(arena.own(subs.Value(i))));
             const hex = colorOf(sub);
             if (!hex) continue;
             // a colored face, or a shell or solid whose faces all take the color

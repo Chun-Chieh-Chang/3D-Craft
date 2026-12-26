@@ -5,7 +5,7 @@
 import { expect, it } from 'vitest';
 import { Kernel } from '../src';
 import { freesNothing } from '../../../tests/support/heapControl';
-import { asBefore, box, drafted, fill, heapOf, mib, plate } from './kept.kit';
+import { asBefore, box, drafted, fill, heapOf, mib, plate, threaded } from './kept.kit';
 
 const VIEW = { dir: [-1, -1, -1], up: [0, 0, 1] } as Parameters<Kernel['projectView']>[1];
 
@@ -28,6 +28,8 @@ const CASES = [
   { what: 'drafted spline outlines', ran: 'cells', turns: 40, setup: (k: Kernel) => () => k.release(drafted(k).shape) },
   { what: 'distances of two boxes', ran: 'distances', turns: 5000, setup: (k: Kernel) => { const [a, b] = [box(k, 0), box(k, 60)]; fill(k); return () => void k.distance(a, b); } },
   { what: 'plates built and meshed', ran: 'points', turns: 200, setup: (k: Kernel) => { let z = 0; return () => { const a = plate(k, z++ * 0.001); k.mesh(a); k.release(a); }; } },
+  // the handles of the faces that were weighed were never deleted until 2026-12-26, and each kept its body: 0.25 MiB a cut thread built (§21; exact rounds: `exact-round-heap.test.ts`)
+  { what: 'threaded bodies moved and weighed', ran: null, turns: 400, setup: (k: Kernel) => { const a = threaded(k); fill(k); let z = 0; return () => { const b = k.transformed(a, [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, ++z]); k.massProps(b); k.release(b); }; } },
   { what: 'points, 20000 a turn', ran: null, turns: 400, setup: (k: Kernel) => () => { for (let i = 0; i < 20000; i++) new k.oc.gp_Pnt(1, 2, 3).delete(); } },
 ] as const;
 
