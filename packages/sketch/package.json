@@ -12,6 +12,7 @@
     "./snaps": "./src/snaps.ts",
     "./check": "./src/check.ts",
     "./profiles": "./src/profiles.ts",
+    "./cells": "./src/cells.ts",
     "./font": "./src/font.ts"
   },
   "dependencies": {

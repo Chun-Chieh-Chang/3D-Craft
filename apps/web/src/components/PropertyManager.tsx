@@ -127,7 +127,7 @@ import { Icon } from './Icon';
 import type { ControllerView, SketchController, SketchFix } from '../sketcher/controller';
 import type { SketchIssue } from '@3db/sketch/check';
 import type { EntityFreedom } from '@3db/sketch';
-import { sameContour, type ContourChoice } from '@3db/sketch/profiles';
+import type { AreaPick } from '@3db/sketch/cells';
 
 /**
  * What an expression comes to in this document, for showing next to the box (D2.4): the value when it is
@@ -198,7 +198,7 @@ function ValueInput({ value, toCommand, suffix = 'mm', optional = false, inputId
   );
 }
 
-const ENTITY_LABEL = labelsOf({ point: 'entity.point', line: 'entity.line', circle: 'entity.circle', arc: 'entity.arc', ellipse: 'entity.ellipse', spline: 'entity.spline', text: 'entity.text' });
+const ENTITY_LABEL = labelsOf({ point: 'entity.point', line: 'entity.line', circle: 'entity.circle', arc: 'entity.arc', ellipse: 'entity.ellipse', spline: 'entity.spline', offsetCurve: 'entity.offsetCurve', text: 'entity.text' });
 
 function describe(f: SketchFeature, id: Id): string {
   if (id === SKETCH_ORIGIN) return t('datum.origin');
@@ -1474,27 +1474,20 @@ function ContourBox({ f }: { f: ExtrudeFeature | RevolveFeature | SweepFeature }
   const doc = useStore((s) => s.doc);
   const pick = useStore((s) => s.contourPick);
   const hover = useStore((s) => s.contourHover);
-  const [choices, setChoices] = useState<ContourChoice[] | null>(null);
+  const [areas, setAreas] = useState<AreaPick | null | undefined>(undefined);
   useEffect(() => {
     let live = true;
     // the list stays while it is read again (a click changes the document), so it does not flicker
-    void store.sketchContours(f.sketch).then((c) => live && setChoices(c));
+    void store.areasFor(f.id).then((a) => live && setAreas(a));
     return () => {
       live = false;
     };
-  }, [f.sketch, doc]);
+  }, [f.id, f.sketch, doc]);
   // picking in the graphics area belongs to the panel it was started from: closing the panel ends it (G10, P3)
   useEffect(() => () => store.stopContourPick(), [f.id]);
-  if (choices !== null && choices.length < 2) return null; // one contour (or none) is not a choice
+  if (areas === null || (areas && areas.choices.length < (areas.cells ? 1 : 2))) return null; // one contour (or none) is not a choice
   const picking = pick?.featureId === f.id;
-  const lit = picking && hover !== null && choices !== null && hover < choices.length ? choices[hover]!.ids.join('+') : null;
-  const chosen = (c: ContourChoice) => !f.contours || f.contours.some((w) => sameContour(w, c.ids));
-  const toggle = (c: ContourChoice) => {
-    if (!choices) return;
-    const next = choices.filter((x) => (x === c ? !chosen(x) : chosen(x)));
-    if (next.length === 0) return; // at least one
-    store.execute({ type: 'setContours', featureId: f.id, contours: next.length === choices.length ? null : next.map((x) => x.ids) });
-  };
+  const on = areas?.on(f);
   return (
     <>
       <h4 className="sub">{t('contour.title')}</h4>
@@ -1502,12 +1495,12 @@ function ContourBox({ f }: { f: ExtrudeFeature | RevolveFeature | SweepFeature }
         {t(picking ? 'contour.pickStop' : 'contour.pick')}
       </button>
       {picking && <p className="hint">{t('contour.pickHint')}</p>}
-      {choices === null && <p className="muted">{t('contour.loading')}</p>}
-      {choices?.map((c, i) => (
-        <label key={c.ids.join('+')} className={`pm-row checkbox${lit === c.ids.join('+') ? ' contour-hover' : ''}`} data-contour={i}>
-          <input type="checkbox" checked={chosen(c)} onChange={() => toggle(c)} />
+      {areas === undefined && <p className="muted">{t('contour.loading')}</p>}
+      {areas?.choices.map((c, i) => (
+        <label key={i} className={`pm-row checkbox${picking && hover === i ? ' contour-hover' : ''}`} data-contour={i}>
+          <input type="checkbox" checked={on![i]!} onChange={() => store.chooseArea(f.id, areas, i, true)} />
           <span>
-            {t('contour.item', {
+            {t(areas.cells ? 'contour.cellItem' : 'contour.item', {
               n: String(i + 1),
               area: String(Math.round(c.area * 100) / 100),
               x: String(Math.round(c.center[0] * 100) / 100),
@@ -1517,7 +1510,7 @@ function ContourBox({ f }: { f: ExtrudeFeature | RevolveFeature | SweepFeature }
           </span>
         </label>
       ))}
-      <p className="hint">{t('contour.hint')}</p>
+      <p className="hint">{t(areas?.cells ? 'contour.cellHint' : 'contour.hint')}</p>
     </>
   );
 }

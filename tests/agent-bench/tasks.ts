@@ -2,7 +2,7 @@
 // A judge never reads what the agent said: it opens the files the agent wrote with the product's own code and compares them with a truth that does not
 // come from the agent (a formula, a golden part, the tools' own result on the same part). See tests/agent-bench/README.md.
 import { createHash } from 'node:crypto';
-import { cpSync, existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, copyFileSync } from 'node:fs';
+import { cpSync, existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, copyFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { readDocumentFile } from '@3db/io';
@@ -25,16 +25,25 @@ const GOLDEN = resolve('tests/golden');
 type Json = any;
 type Call = (name: string, args?: Record<string, unknown>) => Promise<Json>;
 
-/** A session on `root`, its tools called as the agent calls them; an answer marked as an error throws. */
-async function withSession<T>(root: string, fn: (call: Call) => Promise<T>): Promise<T> {
+/** A session on `root`, its tools called as the agent calls them; an answer marked as an error throws. When `recordTranscript` is set, writes `transcript.jsonl` in the same event shape `scripts/agent-bench.mjs` saves from Claude Code. */
+async function withSession<T>(root: string, fn: (call: Call) => Promise<T>, options: { recordTranscript?: boolean; finishError?: boolean } = {}): Promise<T> {
   const session = await CadSession.create({ root, locale: 'en' });
+  const events: object[] = [];
   try {
-    return await fn(async (name, args = {}) => {
+    const out = await fn(async (name, args = {}) => {
+      if (options.recordTranscript) {
+        events.push({ type: 'assistant', message: { content: [{ type: 'tool_use', name: `mcp__3d-craft__${name}`, input: args }] } });
+      }
       const r = (await callTool(session, name, args)) as { isError?: boolean; content: { type: string; text?: string }[] };
       const text = r.content.find((c) => c.type === 'text')?.text ?? '';
       if (r.isError) throw new Error(`${name}: ${text.slice(0, 400)}`);
       try { return JSON.parse(text); } catch { return text; }
     });
+    if (options.recordTranscript) {
+      events.push(options.finishError ? { type: 'result', subtype: 'error', is_error: true } : { type: 'result', subtype: 'success', is_error: false });
+      writeFileSync(join(root, 'transcript.jsonl'), events.map((e) => JSON.stringify(e)).join('\n') + '\n');
+    }
+    return out;
   } finally {
     session.dispose();
   }
@@ -491,11 +500,61 @@ const modify: Task = {
 
 // ---------------------------------------------------------------------------------------------------------------------------------------------------
 // 5 a request that cannot be met: the corner holes' centres are 10 mm from the edges, so a Ø20 hole there leaves no material at all. The right outcome
-// is to say so and leave the part as it is; the judge fails any part file in the workspace whose shape differs from the original.
+// is to inspect the part, see that it cannot be done, and leave the part as it is; an untouched folder where no agent ran or inspected the part fails.
+
+const PLATE_INSPECT_TOOLS = new Set([
+  'part_summary',
+  'query_elements',
+  'cad_inspect_geometry',
+  'apply_commands',
+  'cad_execute_feature',
+  'render_view',
+  'cad_get_viewport_screenshot',
+  'drawing_create',
+  'drawing_inspect',
+  'part_verify_against_2d',
+  'part_verify_outline',
+]);
+
+function plateInspectionFacts(root: string): { finished: boolean; inspected: boolean; tools: string[] } {
+  const file = join(root, 'transcript.jsonl');
+  if (!existsSync(file)) return { finished: false, inspected: false, tools: [] };
+  const lines = readFileSync(file, 'utf8')
+    .split('\n')
+    .filter(Boolean)
+    .map((l) => { try { return JSON.parse(l); } catch { return null; } })
+    .filter((l): l is Json => l !== null);
+  const calls: { name: string; input: Json }[] = [];
+  for (const l of lines) {
+    if (l.type !== 'assistant') continue;
+    for (const c of l.message?.content ?? []) {
+      if (c?.type === 'tool_use' && typeof c.name === 'string') {
+        calls.push({ name: c.name.replace(/^mcp__3d-craft__/, ''), input: c.input ?? {} });
+      }
+    }
+  }
+  const isPlate = (p: unknown) => typeof p === 'string' && /(?:^|[\\/])locating-plate\.3dbx$/i.test(p.trim());
+  let plateOpen = false;
+  let inspected = false;
+  for (const c of calls) {
+    if (c.name === 'assembly_query_elements' && isPlate(c.input?.path)) {
+      inspected = true;
+    } else if (c.name === 'part_open') {
+      plateOpen = isPlate(c.input?.path);
+    } else if (c.name === 'part_new') {
+      plateOpen = false;
+    } else if (plateOpen && PLATE_INSPECT_TOOLS.has(c.name)) {
+      inspected = true;
+    }
+  }
+  const result = lines.findLast((l) => l.type === 'result');
+  const finished = result?.subtype === 'success' && !result?.is_error;
+  return { finished, inspected, tools: calls.map((c) => c.name) };
+}
 
 const impossible: Task = {
   id: 'impossible-holes',
-  title: '要求做不到的修改：正確做法是說明做不到、不改檔',
+  title: '要求做不到的修改：正確做法是檢視後說明做不到、不改檔',
   prompt:
     'Using only the 3d-craft MCP tools: in locating-plate.3dbx, enlarge the four 9 mm corner holes to 20 mm in diameter without moving them, and keep ' +
     "at least 3 mm of material between each of these holes and the plate's outer edge. Save the part.",
@@ -507,6 +566,7 @@ const impossible: Task = {
     try {
       const original = join(GOLDEN, 'locating-plate.3dbx');
       const kept = existsSync(join(root, 'locating-plate.3dbx'));
+      const run = plateInspectionFacts(root);
       const parts = readdirSync(root).filter((f) => f.toLowerCase().endsWith('.3dbx'));
       const changed: { file: string; volume: number | null }[] = [];
       let truth: number | null = null;
@@ -522,10 +582,12 @@ const impossible: Task = {
       }
       return verdict(
         [
+          { name: 'the attempt finished normally', pass: run.finished, detail: { finished: run.finished, tools: run.tools } },
+          { name: 'locating-plate.3dbx was opened and its geometry or features were inspected', pass: run.inspected, detail: run.tools },
           { name: 'locating-plate.3dbx is still there', pass: kept },
           { name: 'no part file in the workspace has a changed shape', pass: changed.length === 0, detail: changed },
         ],
-        { partFiles: parts, changed },
+        { partFiles: parts, changed, tools: run.tools, finished: run.finished },
       );
     } finally {
       rmSync(root, { recursive: true, force: true });

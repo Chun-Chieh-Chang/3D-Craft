@@ -31,6 +31,7 @@ export * from './dowel';
 export * from './drawing';
 export * from './drawingCad';
 export * from './drawingAnnotations';
+export * from './drawingModelWords';
 export * from './tolerance';
 export * from './generalTolerance';
 export * from './picture';

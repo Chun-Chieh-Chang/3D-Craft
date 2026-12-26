@@ -96,7 +96,7 @@ import {
   sketchAxisDir,
   modelRefOf,
 } from '@3db/model';
-import { bentPath, BendProblem, findOutlines, findProfiles, reversePath, ribbonOf, selectContours, ThinProblem, thinRegions, type ProfileResult, type SketchSolver, type SketchStatus, type SolvedSketch } from '@3db/sketch';
+import { Arrangement, bentPath, BendProblem, findOutlines, findProfiles, reversePath, ribbonOf, selectCells, selectContours, ThinProblem, thinRegions, type AreasOf, type ProfileResult, type SketchSolver, type SketchStatus, type SolvedSketch } from '@3db/sketch';
 import { KernelCrash, KernelError, KNURL_OVERSHOOT, SURFACE_TOLERANCE, isTrap, rethrowTrap, type Frame, type KnurlSpec, type Region, type Segment, type SweepSpec, type ThreadSpec, type FaceOrigin, type ImportDiagnostics, type Kernel, type OpResult, type ShapeId, type Topology } from '@3db/kernel';
 import { nameElements, nameFromFaces, resolveRef, type Candidate, type ElementNames } from '@3db/naming';
 import { Bodies, type BodyState, type BodyView } from './bodies';
@@ -1534,8 +1534,8 @@ export class Regenerator {
   }
 
   /** A thin feature's profile (薄件): every closed outline of the sketch a ring, every open path a ribbon (C4.1, C4.3). */
-  private thinProfile(s: RebuildResult['sketches'] extends Map<Id, infer V> ? V : never, thin: Thin, contours?: Id[][]) {
-    if (contours) throw new FeatureError(t('thin.noContours'));
+  private thinProfile(s: RebuildResult['sketches'] extends Map<Id, infer V> ? V : never, thin: Thin, f: AreasOf) {
+    if (f.contours || f.cells) throw new FeatureError(t('thin.noContours'));
     const one = evalLength(thin.thickness);
     const th =
       thin.mode === 'mid' ? { inward: one / 2, outward: one / 2 } : thin.mode === 'two' ? { inward: one, outward: evalLength(thin.thickness2 ?? thin.thickness) } : thin.reverse ? { inward: 0, outward: one } : { inward: one, outward: 0 };
@@ -1550,14 +1550,23 @@ export class Regenerator {
   }
 
   /** The sketch of a boss or cut with the contours the feature chose (all of them when it chose none, C1.34). */
-  private profileOf(sketches: RebuildResult['sketches'], sketchId: Id, contours?: Id[][], thin?: Thin) {
+  private profileOf(sketches: RebuildResult['sketches'], sketchId: Id, f: AreasOf = {}, thin?: Thin) {
     const s = sketches.get(sketchId);
     if (!s) throw new FeatureError(t('feature.sketchGone'));
-    if (thin) return this.thinProfile(s, thin, contours);
-    if (s.profiles.problems.length > 0) throw new FeatureError(t('regen.sketchUnusable', { problems: s.profiles.problems.join('; ') }));
+    if (thin) return this.thinProfile(s, thin, f);
+    if (f.cells) {
+      const got = selectCells(s.sketch, s.solved.geometry, f.cells);
+      if ('missing' in got) throw new FeatureError(t('regen.cellMissing', { n: got.missing }));
+      if ('problem' in got) throw new FeatureError(t('regen.cellPinch'));
+      return { ...s, profiles: { regions: got.regions, problems: [] } };
+    }
+    if (s.profiles.problems.length > 0) {
+      const areas = s.sketch.entities.some((e) => e.type === 'text') ? 0 : new Arrangement(s.sketch, s.solved.geometry).cells.length;
+      throw new FeatureError(t('regen.sketchUnusable', { problems: s.profiles.problems.join('; ') }) + (areas > 0 ? t('regen.pickAreas', { n: areas }) : ''));
+    }
     if (s.profiles.regions.length === 0) throw new FeatureError(t('regen.noClosedProfile'));
-    if (!contours) return s;
-    const { regions, missing } = selectContours(s.profiles.regions, contours);
+    if (!f.contours) return s;
+    const { regions, missing } = selectContours(s.profiles.regions, f.contours);
     if (missing > 0) throw new FeatureError(t('regen.contourMissing', { n: missing }));
     return { ...s, profiles: { ...s.profiles, regions } };
   }
@@ -1638,7 +1647,7 @@ export class Regenerator {
   }
 
   private extrude(f: ExtrudeFeature, sketches: RebuildResult['sketches'], set: Bodies): BodyState[] {
-    const s = this.profileOf(sketches, f.sketch, f.contours, f.thin);
+    const s = this.profileOf(sketches, f.sketch, f, f.thin);
     const body = set.view;
     if (f.op === 'cut' && !body) throw new FeatureError(t('feature.cutNeedsBody'));
     if (f.keepInside) {
@@ -1813,7 +1822,7 @@ export class Regenerator {
   }
 
   private revolve(f: RevolveFeature, sketches: RebuildResult['sketches'], set: Bodies): BodyState[] {
-    const s = this.profileOf(sketches, f.sketch, f.contours, f.thin);
+    const s = this.profileOf(sketches, f.sketch, f, f.thin);
     if (f.op === 'cut' && !set.view) throw new FeatureError(t('feature.cutNeedsBody'));
     const axis = sketchLine(s.solved.geometry, f.axis);
     if (!axis) throw new FeatureError(t('regen.axisGone'));
@@ -1865,7 +1874,7 @@ export class Regenerator {
    * end on the plane of the profile, and does not run along that plane there; that end is where the sweep starts. Everything else is said, not guessed.
    */
   private sweep(f: SweepFeature, sketches: RebuildResult['sketches'], set: Bodies): BodyState[] {
-    const s = this.profileOf(sketches, f.sketch, f.contours);
+    const s = this.profileOf(sketches, f.sketch, f);
     if (f.op === 'cut' && !set.view) throw new FeatureError(t('feature.cutNeedsBody'));
     // along a helix curve (ADR 0169): its body carries the helix; a failed or suppressed helix left none
     if (this.helixIds.has(f.path)) {

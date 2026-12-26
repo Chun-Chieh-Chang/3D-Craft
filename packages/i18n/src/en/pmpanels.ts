@@ -8,6 +8,7 @@ export const pmpanels: Translation = {
   'entity.arc': 'Arc',
   'entity.ellipse': 'Ellipse',
   'entity.spline': 'Spline',
+  'entity.offsetCurve': 'Offset curve',
   'entity.text': 'Text',
   'entity.construction': 'Construction',
   'dimension.generic': 'Dimension',

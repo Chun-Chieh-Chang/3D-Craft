@@ -157,6 +157,7 @@ export const model: Translation = {
   'cmd.sketchRefMustBeEdge': 'Entity {id} must refer to an edge of the model (a line may also refer to reference geometry)',
   'cmd.onlyExtrudeRevolveContours': 'Only Extrude and Revolve features can choose the contours of a sketch',
   'cmd.contoursEmpty': 'Pick at least one contour',
+  'cmd.cellsInvalid': 'The selected areas are incomplete: each needs the curves round it, the side it is on and a point inside',
   'cmd.dimensionStillUsed': 'Dimension "{name}" is used by an expression and cannot become a driven dimension',
   'cmd.dimensionLabelInvalid': 'A dimension name can only use letters, digits and underscores, and cannot start with a digit: "{name}"',
   'cmd.dimensionLabelTaken': 'This sketch already has a dimension named "{name}"',

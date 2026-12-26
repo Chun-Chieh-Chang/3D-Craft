@@ -211,6 +211,8 @@ export function AssemblyViewport() {
     return m;
   }, [asm.builds]);
 
+  // where a motion study shows the components (the frame of its timeline, or a drag in it): the same map while that stays, so its progress draws nothing
+  const motionPoses = store.assembly?.motionPoses() ?? null;
   useEffect(() => {
     const v = store.viewer;
     if (!v) return;
@@ -231,7 +233,7 @@ export function AssemblyViewport() {
       fitted.current = { store: store.assembly, request: asm.fitRequest };
     }
     v.setGuides(store.assembly?.explodeGuides() ?? []);
-  }, [asm.doc, asm.files, asm.folder, asm.fitRequest, asm.solution, asm.drag, asm.pattern, asm.explodeT, asm.explodeLines, parts, colorByPart]);
+  }, [asm.doc, asm.files, asm.folder, asm.fitRequest, asm.solution, asm.drag, motionPoses, asm.pattern, asm.explodeT, asm.explodeLines, parts, colorByPart]);
 
   // What is shown as chosen: the mate being defined, else the mate or component selected in the tree, or the datums picked there.
   const selectedMate = asm.selected ? asm.doc.mates.find((m) => m.id === asm.selected) : undefined;
@@ -250,15 +252,15 @@ export function AssemblyViewport() {
     // the part being edited in place is marked in the view, so that it is said which one is being worked on (ADR 0274 §4.1)
     const editing = editingPart ? [editingPart.componentId] : [];
     v.setSelectedComponents(pair ? [pair.aTop, pair.bTop] : close ? [close.aTop, close.bTop] : !asm.mate ? [...new Set([...asm.selectedComponents, ...editing])] : []);
-  }, [asm.mate, asm.selected, asm.selectedComponents, asm.picks, asm.doc, asm.solution, asm.drag, asm.builds, asm.insert, asm.move, asm.pattern, asm.explode, asm.formSub, measure, interference, clearance, locked, editingPart]);
+  }, [asm.mate, asm.selected, asm.selectedComponents, asm.picks, asm.doc, asm.solution, asm.drag, motionPoses, asm.builds, asm.insert, asm.move, asm.pattern, asm.explode, asm.formSub, measure, interference, clearance, locked, editingPart]);
 
   // What a dragged component has run into (A3.6) is red; so are the two a motion study's last frame brings into contact (ADR 0301 §3.8)
   const motionRun = asm.motion?.run;
   useEffect(() => {
     const r = motionRun?.status === 'done' ? motionRun.result : null;
     const stop = r?.stop;
-    const contact = r && stop?.reason === 'contact' && motionRun!.frame === r.frames.length - 1 ? [r.bodies[stop.a] ?? stop.a, r.bodies[stop.b] ?? stop.b] : [];
-    store.viewer?.setCollidedComponents(asm.drag?.blocked?.tops ?? contact);
+    const contact = r && stop?.reason === 'contact' && motionRun!.frame === r.frames.length - 1 ? store.assembly!.leavesOfUnits([stop.a, stop.b]) : [];
+    store.viewer?.setCollidedComponents(asm.drag?.blocked?.tops ?? [], asm.drag?.blocked ? [] : contact);
   }, [asm.drag, motionRun]);
 
   // 以座標軸移動 (ADR 0179): the triad on the component asked for (or the selected one while 移動零組件 is open), at its middle as it is now, also mid-drag
@@ -400,10 +402,24 @@ export function AssemblyViewport() {
       {mating && <MateFlyout />}
       {!bootMs && <div className="boot-overlay">{bootError ? t('boot.failed', { why: bootError }) : t('boot.loading')}</div>}
       <LoadProgress />
+      {asm.motion?.video && <FilmProgress done={asm.motion.video.done} total={asm.motion.video.total} />}
       <MeasurePanel />
       <InterferencePanel />
       <ClearancePanel />
       {hint && <div className="pick-hint">{hint}</div>}
     </main>
+  );
+}
+
+/** Over the graphics area while a motion study's film is made (ADR 0313): how far it is, and 「取消」. It takes the pointer, so nothing in the view is changed or lit meanwhile. */
+function FilmProgress({ done, total }: { done: number; total: number }) {
+  return (
+    <div data-film-progress={done} role="status" style={{ position: 'absolute', inset: 0, zIndex: 30, display: 'flex', alignItems: 'flex-end', justifyContent: 'center', paddingBottom: 24 }}>
+      <div style={{ background: 'var(--surface)', border: '1px solid var(--border)', borderRadius: 8, padding: '10px 14px', display: 'flex', gap: 12, alignItems: 'center' }}>
+        <span>{t('motion.filmProgress', { done, total })}</span>
+        <progress max={total} value={done} />
+        <button className="pm-button" data-action="cancelFilm" onClick={() => store.assembly?.setMotionFilm(null)}>{t('motion.filmCancel')}</button>
+      </div>
+    </div>
   );
 }

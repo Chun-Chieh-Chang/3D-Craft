@@ -7,6 +7,7 @@ import { isFilePath, joinPath, relativePath } from './paths';
 import { parseFit } from './tolerance';
 import { checkGeneralTolerance, cleanGeneralTolerance, type GeneralTolerance } from './generalTolerance';
 import type { Ref } from './schema';
+import { validModelWords, type ModelWords } from './drawingModelWords';
 import { ANNOTATION_FIELDS, checkAnnotation, DRAWING_TEXT_WIDTH, framesUsing, validDrawingTextWidth, type Annotation, type AnnotationPatch } from './drawingAnnotations';
 
 /**
@@ -15,7 +16,7 @@ import { ANNOTATION_FIELDS, checkAnnotation, DRAWING_TEXT_WIDTH, framesUsing, va
  * opened (exact hidden-line removal), so a drawing can never disagree with the model it shows.
  */
 
-export const DRAWING_SCHEMA_VERSION = 51;
+export const DRAWING_SCHEMA_VERSION = 53;
 
 export type SheetSize = 'A4' | 'A3' | 'A2' | 'A1' | 'A0';
 export const SHEET_SIZES: readonly SheetSize[] = ['A4', 'A3', 'A2', 'A1', 'A0'];
@@ -383,6 +384,32 @@ export function hatchStyleOf(view: DrawingView, views: readonly DrawingView[] = 
   return HATCH_STYLE_DEFAULT;
 }
 
+/** The hatching of one part of the assembly a section cuts (v53, ADR 0311), by the id of its leaf (`SectionHatchRegion.component`). What is absent stays automatic. */
+export interface HatchPart { component: string; spacing?: number; angle?: number }
+/** How a part is hatched when nothing is set for it: neighbours in the assembly's order turn 90 degrees, and every second pair is spaced wider (ADR 0207). The angle is kept within -180 to 180, as one that is typed. */
+export function autoHatchStyle(base: Readonly<HatchStyle>, order: number): HatchStyle {
+  const angle = base.angle + (order % 2) * 90;
+  return { angle: angle > 180 ? angle - 180 : angle, spacing: base.spacing * (1 + Math.floor(order / 2) * 0.25) };
+}
+/** The parts hatched in a way of their own in a view. A detail or a crop has those of the section it comes from, unless it says otherwise for a part; no other section has them. */
+export function hatchPartsOf(view: DrawingView, views: readonly DrawingView[] = []): Map<string, Readonly<Partial<HatchStyle>>> {
+  const out = new Map<string, Readonly<Partial<HatchStyle>>>();
+  let v: DrawingView | undefined = view;
+  for (let i = 0; v && i < 64; i++) {
+    for (const { component, ...own } of v.hatchParts ?? []) out.set(component, { ...own, ...out.get(component) });
+    if (v.kind !== 'detail' && v.kind !== 'crop') break;
+    const parent: Id = v.parent;
+    v = views.find(x => x.id === parent);
+  }
+  return out;
+}
+const hatchOk = (h: HatchStyle | null | undefined): boolean => !!h && Number.isFinite(h.spacing) && h.spacing >= 0.5 && h.spacing <= 20 && Number.isFinite(h.angle) && h.angle >= -180 && h.angle <= 180;
+export function checkHatchParts(value: unknown): asserts value is HatchPart[] {
+  const parts = value as HatchPart[];
+  if (!Array.isArray(parts) || !parts.every((p) => typeof p?.component === 'string' && p.component.trim() !== '') || new Set(parts.map((p) => p.component)).size !== parts.length) throw new CommandError(t('drawing.badHatchParts'));
+  if (!parts.every(({ component: _, ...own }) => Object.keys(own).length > 0 && hatchOk({ ...HATCH_STYLE_DEFAULT, ...own }))) throw new CommandError(t('drawing.badHatch'));
+}
+
 export interface FlatBendStyle { notes: boolean; table: boolean; at?: [number, number] }
 export interface ViewCaption { /** Whether the name is drawn under the view (ADR 0297). A model view and a projected view draw it only when this is `true`; the other kinds always do. */ show?: boolean; text?: string; /** Paper millimetres from the automatic label location. */ offset?: [number, number]; /** Height of its capitals (mm on the sheet, ISO 3098: 1.8 to 20). Absent: 5. */ height?: number }
 export function checkViewCaption(value: unknown): asserts value is ViewCaption {
@@ -395,6 +422,8 @@ interface ViewCommon {
   flatBends?: FlatBendStyle;
   /** Absent: 3 mm / 45 degrees, inherited by section details and crops. */
   hatch?: HatchStyle;
+  /** The parts of the assembly hatched in a way of their own in this section view (v53, ADR 0311). Absent: all follow `hatch`. */
+  hatchParts?: HatchPart[];
   id: Id;
   name: string;
   /** Where the middle of the view's box is on the sheet (mm, from the lower left corner). Absent: the view is laid out with the others. */
@@ -664,6 +693,11 @@ interface DimensionCommon {
   /** Written before and after what the dimension says (「最大」, 「2×」, 「(兩處)」), outside the parentheses of a reference dimension. */
   prefix?: string;
   suffix?: string;
+  /**
+   * Words of the part's features written after it (v52, ADR 0309): which callouts, not what they say, which is worked out from the part when the drawing is drawn
+   * (`withModelWords`). On a diameter, a radius or a diameter seen from the side.
+   */
+  modelWords?: ModelWords[];
   /** Written instead of all of it; `<DIM>` in it stands for what the dimension would have said (「約 <DIM>」). */
   text?: string;
   /** A linear or an angle dimension: how far (mm) its text was slid along the dimension line (along the arc, for an angle) from the middle (v8). */
@@ -1257,6 +1291,8 @@ export type DimensionPatch = {
   trailingZeros?: boolean | null;
   prefix?: string | null;
   suffix?: string | null;
+  /** The words of the part's features it carries (v52), replacing those it had; `null` or none takes them away. */
+  modelWords?: ModelWords[] | null;
   text?: string | null;
   /** `null` (or 0) puts the text back in the middle. */
   slide?: number | null;
@@ -1291,6 +1327,8 @@ export type ViewPatch = {
   caption?: ViewCaption | null;
   flatBends?: FlatBendStyle | null;
   hatch?: HatchStyle | null;
+  /** The whole list; `null` or an empty one puts every part back to the view's hatching. */
+  hatchParts?: HatchPart[] | null;
   name?: string;
   /** `null` puts the view back to its kind's default. */
   display?: ViewDisplay | null;
@@ -1367,7 +1405,11 @@ function checkView(v: DrawingView, views: readonly DrawingView[]): void {
   }
   if (v.hatch !== undefined) {
     if (!canHatch(v, views)) throw new CommandError(t('drawing.notForKind', { field: 'hatch', kind: v.kind ?? 'model' }));
-    if (!v.hatch || !Number.isFinite(v.hatch.spacing) || v.hatch.spacing < 0.5 || v.hatch.spacing > 20 || !Number.isFinite(v.hatch.angle) || v.hatch.angle < -180 || v.hatch.angle > 180) throw new CommandError(t('drawing.badHatch'));
+    if (!hatchOk(v.hatch)) throw new CommandError(t('drawing.badHatch'));
+  }
+  if (v.hatchParts !== undefined) {
+    if (!canHatch(v, views)) throw new CommandError(t('drawing.notForKind', { field: 'hatchParts', kind: v.kind ?? 'model' }));
+    checkHatchParts(v.hatchParts);
   }
   if (v.break) checkBreak(v.break);
   if (v.scale && !scaleOk(v.scale)) throw new CommandError(t('drawing.badScale', { scale: v.scale.join(':') }));
@@ -1592,6 +1634,10 @@ function checkDimension(d: Dimension, views: readonly DrawingView[]): void {
     if (d.chamferFormat !== undefined && d.chamferFormat !== 'c' && d.chamferFormat !== 'distanceAngle') throw new CommandError(t('drawing.dimBadKind', { kind: String(d.chamferFormat) }));
     if (d.count !== undefined && !(Number.isInteger(d.count) && d.count >= 2)) throw new CommandError(t('drawing.dimBadCount'));
   } else throw new CommandError(t('drawing.dimBadKind', { kind: String((d as { kind?: unknown }).kind) }));
+  if (d.modelWords !== undefined) {
+    if (d.kind !== 'diameter' && d.kind !== 'radius' && d.kind !== 'linear') throw new CommandError(t('drawing.notForKind', { field: 'modelWords', kind: d.kind }));
+    if (!validModelWords(d.modelWords)) throw new CommandError(t('drawing.badModelWords'));
+  }
   const calloutStyle = (d as DiameterDimension).calloutStyle;
   if (calloutStyle !== undefined && (d.kind !== 'diameter' || !['text', 'symbols'].includes(calloutStyle))) throw new CommandError(t('drawing.dimBadCalloutStyle'));
   const wrapWidth = (d as DiameterDimension).wrapWidth;
@@ -1791,7 +1837,7 @@ export function mutateDrawing(draft: Draft<DrawingDoc>, cmd: DrawingCommand): vo
       const { view: v } = pageOfView(draft, cmd.viewId);
       // a locked view (B2.1) keeps its place and its scale: moving or rescaling it is refused, however it is asked for
       if (v.locked && (cmd.patch.at !== undefined || cmd.patch.scale !== undefined || cmd.patch.slide !== undefined)) throw new CommandError(t('drawing.viewLocked'));
-      const { at, scale, slide, flip, aligned, centreMarks, display, locked, hiddenEdges, showTangentEdges, hatch, flatBends, caption, labelOffset, orientation, break: brk, ...rest } = cmd.patch;
+      const { at, scale, slide, flip, aligned, centreMarks, display, locked, hiddenEdges, showTangentEdges, hatch, hatchParts, flatBends, caption, labelOffset, orientation, break: brk, ...rest } = cmd.patch;
       const kind = v.kind ?? 'model';
       const belongs: Record<string, string[]> = { model: ['source', 'direction'], projected: ['side'], section: ['line', 'label'], detail: ['centre', 'radius', 'label'], sectionLocal: ['outline', 'depth', 'label'], crop: ['outline'], auxiliary: ['line', 'label'] };
       for (const k of Object.keys(rest)) if (k !== 'name' && !belongs[kind]!.includes(k)) throw new CommandError(t('drawing.notForKind', { field: k, kind }));
@@ -1844,6 +1890,8 @@ export function mutateDrawing(draft: Draft<DrawingDoc>, cmd: DrawingCommand): vo
       else if (orientation !== undefined) (next as ModelDrawingView | ProjectedDrawingView).orientation = orientation;
       if (hatch === null) delete next.hatch;
       else if (hatch !== undefined) next.hatch = hatch;
+      if (hatchParts === null || (Array.isArray(hatchParts) && hatchParts.length === 0)) delete next.hatchParts;
+      else if (hatchParts !== undefined) next.hatchParts = hatchParts;
       if (brk === null) delete next.break;
       else if (brk !== undefined) next.break = brk;
       if (flip === null || flip === false) delete next.flip;
@@ -1897,7 +1945,7 @@ export function mutateDrawing(draft: Draft<DrawingDoc>, cmd: DrawingCommand): vo
     case 'setDimension': {
       const d = pg.dimensions.find((x) => x.id === cmd.dimensionId);
       if (!d) throw new CommandError(t('drawing.noDimension', { id: cmd.dimensionId }));
-      const { reference, tolerance, count, callout, calloutStyle, wrapWidth, supplementary, precision, trailingZeros, prefix, suffix, text, slide, textOffset, leader, style, kind, size, chamferAngle, chamferFormat, insideAt, ...rest } = cmd.patch;
+      const { reference, tolerance, count, callout, calloutStyle, wrapWidth, supplementary, precision, trailingZeros, prefix, suffix, modelWords, text, slide, textOffset, leader, style, kind, size, chamferAngle, chamferFormat, insideAt, ...rest } = cmd.patch;
       if (kind !== undefined) {
         if (d.kind !== 'diameter' && d.kind !== 'radius') throw new CommandError(t('drawing.notForKind', { field: 'kind', kind: d.kind }));
         if (kind !== 'diameter' && kind !== 'radius') throw new CommandError(t('drawing.notForKind', { field: 'kind', kind }));
@@ -1958,6 +2006,10 @@ export function mutateDrawing(draft: Draft<DrawingDoc>, cmd: DrawingCommand): vo
         if (v === null || v === '') delete loose[k];
         else if (v !== undefined) loose[k] = v;
       }
+      // pointed at something else, it no longer carries the words of what it was on
+      if (modelWords === undefined && (rest.ref !== undefined || rest.a !== undefined || rest.b !== undefined)) delete next.modelWords;
+      if (modelWords === null || (Array.isArray(modelWords) && modelWords.length === 0)) delete next.modelWords;
+      else if (modelWords !== undefined) next.modelWords = JSON.parse(JSON.stringify(modelWords)) as ModelWords[];
       if (trailingZeros === null) delete next.trailingZeros;
       else if (trailingZeros !== undefined) {
         if (typeof trailingZeros !== 'boolean') throw new CommandError(t('drawing.badDimStyle'));
@@ -2102,6 +2154,8 @@ export function mutateDrawing(draft: Draft<DrawingDoc>, cmd: DrawingCommand): vo
           delete next[k];
         } else next[k] = JSON.parse(JSON.stringify(v));
       }
+      // a note given its own text is the user's from then on: it no longer follows the part (ADR 0309)
+      if (a.kind === 'note' && cmd.patch.text !== undefined && cmd.patch.modelText === undefined) delete next.modelText;
       // a frame without Ø or without Ⓜ simply has no such field
       if (next.diameter === false) delete next.diameter;
       const others = list.filter((x) => x.id !== a.id);

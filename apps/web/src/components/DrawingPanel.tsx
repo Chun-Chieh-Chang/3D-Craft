@@ -1,7 +1,7 @@
 import { t, type Locale } from '@3db/i18n';
 import { CadDrawingPanel } from './CadDrawingEditor';
 import { dwgAvailable } from '../dwg';
-import { BREAK_GAP, DRAWING_STANDARDS, INDUSTRIAL_TITLE_FIELDS, SHEET_SIZES, SHEET_TEMPLATES, STANDARD_TITLE_FIELDS, TITLE_STYLE_DEFAULT, VIEW_CORNERS, VIEW_DISPLAYS, VIEW_NAMES, allViews, baseName, canHatch, hatchStyleOf, displayOf, isCorner, isDerived, isShaded, baseDimStyle, page, resolveDimStyle, sheetTemplateOf, standardOf, type DrawingStandard, type DrawingView, type Scale, type SheetSize, type SheetTemplate, type TitleField, type ViewCorner, type ViewDisplay, type ViewName, type ViewSide } from '@3db/model';
+import { BREAK_GAP, DRAWING_STANDARDS, INDUSTRIAL_TITLE_FIELDS, SHEET_SIZES, SHEET_TEMPLATES, STANDARD_TITLE_FIELDS, TITLE_STYLE_DEFAULT, VIEW_CORNERS, VIEW_DISPLAYS, VIEW_NAMES, allViews, baseName, autoHatchStyle, canHatch, hatchPartsOf, hatchStyleOf, displayOf, isCorner, isDerived, isShaded, baseDimStyle, page, resolveDimStyle, sheetTemplateOf, standardOf, type DrawingStandard, type DrawingView, type Scale, type SheetSize, type SheetTemplate, type TitleField, type ViewCorner, type ViewDisplay, type ViewName, type ViewSide } from '@3db/model';
 import { STANDARD_SCALES, viewCaptionTemplate, arrangementBase, lineAcrossBox, scaleText, type ViewLines } from '@3db/drawing';
 import { ACTIONS, openDrawingPart, shortcutOf } from '../actions';
 import { DimStyleFields } from './DimStyleFields';
@@ -68,6 +68,37 @@ function HatchNumberInput({ value, field, onCommit }: { value: number; field: st
     if (ok) store.dismissNotice();
   };
   return <input data-field={field} inputMode="decimal" value={text} aria-invalid={invalid} onChange={e => setText(e.target.value)} onBlur={commit} onKeyDown={e => { e.stopPropagation(); if (e.key === 'Enter') { e.preventDefault(); commit(); } }} />;
+}
+
+/** The hatching of one part of the assembly a section cuts, in this section view alone (ADR 0311). */
+function PartHatch({ view }: { view: DrawingView }) {
+  const d = store.drawingStore!;
+  const [chosen, setChosen] = useState('');
+  const parts = d.cutParts(view.id);
+  if (parts.length < 2) return null;
+  const part = parts.find((p) => p.id === chosen) ?? parts[0]!;
+  const views = allViews(d.getState().doc);
+  const set = hatchPartsOf(view, views);
+  const style = { ...autoHatchStyle(hatchStyleOf(view, views), part.order), ...set.get(part.id) };
+  const own = view.hatchParts?.find((p) => p.component === part.id);
+  const others = (view.hatchParts ?? []).filter((p) => p.component !== part.id);
+  return (
+    <div title={t('drawingUi.hatchPartTip')} data-group="hatchPart">
+      <label className="pm-row">
+        <span>{t('drawingUi.hatchPart')}</span>
+        <select data-field="hatchPart" value={part.id} onChange={(e) => setChosen(e.target.value)}>
+          {parts.map((p) => <option key={p.id} value={p.id}>{p.name}{set.has(p.id) ? ' *' : ''}</option>)}
+        </select>
+      </label>
+      {(['spacing', 'angle'] as const).map((field) => (
+        <label className="pm-row" key={field}>
+          <span>{t(field === 'spacing' ? 'drawingUi.hatchPartSpacing' : 'drawingUi.hatchPartAngle')}</span>
+          <HatchNumberInput key={`${view.id}|${part.id}`} field={field === 'spacing' ? 'hatchPartSpacing' : 'hatchPartAngle'} value={style[field]} onCommit={(value) => d.execute({ type: 'setView', viewId: view.id, patch: { hatchParts: [...others, { ...own, component: part.id, [field]: value }] } })} />
+        </label>
+      ))}
+      <div className="pm-row end"><button className="pm-button" data-action="resetHatchPart" disabled={!own} onClick={() => d.setView(view.id, { hatchParts: others })}>{t('drawingUi.hatchPartReset')}</button></div>
+    </div>
+  );
 }
 
 /** A view's lines drawn small, for a tile of the palette: the visible lines in a box that keeps their proportions. */
@@ -330,7 +361,7 @@ function DrawingTree({ onFormat, onPick }: { onFormat: () => void; onPick: () =>
         {!closed.has(v.id) && (kids.length > 0 || dims > 0 || annList.length > 0) && (
           <ul>
             {folder(v.id, 'dimension', curPage.dimensions.filter((x) => x.view === v.id).map((x) => ({ id: x.id, label: dimLabel(x.id) })), depth + 1)}
-            {folder(v.id, 'annotation', annList.map((a) => ({ id: a.id, label: annotationLabel(a) })), depth + 1)}
+            {folder(v.id, 'annotation', annList.map((a) => ({ id: a.id, label: annotationLabel(d.noteAsRead(a)) })), depth + 1)}
             {kids.map((k) => row(k, depth + 1))}
           </ul>
         )}
@@ -809,6 +840,7 @@ function ModelDrawingPanel() {
                     </label>
                   ))}
                   <div className="pm-row end"><button className="pm-button" data-action="resetHatch" disabled={!view.hatch} onClick={() => d.setView(view.id, { hatch: null })}>{t('drawingUi.hatchReset')}</button></div>
+                  <PartHatch key={view.id} view={view} />
                 </div>
               )}
               {(view.kind === 'section' || view.kind === 'detail') && (

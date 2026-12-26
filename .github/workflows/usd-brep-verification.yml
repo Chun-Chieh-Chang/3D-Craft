@@ -18,12 +18,12 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 40
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
         with:
           node-version: '26'
           cache: npm
-      - uses: actions/setup-python@v5
+      - uses: actions/setup-python@v7
         with:
           python-version: '3.12'
       - run: npm ci
@@ -31,7 +31,7 @@ jobs:
         run: python -m pip install --upgrade pip && python -m pip install "usd-brep==${{ env.USD_BREP_WHEEL }}"
       - name: Cache occt_to_usd bundle
         id: cache-usd-brep
-        uses: actions/cache@v4
+        uses: actions/cache@v6
         with:
           path: |
             ${{ runner.temp }}/usd-brep-bundle
@@ -68,7 +68,7 @@ jobs:
           OCCT_TO_USD: ${{ runner.temp }}/usd-brep-bundle/linux-x86_64/release/occt_to_usd
           USD_BREP_PYTHON: ${{ env.pythonLocation }}/bin/python
           OMNISOLID_PLUGIN_PATH: ${{ runner.temp }}/usd-brep-bundle/schema/omniSolid/resources
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         if: always()
         with:
           name: usd-brep-reports-linux
@@ -80,12 +80,12 @@ jobs:
     runs-on: windows-2022
     timeout-minutes: 45
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
         with:
           node-version: '26'
           cache: npm
-      - uses: actions/setup-python@v5
+      - uses: actions/setup-python@v7
         with:
           python-version: '3.12'
       - run: npm ci
@@ -96,7 +96,7 @@ jobs:
           python -m pip install "usd-brep==${{ env.USD_BREP_WHEEL }}"
       - name: Cache occt_to_usd.exe bundle
         id: cache-usd-brep-win
-        uses: actions/cache@v4
+        uses: actions/cache@v6
         with:
           path: |
             ${{ runner.temp }}\usd-brep-bundle
@@ -140,7 +140,7 @@ jobs:
           OCCT_TO_USD: ${{ runner.temp }}\usd-brep-bundle\windows-x86_64\release\occt_to_usd.exe
           USD_BREP_PYTHON: ${{ env.pythonLocation }}\python.exe
           OMNISOLID_PLUGIN_PATH: ${{ runner.temp }}\usd-brep-bundle\schema\omniSolid\resources
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         if: always()
         with:
           name: usd-brep-reports-windows

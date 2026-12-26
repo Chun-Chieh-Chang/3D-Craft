@@ -22,6 +22,8 @@ const CURVE_OR_AXIS: RefKind[] = ['line', 'circle', 'arc', 'axis'];
 /** Points, or circles/arcs measured from their centers (as SolidWorks does). */
 const ANCHOR: RefKind[] = ['point', 'origin', 'circle', 'arc'];
 const ANY: RefKind[] = ['point', 'origin', 'line', 'circle', 'arc', 'axis'];
+/** Measured on their own, with no second reference: a line's length, how far an offset lies from its spline (ADR 0315). */
+const ALONE: RefKind[] = ['line', 'offsetCurve'];
 
 const REF_FIELDS = ['a', 'b', 'point', 'line', 'curve', 'axis', 'circle', 'entity'] as const;
 type RefField = (typeof REF_FIELDS)[number];
@@ -40,6 +42,7 @@ const RULES: { [T in SketchConstraint['type']]: Partial<Record<RefField, RefKind
   tangentExternal:{a:RADIAL,b:RADIAL},
   tangentInternal:{a:RADIAL,b:RADIAL},
   endpointTangent:{a:['line','arc','spline'],b:['line','arc','spline']},
+  endpointCurvature:{a:['line','arc','spline'],b:['line','arc','spline']},
   concentric: { a: RADIAL, b: RADIAL },
   coradial: { a: RADIAL, b: RADIAL },
   intersection: { point: POINT, a: CURVE_OR_AXIS, b: CURVE_OR_AXIS },
@@ -57,7 +60,7 @@ const RULES: { [T in SketchConstraint['type']]: Partial<Record<RefField, RefKind
   symmetric: { a: POINT, b: POINT, axis: LINE_OR_AXIS },
   fix: { point: ['point'] },
   block: { entity: CURVE },
-  distance: { a: ANY, b: ANY },
+  distance: { a: [...ANY, 'offsetCurve'], b: ANY },
   distanceX: { a: ANCHOR, b: ANCHOR },
   distanceY: { a: ANCHOR, b: ANCHOR },
   radius: { circle: RADIAL },
@@ -97,6 +100,8 @@ export function entityPoints(e: SketchEntity): Id[] {
       return [e.center, e.major];
     case 'spline':
       return e.points;
+    case 'offsetCurve':
+      return e.end === undefined ? [e.start] : [e.start, e.end];
     case 'text':
       return [e.at];
   }
@@ -147,6 +152,10 @@ export function sketchError(sketch: Pick<SketchFeature, 'entities' | 'constraint
       if (e.nurbs !== undefined && !nurbsValid(e.nurbs, e.points.length, e.bezier, e.closed)) return t('sketch.nurbsInvalid', { id: e.id });
       if (e.points.length < 2) return t('rules.splinePointsMin', { id: e.id });
       if (e.closed && e.points.length < 3) return t('rules.splineClosedMin', { id: e.id });
+    }
+    if (e.type === 'offsetCurve') {
+      const source = byId.get(e.source);
+      if (source?.type !== 'spline' || (e.side !== 1 && e.side !== -1) || (e.end === undefined) !== !!source.closed || pts.some((p) => source.points.includes(p))) return t('rules.offsetSource', { id: e.id });
     }
     if (e.type === 'text') {
       if (!e.text || typeof e.text !== 'string' || e.text.trim().length === 0) return t('rules.textEmpty', { id: e.id });
@@ -200,7 +209,13 @@ export function sketchError(sketch: Pick<SketchFeature, 'entities' | 'constraint
     const straight = (k: RefKind | undefined) => k === 'line' || k === 'axis';
     if (c.type === 'tangent' && straight(ks[0]) && straight(ks[1])) return t('rules.tangentNeedsCurve');
     if(c.type==='tangent'&&(ks[0]==='ellipse'||ks[1]==='ellipse')&&!(ks.includes('line')||ks.includes('axis')))return t('sketch.ellipseTangentLine');
-    if(c.type==='endpointTangent'&&[c.a,c.b].some(id=>{const e=byId.get(id);return e?.type==='spline'&&!e.bezier;}))return t('sketch.bezierRequired');
+    if((c.type==='endpointTangent'||c.type==='endpointCurvature')&&[c.a,c.b].some(id=>{const e=byId.get(id);return e?.type==='spline'&&!e.bezier&&!e.nurbs;}))return t('sketch.bezierRequired');
+    if (c.type === 'endpointCurvature') {
+      if (!['start', 'end'].includes(c.aEnd) || !['start', 'end'].includes(c.bEnd)) return t('sketch.endpointInvalid');
+      // a spline of two poles or of straight pieces has no curvature to match; and one of the two has to be a spline
+      const splines = [c.a, c.b].flatMap((id) => { const e = byId.get(id); return e?.type === 'spline' ? [e] : []; });
+      if (splines.length === 0 || splines.some((e) => e.points.length < 3 || (e.nurbs?.degree ?? 2) < 2)) return t('sketch.curvatureNeedsPoles');
+    }
     if(c.type==='endpointTangent'&&(!['start','end'].includes(c.aEnd)||!['start','end'].includes(c.bEnd)||typeof c.opposed!=='boolean'))return t('sketch.endpointInvalid');
     if(c.type==='symmetricEntity'||c.type==='symmetricEntityPoint'){
       if(ks[0]!==ks[1]||(c.reverse!==undefined&&typeof c.reverse!=='boolean'))return t('sketch.symmetryKinds');
@@ -210,7 +225,7 @@ export function sketchError(sketch: Pick<SketchFeature, 'entities' | 'constraint
       if(c.type==='symmetricEntityPoint'&&[...entityPoints(a),...entityPoints(b)].includes(c.point))return t('sketch.symmetryShared');
     }
     if (c.type === 'equal' && (ks[0] === 'line') !== (ks[1] === 'line')) return t('rules.equalKinds');
-    if (c.type === 'distance' && c.b === undefined && ks[0] !== 'line') return t('rules.distanceLine');
+    if (c.type === 'distance' && (c.b === undefined ? !ALONE.includes(ks[0]!) : ks[0] === 'offsetCurve')) return t('rules.distanceLine');
     // the nearest or the farthest points (ADR 0183) are between a circle or an arc and a point, a line, or another circle or arc
     if (c.type === 'distance' && c.condition !== undefined) {
       const radial = (k: RefKind | undefined) => k === 'circle' || k === 'arc';
@@ -299,7 +314,7 @@ function validateSketchPatterns(
     const seedSet = new Set<Id>();
     for (const sid of g.seeds) {
       const e = typeof sid === 'string' ? entityById.get(sid) : undefined;
-      if (!e || seedSet.has(sid) || e.type === 'ellipse' || e.type === 'text') return t('sketch.patternGroupInvalid', { reason: 'seeds' });
+      if (!e || seedSet.has(sid) || e.type === 'ellipse' || e.type === 'offsetCurve' || e.type === 'text') return t('sketch.patternGroupInvalid', { reason: 'seeds' });
       seedSet.add(sid);
     }
     const specErr = validPatternSpec(g.spec);
@@ -399,7 +414,7 @@ export function removalSet(sketch: SketchFeature, ids: Iterable<Id>): Set<Id> {
       }
     };
     for (const e of sketch.entities) {
-      if (!removed.has(e.id) && entityPoints(e).some((p) => removed.has(p))) add(e.id);
+      if (!removed.has(e.id) && (entityPoints(e).some((p) => removed.has(p)) || (e.type === 'offsetCurve' && removed.has(e.source)))) add(e.id);
     }
     const usedByKept = new Set(sketch.entities.filter((e) => !removed.has(e.id)).flatMap(entityPoints));
     for (const e of sketch.entities) {

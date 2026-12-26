@@ -1,6 +1,6 @@
 import type { Remote } from 'comlink';
 import { readDocumentFile } from '@3db/io';
-import type { PartDoc } from '@3db/model';
+import type { FeatureCallout, PartDoc } from '@3db/model';
 import { fileIn } from '../files';
 import type { KernelApi } from '../worker/protocol';
 import { buildAssemblySource, type AssemblyData } from './assemblySource';
@@ -16,6 +16,8 @@ export interface PartInfo {
    * each as the tree names it. Absent for a file that is not a part (a STEP file).
    */
   values?: Record<string, { name: string; label?: string }>;
+  /** What a drawing says in words of its features (ADR 0309). */
+  callouts?: readonly FeatureCallout[];
 }
 
 function dimensionValues(doc: PartDoc): NonNullable<PartInfo['values']> {
@@ -68,7 +70,7 @@ export async function buildSource(api: Remote<KernelApi>, project: FileSystemDir
         /* the worker built it; only the names of its values are missing */
       }
     }
-    return { status: 'ok', key, stamps, info: { properties: build.properties, referenceOnly: build.referenceOnly, empty: !build.mesh, ...(values ? { values } : {}) } };
+    return { status: 'ok', key, stamps, info: { properties: build.properties, referenceOnly: build.referenceOnly, empty: !build.mesh, ...(build.callouts ? { callouts: build.callouts } : {}), ...(values ? { values } : {}) } };
   } catch (e) {
     if (e instanceof DOMException && (e.name === 'NotFoundError' || e.name === 'TypeMismatchError')) return { status: 'missing', message: messages.missing(path) };
     return { status: 'error', message: e instanceof Error ? e.message : String(e) };

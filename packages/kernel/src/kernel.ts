@@ -272,6 +272,11 @@ const LAW_STRETCH_SAMPLES = 64;
 /** How long the exact rolling ball may take for one round (one contour of a fillet) before the round keeps OCCT's surface (C2). */
 const EXACT_ROUND_MS = 20_000;
 const FILLET_TOLERANCE_RATIO = 0.25;
+/**
+ * Same tolerance gate for chamfers (ADR 0214 §7): 1,219 chamfers across the test corpus stayed at max ratio 6.25e-4 (max tolerance 1e-4 mm),
+ * while coincident-edge chamfers explode to 18+ mm (ratio 23–90) and leave open mesh edges.
+ */
+const CHAMFER_TOLERANCE_RATIO = 0.25;
 
 /**
  * How loose a fillet made on a body cut at its joints (ADR 0265) may be before the uncut body's fillet is made too and the tighter one kept. OCCT's
@@ -668,8 +673,9 @@ export class Kernel {
           const curve = this.catmullRom(arena, pts, seg.closed, at);
           edge = arena.own(arena.own(new oc.BRepBuilderAPI_MakeEdge(curve)).Edge());
         }
-        // a hole's pieces come already reversed by the sketch, a B-spline's poles with them: its edge runs the right way as made
-        if (hole && !seg.nurbs) edge = arena.own(oc.TopoDS.Edge(arena.own(edge.Reversed())));
+        // a hole runs clockwise. The sketch hands its pieces over that way round already, points and poles with them; a whole curve given the other way is turned here
+        // (turned whatever its way, a spline hole of a sketch was added, not cut: ADR 0315)
+        if (hole && loop.length === 1 && pts.reduce((a, p, i) => { const q = pts[(i + 1) % pts.length]!; return a + p[0] * q[1] - q[0] * p[1]; }, 0) > 0) edge = arena.own(oc.TopoDS.Edge(arena.own(edge.Reversed())));
       } else {
         const [p, q] = seg.ccw ? [seg.from, seg.to] : [seg.to, seg.from];
         edge = arena.own(arena.own(new oc.BRepBuilderAPI_MakeEdge(circ(seg.c, seg.r), this.pnt(arena, at(p)), this.pnt(arena, at(q)))).Edge());
@@ -3225,6 +3231,48 @@ export class Kernel {
    * not exactly two faces (a seam, an edge of an open shell) is not smooth in this sense, the caller treats those by themselves.
    */
   /**
+   * The corner the two faces of an edge make at its middle (ADR 0312): the point, and for each face the unit vector into it, square to the edge and tangent
+   * to its surface there. Null for a seam, a free edge, or one whose faces continue smoothly into each other.
+   */
+  edgeCorner(target: ShapeId, edgeIndex: number): { at: Vec3; faces: [number, number]; into: [Vec3, Vec3] } | null {
+    const oc = this.oc;
+    const arena = new Arena();
+    const shape = this.get(target);
+    const info = this.topology(target).edges[edgeIndex];
+    if (!info) throw new KernelError(t('kernel.edgeOutOfRange', { index: edgeIndex }));
+    const sides = [...new Set(info.faces)];
+    if (sides.length !== 2 || info.curve === 'degenerated' || this.smoothEdges(target, [edgeIndex])[0]) return null;
+    const faces = ShapeIndex.of(oc, shape, T.FACE, arena);
+    const edges = ShapeIndex.of(oc, shape, T.EDGE, arena);
+    try {
+      const curve = arena.own(new oc.BRepAdaptor_Curve(arena.own(oc.TopoDS.Edge(edges.keys[edgeIndex]!))));
+      const d = curve.EvalD1((curve.FirstParameter() + curve.LastParameter()) / 2);
+      const at = this.xyz(arena.own(d.Point)), along = this.xyz(arena.own(d.D1));
+      const into = sides.map((side): Vec3 | null => {
+        // the surface's own normal and the edge as the forward face has it: the face is then on the left of the edge
+        const f = arena.own(oc.TopoDS.Face(arena.own(faces.keys[side]!.Oriented(oc.TopAbs_Orientation.TopAbs_FORWARD))));
+        let sign = 0;
+        for (const ex = arena.own(new oc.TopExp_Explorer(f, T.EDGE as never, oc.TopAbs_ShapeEnum.TopAbs_SHAPE)); ex.More(); ex.Next()) {
+          const e = arena.own(ex.Current());
+          if (edges.indexOf(e) === edgeIndex) sign = e.Orientation() === oc.TopAbs_Orientation.TopAbs_REVERSED ? -1 : 1;
+        }
+        const uv = oc.GeomLib_Tool.Parameters(arena.own(oc.BRep_Tool.Surface(f)), this.pnt(arena, at), 1e-3);
+        if (!uv.returnValue || sign === 0) return null;
+        const d1 = arena.own(new oc.BRepAdaptor_Surface(f, true)).EvalD1(uv.U, uv.V);
+        arena.own(d1.Point);
+        const c = cross3(cross3(this.xyz(arena.own(d1.D1U)), this.xyz(arena.own(d1.D1V))), along);
+        const len = Math.hypot(...c);
+        return len < 1e-12 ? null : [(sign * c[0]) / len, (sign * c[1]) / len, (sign * c[2]) / len];
+      });
+      return into[0] && into[1] ? { at, faces: [sides[0]!, sides[1]!], into: [into[0], into[1]] } : null;
+    } finally {
+      faces.dispose();
+      edges.dispose();
+      arena.dispose();
+    }
+  }
+
+  /**
    * Whether a face is a straight wall along `d`, whatever kind of surface carries it (an extrusion surface, or the B-spline a STEP file made of one): its normal is square to `d` everywhere it
    * was asked. Asked at 9 × 9 places within the face's own parameter range (ADR 0243).
    */
@@ -3335,9 +3383,18 @@ export class Kernel {
 
   chamfer(target: ShapeId, specs: { edge: number; face: number }[], mode: 'distanceDistance' | 'angleDistance', d1: number, d2: number): OpResult {
     if (specs.length === 0) throw new KernelError(t('kernel.chamferNeedsEdge'));
+    if (!(Number.isFinite(d1) && d1 > 0)) throw new KernelError(t('kernel.opFailed', { label: t('feature.chamfer') }));
+    if (mode === 'distanceDistance') {
+      if (!(Number.isFinite(d2) && d2 > 0)) throw new KernelError(t('kernel.opFailed', { label: t('feature.chamfer') }));
+    } else {
+      if (!(Number.isFinite(d2) && d2 > 0 && d2 < Math.PI / 2)) throw new KernelError(t('kernel.opFailed', { label: t('feature.chamfer') }));
+    }
+    const smallest = mode === 'distanceDistance' ? Math.min(d1, d2) : Math.min(d1, d1 * Math.tan(d2));
+    if (!(Number.isFinite(smallest) && smallest > 0)) throw new KernelError(t('kernel.opFailed', { label: t('feature.chamfer') }));
     const oc = this.oc;
     const arena = new Arena();
     const shape = this.get(target);
+    const inTol = this.maxTolerance(shape);
     const faces = ShapeIndex.of(oc, shape, T.FACE, arena);
     const edges = ShapeIndex.of(oc, shape, T.EDGE, arena);
     const verts = ShapeIndex.of(oc, shape, T.VERTEX, arena);
@@ -3353,6 +3410,18 @@ export class Kernel {
         else mk.AddDA(d1, d2, edge, face);
       }
       const out = this.build(mk, t('feature.chamfer'), arena);
+      // Tolerance gate first (ADR 0214): coincident-edge chamfers can blow edge tolerance up to 18+ mm, leaving holes on the mesh.
+      // Compare against input tolerance too so a clean small chamfer on a body carrying an earlier valid fillet tolerance is not falsely blamed.
+      const tolerance = this.maxTolerance(out);
+      if (tolerance > CHAMFER_TOLERANCE_RATIO * smallest && tolerance > inTol * 1.01) {
+        out.delete();
+        throw new KernelError(t('feature.chamferTolerance', { tolerance: tolerance.toPrecision(3), distance: String(+smallest.toPrecision(6)) }));
+      }
+      // BRepCheck validity gate (ADR 0214 §7): catches broken chamfers whose tolerance stayed small (e.g. near-coincident walls or wavy thread edges).
+      if (!this.valid(out)) {
+        out.delete();
+        throw new KernelError(t('feature.chamferInvalid'));
+      }
       return { shape: this.put(out), faceOrigins: this.history(mk, { faces: faces.keys, edges: edges.keys, verts: verts.keys }, out, arena) };
     } finally {
       faces.dispose();

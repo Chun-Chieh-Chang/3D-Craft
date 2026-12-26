@@ -3,6 +3,8 @@ import { t } from '@3db/i18n';
 import { MOTION_DRIVER_TYPES, type MateRef } from '@3db/model';
 import { store, useStore } from '../state/store';
 import type { MotionDraft } from '../state/assembly';
+import { FILM_RATES, FILM_SECONDS, FILM_SIZES, filmSeconds } from '../motion/frames';
+import { exportMotionFilm } from '../motion/film';
 import { Icon } from './Icon';
 
 /** A driver value as the user reads it: mm, or degrees (the study works in radians for angles). */
@@ -43,7 +45,8 @@ export function MotionPanel() {
   const draft: MotionDraft = asm.motion!;
   const a = store.assembly!;
   const run = draft.run;
-  const running = run?.status === 'running';
+  const film = draft.video ?? null;
+  const running = run?.status === 'running' || !!film; // nothing of the study is changed while it runs, or while its film is made
   const degrees = a.motionInDegrees(draft.driver);
   const unit = degrees ? '°' : 'mm';
   const mates = asm.doc.mates.filter((m) => !m.suppressed && MOTION_DRIVER_TYPES.includes(m.type));
@@ -51,10 +54,7 @@ export function MotionPanel() {
   const refName = (r: MateRef | null) => (r ? `${r.ref.name}@${r.component === null ? t('motion.assemblyItself') : a.ownerLabel(r.component, r.path)}` : t('motion.notPicked'));
   const result = run?.status === 'done' ? run.result : null;
   const frame = result ? result.frames[run!.frame] : undefined;
-  const name = (id: string) => {
-    const c = asm.doc.components.find((x) => x.id === (result?.bodies[id] ?? id));
-    return c ? a.componentLabel(c.id) : id;
-  };
+  const name = (id: string) => result?.names[id] ?? id;
   const [title, setTitle] = useState(draft.name);
   useEffect(() => setTitle(draft.name), [draft.name]);
   return (
@@ -161,17 +161,17 @@ export function MotionPanel() {
       </div>
       <div className="pm-group">
         <div className="pm-row">
-          {running ? (
+          {run?.status === 'running' ? (
             <button className="pm-button" data-action="motionStop" onClick={() => a.cancelMotionRun()}>
               {t('motion.stop')}
             </button>
           ) : (
-            <button className="pm-button" data-action="motionRun" onClick={() => void a.runMotion()}>
+            <button className="pm-button" data-action="motionRun" disabled={running} onClick={() => void a.runMotion()}>
               {t('motion.run')}
             </button>
           )}
         </div>
-        {running && <p className="hint" data-motion-progress>{run!.value === null ? t('motion.starting') : t('motion.progress', { value: valueText(run!.value, degrees) })}</p>}
+        {run?.status === 'running' && <p className="hint" data-motion-progress>{run!.value === null ? t('motion.starting') : t('motion.progress', { value: valueText(run!.value, degrees) })}</p>}
         {(run?.status === 'failed' || run?.status === 'stale') && (
           <p className="error-text" data-motion-error>
             {run.error}
@@ -195,11 +195,11 @@ export function MotionPanel() {
         <div className="pm-group" data-motion-timeline>
           <h4>{t('motion.timeline')}</h4>
           <div className="pm-row">
-            <button className="pm-button" data-action={run!.playing ? 'motionPause' : 'motionPlay'} disabled={result.frames.length < 2} onClick={() => (run!.playing ? a.pauseMotion() : a.playMotion())}>
+            <button className="pm-button" data-action={run!.playing ? 'motionPause' : 'motionPlay'} disabled={!!film || result.frames.length < 2} onClick={() => (run!.playing ? a.pauseMotion() : a.playMotion())}>
               {run!.playing ? t('motion.pause') : t('motion.play')}
             </button>
             <label className="checkbox">
-              <input type="checkbox" data-field="motionPingPong" checked={draft.pingPong} onChange={(e) => a.setMotionPingPong(e.target.checked)} />
+              <input type="checkbox" data-field="motionPingPong" checked={draft.pingPong} disabled={!!film} onChange={(e) => a.setMotionPingPong(e.target.checked)} />
               <span>{t('motion.pingPong')}</span>
             </label>
           </div>
@@ -212,6 +212,7 @@ export function MotionPanel() {
               max={result.frames.length - 1}
               step={1}
               value={run!.frame}
+              disabled={!!film}
               onChange={(e) => a.setMotionFrame(Number(e.target.value))}
               style={{ flex: 1 }}
             />
@@ -221,9 +222,42 @@ export function MotionPanel() {
               {t('motion.frameAt', { i: run!.frame + 1, n: result.frames.length, value: valueText(frame.value, degrees) })}
             </p>
           )}
+          <FilmFields film={film} enabled={result.frames.length >= 2} />
         </div>
       )}
       <p className="hint">{t('motion.hint')}</p>
+    </div>
+  );
+}
+
+/** 「輸出影片」 (ADR 0313): the size, rate and length of the film; there and back when 「往返」 is ticked. */
+function FilmFields({ film, enabled }: { film: MotionDraft['video']; enabled: boolean }) {
+  const [size, setSize] = useState(0);
+  const [fps, setFps] = useState<number>(FILM_RATES[0]);
+  const [seconds, setSeconds] = useState('4');
+  const length = filmSeconds(seconds);
+  return (
+    <div data-motion-film>
+      <h4>{t('motion.film')}</h4>
+      <div className="pm-row">
+        <select data-field="filmSize" aria-label={t('motion.filmSize')} value={size} disabled={!!film} onChange={(e) => setSize(Number(e.target.value))}>
+          {FILM_SIZES.map((s, i) => <option key={s.height} value={i}>{s.width}×{s.height}</option>)}
+        </select>
+        <select data-field="filmRate" aria-label={t('motion.filmRate')} value={fps} disabled={!!film} onChange={(e) => setFps(Number(e.target.value))}>
+          {FILM_RATES.map((r) => <option key={r} value={r}>{t('motion.filmFps', { n: r })}</option>)}
+        </select>
+      </div>
+      <div className="pm-row">
+        <span>{t('motion.filmSeconds')}</span>
+        <input data-field="filmSeconds" aria-label={t('motion.filmSeconds')} aria-invalid={length === null} style={{ width: 60 }} value={seconds} disabled={!!film} onChange={(e) => setSeconds(e.target.value)} onKeyDown={(e) => e.stopPropagation()} />
+        <span className="suffix">{t('motion.filmSecond')}</span>
+      </div>
+      {length === null && <p className="error-text" data-film-error>{t('motion.filmSecondsRange', { least: FILM_SECONDS.least, most: FILM_SECONDS.most })}</p>}
+      <div className="pm-row">
+        <button className="pm-button" data-action="motionFilm" title={t('motion.filmTip')} disabled={!!film || !enabled || length === null} onClick={() => length !== null && void exportMotionFilm({ ...FILM_SIZES[size]!, fps, seconds: length })}>
+          {t('motion.filmExport')}
+        </button>
+      </div>
     </div>
   );
 }

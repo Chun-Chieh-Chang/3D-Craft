@@ -425,7 +425,7 @@ export function convertEdges(scope: ReferenceScope, refs: Ref[], mode: 'convert'
  * on, as references; what cannot be projected (a tilted circle, an ellipse, a spline, a text) is left for `convertEdges` to say why.
  */
 export function sketchEntityRefs(sketch: Pick<SketchFeature, 'id' | 'entities'>): Ref[] {
-  const used = new Set(sketch.entities.flatMap((e) => (e.type === 'line' ? [e.p1, e.p2] : e.type === 'circle' ? [e.center] : e.type === 'arc' ? [e.center, e.start, e.end] : e.type === 'ellipse' ? [e.center, e.major] : e.type === 'spline' ? e.points : e.type === 'text' ? [e.at] : [])));
+  const used = new Set(sketch.entities.flatMap((e) => (e.type === 'line' ? [e.p1, e.p2] : e.type === 'circle' ? [e.center] : e.type === 'arc' ? [e.center, e.start, e.end] : e.type === 'ellipse' ? [e.center, e.major] : e.type === 'spline' ? e.points : e.type === 'text' ? [e.at] : e.type === 'offsetCurve' ? [e.start, ...(e.end ? [e.end] : [])] : [])));
   const taken = sketch.entities.filter((e) => (e.type === 'point' ? !used.has(e.id) : e.type !== 'text'));
   return taken.map((e): Ref => ({ kind: 'sketch', name: `${sketch.id}:${e.id}` }));
 }

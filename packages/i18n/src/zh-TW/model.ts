@@ -155,6 +155,7 @@ export const model = {
   'cmd.sketchRefMustBeEdge': '圖元 {id} 參考的必須是模型的邊線（直線也可以參考基準）',
   'cmd.onlyExtrudeRevolveContours': '只有伸長與旋轉特徵可以選擇草圖的輪廓',
   'cmd.contoursEmpty': '至少要選一個輪廓',
+  'cmd.cellsInvalid': '選取的區域資料不完整：每個區域都要有邊界線條、在哪一側，以及區域內的一點',
   'cmd.dimensionStillUsed': '尺寸「{name}」正被運算式使用，不能改成從動尺寸',
   'cmd.dimensionLabelInvalid': '尺寸名稱只能用文字、數字與底線，且不能以數字開頭：「{name}」',
   'cmd.dimensionLabelTaken': '這個草圖已經有名稱是「{name}」的尺寸',

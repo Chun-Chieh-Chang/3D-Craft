@@ -32,6 +32,7 @@ export function documentRole(file) {
   if (file.startsWith('docs/archive/')) return '封存歷史';
   if (file.startsWith('docs/design/')) return '設計提案';
   if (/^docs\/[^/]+-plan\.md$/.test(file)) return '階段計畫快照';
+  if (/^docs\/v\d+\.\d+\.\d+-acceptance\.md$/.test(file)) return '驗證證據';
   if (/^apps\/[^/]+\/README\.md$/.test(file)) return '平台操作';
   if (file.startsWith('apps/web/src/icons/')) return '圖示授權';
   if (file.startsWith('tests/')) return '測試資料說明';
@@ -72,7 +73,7 @@ export function localLinkProblems(root, file, text, targets = null) {
     const dest = resolve(dirname(join(root, file)), decoded);
     const rel = relative(root, dest);
     if (isAbsolute(decoded) || rel === '..' || rel.startsWith(`..${sep}`) || !exactPath(root, dest)) return [`${file}:${line}: missing, outside-repository or wrong-case target ${target}`];
-    // A file that exists only because this machine built it is absent from a clean checkout: the three-platform CI would fail.
+    // A file that exists only because this machine built it is absent from a clean checkout: the CI would fail.
     if (targets) {
       const repositoryPath = slash(rel);
       if (repositoryPath && !targets.paths.has(repositoryPath) && !targets.directories.has(repositoryPath)) return [`${file}:${line}: target is ignored or generated, not a repository file ${target}`];

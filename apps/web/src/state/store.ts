@@ -79,9 +79,11 @@ import { DrawingStore, type DrawingSource, type DrawingState } from './drawing';
 import { buildSource } from './partSource';
 import { dxfText, flatPatternDxf, importDxf, surveyDxf, type DxfImport, type DxfSurvey } from '@3db/drawing';
 import { calibrateOutlineReference, candidateModelContours, closeContour, compareOutlineSets, confirmOutlineReference } from '@3db/regen/outline';
-import type { FlatReport, OutlineReference, OutlineSetComparison, Point2, SheetCheck } from '@3db/regen';
+import type { FlatReport, OutlineReference, OutlineSetComparison, Point2, SheetCheck, ValueCorner } from '@3db/regen';
+import type { ChamferFeature, FilletFeature } from '@3db/model';
 import { orderProblem, suppressionTargets, type SuppressAction } from '@3db/regen/dag';
-import { contourChoices, findProfiles, outlineContains, pickContourSelection, regionOutline, type ContourChoice, type RegionOutline } from '@3db/sketch/profiles';
+import { areasOf, pickArea, type AreaPick, type AreasOf } from '@3db/sketch/cells';
+import { outlineContains } from '@3db/sketch/profiles';
 import type { ModelItem } from '@3db/sketch/ops';
 import { loadOutlineReferenceFile, type OutlineReferenceFormat } from '../outlineAcceptance';
 import type { SolvedGeometry } from '@3db/sketch';
@@ -422,7 +424,7 @@ export interface UiState {
    * 「在畫布選取輪廓」 (C1.34, G10): the boss or cut whose sketch's closed regions are being picked in the graphics area, with
    * what can be picked — the regions as the list numbers them and their outlines for filling and hit-testing.
    */
-  contourPick: { featureId: Id; sketchId: Id; choices: ContourChoice[]; outlines: RegionOutline[] } | null;
+  contourPick: ({ featureId: Id; sketchId: Id } & AreaPick) | null;
   /** The region the cursor is over while picking (an index into `contourPick.outlines`), or null. */
   contourHover: number | null;
   /** The feasible motions the solver probed for the selected point (G13, P4), drawn as arrows by the point until the selection changes. */
@@ -899,6 +901,11 @@ class AppStore {
   /** The integrated mass properties of the open part (`null`) or of a part of the assembly (E1.2, ADR 0241): for the mass properties dialog, in seconds on spline faces. */
   exactMass(key: string | null): Promise<MassProps | null> {
     return this.api.exactMass(key);
+  }
+
+  /** Where the fillet or chamfer being edited can be dragged (ADR 0312). */
+  valueCorner(feature: FilletFeature | ChamferFeature, seq: number): Promise<ValueCorner | null> {
+    return this.api.valueCorner(feature, seq);
   }
 
   cavityVolume(endFaces: readonly string[]): Promise<number> {
@@ -3649,13 +3656,14 @@ class AppStore {
     }
   }
 
-  /** The contours (closed regions) of a sketch as they are now, for 「所選輪廓」 (C1.34); none when the sketch cannot make a profile. */
-  async sketchContours(sketchId: Id): Promise<ContourChoice[]> {
+  /** The areas of its sketch a boss or cut can use as they are now, for 「所選輪廓」 (C1.34, ADR 0316); null when the sketch has none. */
+  async areasFor(featureId: Id): Promise<AreaPick | null> {
     const doc = this.history.doc;
-    const sketch = findFeature(doc, sketchId);
-    if (sketch?.type !== 'sketch') return [];
+    const feature = findFeature(doc, featureId);
+    const sketch = feature && 'sketch' in feature && feature.sketch ? findFeature(doc, feature.sketch) : undefined;
+    if (sketch?.type !== 'sketch') return null;
     const solved = await this.api.solveSketch({ seq: -1, sketch: resolveSketch(sketch, doc) });
-    return solved.status === 'failed' ? [] : contourChoices(findProfiles(sketch, solved).regions);
+    return solved.status === 'failed' ? null : areasOf(sketch, solved.geometry, feature as AreasOf);
   }
 
   /**
@@ -3671,9 +3679,9 @@ class AppStore {
     if (sketch?.type !== 'sketch') return;
     const geometry = this.state.result?.sketchGeometry.get(sketch.id);
     if (!geometry) return void this.notify(t('contour.pickNone'), 'info');
-    const regions = findProfiles(sketch, { geometry }).regions;
-    if (regions.length < 2) return void this.notify(t('contour.pickNone'), 'info');
-    this.set({ contourPick: { featureId, sketchId: sketch.id, choices: contourChoices(regions), outlines: regions.map(regionOutline) }, contourHover: null });
+    const areas = areasOf(sketch, geometry, feature as AreasOf);
+    if (areas.choices.length < (areas.cells ? 1 : 2)) return void this.notify(t('contour.pickNone'), 'info');
+    this.set({ contourPick: { featureId, sketchId: sketch.id, ...areas }, contourHover: null });
   }
 
   stopContourPick(): void {
@@ -3708,9 +3716,13 @@ class AppStore {
     if (!pick) return;
     const i = this.contourAt(p);
     if (i === null) return;
-    const feature = findFeature(this.history.doc, pick.featureId);
-    const chosen = feature && 'contours' in feature ? feature.contours ?? null : null;
-    this.execute({ type: 'setContours', featureId: pick.featureId, contours: pickContourSelection(pick.choices, chosen, i, additive) });
+    this.chooseArea(pick.featureId, pick, i, additive);
+  }
+
+  /** Makes a boss or cut use one area of its sketch, or with `additive` adds it to the others or takes it away. */
+  chooseArea(featureId: Id, areas: AreaPick, i: number, additive: boolean): void {
+    const next = pickArea(areas, (findFeature(this.history.doc, featureId) ?? {}) as AreasOf, i, additive);
+    this.execute(next.cells ? { type: 'setCells', featureId, cells: next.cells } : { type: 'setContours', featureId, contours: next.contours ?? null });
   }
 
   editDimension(id: Id | null): void {

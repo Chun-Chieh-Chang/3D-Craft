@@ -10,7 +10,7 @@ export type SolvedGeometry =
   /** Counter-clockwise from angle a0 to a1 (radians). */
   | { type: 'arc'; c: P2; r: number; a0: number; a1: number; center: Id; start: Id; end: Id; construction: boolean }
   | { type: 'ellipse'; c: P2; major: P2; majorRadius: number; minorRadius: number; angle: number; center: Id; majorId: Id; construction: boolean }
-  | { type: 'spline'; points: P2[]; closed: boolean; bezier?:boolean; nurbs?: SplineNurbs; pointIds: Id[]; construction: boolean }
+  | { type: 'spline'; points: P2[]; closed: boolean; bezier?:boolean; nurbs?: SplineNurbs; pointIds: Id[]; construction: boolean; /** The spline this is the offset of (ADR 0315): `points` are then poles worked out from it, no points of the sketch, and `pointIds` its start and end (only its start when closed: the last pole is then the first). */ offsetOf?: Id }
   | { type: 'text'; at: P2; atId: Id; text: string; size: number; angle: number; align: 'left' | 'center' | 'right'; bold: boolean; italic: boolean; font?: string; construction: boolean };
 
 /** SolidWorks sketch status (C1.31): black = fully, blue = under, red = over. */

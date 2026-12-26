@@ -96,6 +96,7 @@ import {
   type TriadSteps,
 } from '@3db/assembly';
 import { contentKey, gatherSources } from './sources';
+import { nearestFrame } from '../motion/frames';
 import { ASSEMBLY_FILE_EXTENSION, assemblyFileName, assemblyName, componentName, PART_FILE_EXTENSION, readDocumentFile, sha256Hex, stepStructure, writeAssemblyFile, writePartFile } from '@3db/io';
 import type { DisassemblySnapshot } from '../disassembly/export';
 import { getLocale, t } from '@3db/i18n';
@@ -225,7 +226,10 @@ export interface MotionDraft {
   run: MotionRunView | null;
   /** Playback goes back and forth (往返) instead of stopping at the end. */
   pingPong: boolean;
+  /** 「輸出影片」 going on (ADR 0313): how many of its pictures are done. */
+  video?: MotionFilm | null;
 }
+export interface MotionFilm { job: number; done: number; total: number }
 
 /** A motion study's run as the PropertyManager shows it (ADR 0301 §3.6–§3.8). */
 export interface MotionRunView {
@@ -364,11 +368,11 @@ const round = (v: number) => Math.round(v * 1000) / 1000 + 0; // µm; "+ 0" turn
 /** The longest a motion study may run (ADR 0301 §3.7), after its worker has loaded. */
 export const MOTION_LIMIT_MS = 10 * 60 * 1000;
 
-/** A motion study run (ADR 0301 §3.6): the sweep with its collisions, and the units the check could not follow (copies of patterns and mirrors). */
+/** A motion study run (ADR 0301 §3.6): the sweep with its collisions, and the units the check could not follow (a copy whose pattern's axis is not found). */
 export interface MotionRun extends AssemblyMotionChecked {
   unchecked: string[];
-  /** For each unit checked (as the contact and clearances name them), the component of the assembly it moves with: what is marked in the view. */
-  bodies: Record<string, Id>;
+  /** What each unit (as the contact and clearances name them) is called: a component, or a copy with its pattern. */
+  names: Record<string, string>;
 }
 /** Two poses alike to within `tol` (mm, and quaternion components; the solver keeps w ≥ 0). */
 const samePose = (a: Pose, b: Pose, tol: number) => a.position.every((v, i) => Math.abs(v - b.position[i]!) <= tol) && a.rotation.every((v, i) => Math.abs(v - b.rotation[i]!) <= tol);
@@ -1005,7 +1009,9 @@ export class AssemblyStore {
     const doc = this.history.doc;
     const trees = this.trees();
     const unmirror = (key: string) => key.slice(0, -mirrorKey('').length);
-    const { components, unchecked } = motionComponentsOf(this.assembledLeaves(), (id) => this.poseOf(id), unmirror);
+    const leaves = this.assembledLeaves();
+    const base = leaves.filter((l) => !l.instanceOf);
+    const { components, unchecked } = motionComponentsOf(leaves, (id) => this.poseOf(id), unmirror, false, { patterns: this.shownDoc().patterns ?? [], lineOf: (axis) => this.lineOf(axis, base) });
     const names = Object.fromEntries(this.interferenceInput().names);
     const keys = [...new Set(components.flatMap((c) => c.parts.map((p) => p.part)))];
     const parts = await this.host.api.motionParts(keys);
@@ -1021,10 +1027,15 @@ export class AssemblyStore {
     try {
       const swept = await job.answer;
       if (this.history.doc !== doc) throw new Error(t('motion.stale'));
-      return { ...swept, unchecked, bodies: Object.fromEntries(components.map((c) => [c.id, c.body])) };
+      return { ...swept, unchecked, names };
     } finally {
       this.motionJob = null;
     }
+  }
+
+  /** The parts in the view (by leaf id) of the units a motion study names in a contact: a component's own, or one copy's (not its seed's). */
+  leavesOfUnits(units: readonly string[]): string[] {
+    return interferenceGroups(this.leaves()).filter((g) => units.includes(g.id)).flatMap((g) => g.leaves.map((l) => l.id));
   }
 
   /** Stops the motion study running: its worker is terminated; nothing else is. */
@@ -2001,6 +2012,12 @@ export class AssemblyStore {
     this.set({ motion: { ...m, run: { ...r, frame, playing: false } } });
   }
 
+  /** What 「輸出影片」 has done so far, and the frame it shows (ADR 0313); null ends it, or gives it up while it goes on. */
+  setMotionFilm(video: MotionFilm | null, frame?: number): void {
+    const m = this.state.motion;
+    if (m) this.set({ motion: { ...m, video, run: m.run && frame !== undefined ? { ...m.run, frame } : m.run } });
+  }
+
   setMotionPingPong(on: boolean): void {
     const m = this.state.motion;
     if (m) this.set({ motion: { ...m, pingPong: on } });
@@ -2031,11 +2048,8 @@ export class AssemblyStore {
     const frames = r.result.frames;
     const v0 = frames[0]!.value;
     const v1 = frames.at(-1)!.value;
-    const nearest = (target: number) => {
-      let best = 0;
-      for (let i = 1; i < frames.length; i++) if (Math.abs(frames[i]!.value - target) < Math.abs(frames[best]!.value - target)) best = i;
-      return best;
-    };
+    const values = frames.map((f) => f.value);
+    const nearest = (target: number) => nearestFrame(values, target);
     let at = r.frame >= frames.length - 1 ? 0 : (frames[r.frame]!.value - v0) / (v1 - v0);
     let dir = 1;
     const show = (frame: number, playing: boolean) => {

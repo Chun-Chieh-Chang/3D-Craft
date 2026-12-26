@@ -15,6 +15,7 @@ import {
   type PointPosition,
   type SketchConstraint,
   type SketchEdit,
+  type SplineNurbs,
   type SketchEntity,
   type SketchFeature,
   type SketchPatternSlot,
@@ -84,6 +85,7 @@ import {
   mergePoints,
   mirror,
   offset,
+  offsetSpline,
   patternEntities,
   patternProblem,
   patternTransforms,
@@ -92,6 +94,8 @@ import {
   relationCrossings,
   slot,
   split,
+  splineCuts,
+  splitsTwice,
   transformEntities,
   transformProblem,
   trialAutoDimensions,
@@ -1026,7 +1030,7 @@ export class SketchController {
   /** The selected lines, arcs and circles, and the curves joined to them end to end (a chain is offset as a whole). */
   private offsetTargets(): Id[] {
     const s = this.sketch();
-    const curves = s.entities.filter((e) => e.type === 'line' || e.type === 'arc' || e.type === 'circle');
+    const curves = s.entities.filter((e) => e.type === 'line' || e.type === 'arc' || e.type === 'circle' || e.type === 'spline' || e.type === 'offsetCurve');
     const ends = (e: SketchEntity): Id[] => (e.type === 'line' ? [e.p1, e.p2] : e.type === 'arc' ? [e.start, e.end] : []);
     const chosen = new Set(curves.filter((e) => this.selection.has(e.id)).map((e) => e.id));
     for (let grew = true; grew; ) {
@@ -2203,13 +2207,12 @@ export class SketchController {
    */
   private splitPoint(e: PointerInput, id: Id, geometry: Geometry): P2 | null {
     const g = geometry.get(id);
-    if (!isCurve(g)) return null;
+    if (!isCurve(g) && g?.type !== 'spline') return null;
     const projected = closestOn(g, e.p);
     const tolerance = PICK_PX * e.px;
     if (!projected || dist(projected, e.p) > tolerance) return null;
-    const crossings = hitsOf(geometry, id, g, false).sort((a, b) => dist(a.at, e.p) - dist(b.at, e.p));
-    const nearest = crossings[0];
-    return nearest && dist(nearest.at, e.p) <= tolerance ? nearest.at : projected;
+    const nearest = (g.type === 'spline' ? splineCuts(geometry, id, g) : hitsOf(geometry, id, g, false).map((h) => h.at)).sort((a, b) => dist(a, e.p) - dist(b, e.p))[0];
+    return nearest && dist(nearest, e.p) <= tolerance ? nearest : projected;
   }
 
   private operationPlan(e: PointerInput): { doc: PartDoc; target: Id; shapes: PreviewShape[] } | null {
@@ -2221,7 +2224,7 @@ export class SketchController {
       if (!at) return null;
       this.snapTarget = { kind: 'curve', id, p: at };
       const first = this.clicks[0]?.p;
-      if (geometry.get(id)?.type === 'circle' && !first) return null;
+      if (splitsTwice(geometry.get(id)) && !first) return null;
       const result = split(this.sketch(), geometry, this.allocator(), id, first ?? at, first ? at : undefined);
       return 'error' in result ? null : { doc: this.host.doc(), target: id, shapes: editPreviewShapes(result.edit, geometry) };
     }
@@ -2319,14 +2322,14 @@ export class SketchController {
         const id = this.picks[0];
         if (!id) {
           const hit = this.pickedCurve(e);
-          if (hit && isCurve(hit.g)) this.picks = [hit.id];
+          if (hit && (isCurve(hit.g) || hit.g.type === 'spline')) this.picks = [hit.id];
           else this.host.notify(t('sketch.splitNotCurve'), 'info');
           return;
         }
         const at = this.splitPoint(e, id, geometry);
         if (!at) return this.host.notify(t('sketch.splitPosition'), 'info');
         const first = this.clicks[0]?.p;
-        if (geometry.get(id)?.type === 'circle' && !first) {
+        if (splitsTwice(geometry.get(id)) && !first) {
           this.clicks.push({ kind: 'curve', id, p: at });
           return;
         }
@@ -3168,7 +3171,21 @@ function editPreviewShapes(edit: SketchEdit, geometry: Geometry): PreviewShape[]
     const r = radius ?? dist(c, s);
     return { kind: 'arc', c, r, a0: Math.atan2(s[1] - c[1], s[0] - c[0]), a1: Math.atan2(e[1] - c[1], e[0] - c[0]), role: 'add' };
   };
+  const spline = (points: readonly Id[], nurbs: SplineNurbs | undefined, role: 'add' | 'change') => {
+    const poles = points.map(at);
+    if (!poles.every((p): p is P2 => p !== null)) return;
+    const pts = controlSamples(poles, nurbs);
+    for (let i = 1; i < pts.length; i++) shapes.push({ kind: 'line', a: pts[i - 1]!, b: pts[i]!, role });
+  };
+  if (edit.reshapeSpline) spline(edit.reshapeSpline.points, 'nurbs' in edit.reshapeSpline ? edit.reshapeSpline.nurbs : undefined, 'change');
   for (const en of edit.add?.entities ?? []) {
+    if (en.type === 'spline' && (en.bezier || en.nurbs)) spline(en.points, en.nurbs, 'add');
+    if (en.type === 'offsetCurve') {
+      const source = geometry.get(en.source), start = at(en.start);
+      const o = source?.type === 'spline' && start ? offsetSpline(source, en.side * dist(source.points[0]!, start)) : null;
+      const pts = o && 'poles' in o ? controlSamples(o.poles, o.nurbs) : [];
+      for (let i = 1; i < pts.length; i++) shapes.push({ kind: 'line', a: pts[i - 1]!, b: pts[i]!, construction: en.construction, role: 'add' });
+    }
     if (en.type === 'line') {
       const a = at(en.p1), b = at(en.p2);
       if (a && b) shapes.push({ kind: 'line', a, b, construction: en.construction, role: 'add' });

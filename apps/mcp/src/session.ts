@@ -17,6 +17,8 @@ import { exportPartStep, readPartFile, writePartFile, writeStl, writeThreeMf, is
 import { heapOf, shouldRestartHeap, HEAP_GROWTH_LIMIT } from '../../web/src/worker/heap';
 import { isCommandType } from './commandTypes';
 import { assessSketchHygiene, type SketchHygieneReport } from './sketchHygiene';
+import { RebuildRunner, resolveRebuildWorkerUrl, type SerializedRebuildResult } from './rebuildRunner';
+import { buildSourceProvider, hasDerivedBody, loadDerivedSourcesTree, type SerializedDerivedSource } from './derivedSources';
 
 export { AgentError, messageOf };
 
@@ -28,8 +30,13 @@ export interface SessionOptions {
   locale?: Locale;
   /** How much the kernel heap may grow before the kernel is loaded again (ADR 0126); a parameter so that a test can reach it. */
   heapLimit?: number;
-  /** Default cooperative rebuild timeout in milliseconds for `apply()` (defaults to 45 s, below the 60 s MCP client timeout). */
+  /** Default rebuild timeout in milliseconds for `apply()` (defaults to 45 s, below the 60 s MCP client timeout). */
   timeoutMs?: number;
+  /**
+   * Run `apply()` rebuilds inside an isolated `worker_threads` Worker so single-feature OCCT WASM hangs can be terminated hard (ADR 0306).
+   * Defaults to true whenever `rebuildWorker.mjs` is present; passing `true` explicitly throws if `rebuildWorker.mjs` is missing.
+   */
+  isolateRebuild?: boolean;
 }
 
 export interface FeatureRow {
@@ -183,8 +190,13 @@ export class CadSession {
   private result!: RebuildResult;
   private readonly undoStack: PartDoc[] = [];
   readonly root: string;
-  private readonly heapLimit: number;
+  readonly heapLimit: number;
   readonly timeoutMs: number;
+  readonly locale: Locale;
+  readonly isolateOption: boolean | undefined;
+  private readonly disposers: (() => void)[] = [];
+  private readonly runner: RebuildRunner | null;
+  private workerShapes: ShapeId[] = [];
   /** The last rebuilds, newest last. */
   readonly events: RebuildEvent[] = [];
   private eventSeq = 0;
@@ -195,7 +207,29 @@ export class CadSession {
     this.root = resolve(options.root);
     this.heapLimit = options.heapLimit ?? HEAP_GROWTH_LIMIT;
     this.timeoutMs = options.timeoutMs ?? DEFAULT_REBUILD_TIMEOUT_MS;
-    setLocale(options.locale ?? 'zh-TW');
+    this.locale = options.locale ?? 'zh-TW';
+    this.isolateOption = options.isolateRebuild;
+    setLocale(this.locale);
+    const workerUrl = resolveRebuildWorkerUrl();
+    if (options.isolateRebuild === true && !workerUrl) {
+      throw new Error('isolateRebuild is enabled but rebuildWorker.mjs was not found; run npm -w @3db/mcp run build');
+    }
+    this.runner = options.isolateRebuild !== false && workerUrl ? new RebuildRunner(workerUrl, this.heapLimit) : null;
+  }
+
+  /** Registers a cleanup hook run when `dispose()` is called (used by `AssemblySession` to terminate its isolated worker). */
+  onDispose(fn: () => void): void {
+    this.disposers.push(fn);
+  }
+
+  /** True when `apply()` rebuilds run in an isolated `worker_threads` Worker (ADR 0306). */
+  get isolated(): boolean {
+    return this.runner !== null;
+  }
+
+  /** Number of times the isolated rebuild worker was terminated (hard timeout or crash) and replaced. */
+  get workerRestarts(): number {
+    return this.runner?.restarts ?? 0;
   }
 
   static async create(options: SessionOptions): Promise<CadSession> {
@@ -207,9 +241,71 @@ export class CadSession {
   }
 
   private async loadKernel(): Promise<void> {
+    this.workerShapes.length = 0;
     this.kernel = await Kernel.load();
     this.heapBase = heapOf(this.kernel.oc);
     this.regen = new Regenerator(this.kernel, this.solver, this.blobs);
+  }
+
+  private releaseShapes(shapes: ShapeId[]): void {
+    for (const s of shapes) {
+      try {
+        this.kernel.release(s);
+      } catch {
+        // already released or kernel replaced
+      }
+    }
+  }
+
+  private releaseWorkerShapes(): void {
+    if (this.workerShapes.length === 0) return;
+    const old = this.workerShapes;
+    this.workerShapes = [];
+    this.releaseShapes(old);
+  }
+
+  /** Rehydrates serialized BinTools shapes from the rebuild worker into `this.kernel`, returning the RebuildResult and newly allocated ShapeIds. */
+  private rehydrateWorkerResult(wire: SerializedRebuildResult): { result: RebuildResult; shapes: ShapeId[] } {
+    const shapes: ShapeId[] = [];
+    try {
+      const bodies: RebuildResult['bodies'] = wire.bodies.map(({ shapeBytes, ...rest }) => {
+        const shape = this.kernel.shapeFromBytes(shapeBytes);
+        shapes.push(shape);
+        return { ...rest, shape };
+      });
+      let body: RebuildResult['body'] = null;
+      if (wire.body) {
+        if ('sameAsBodyIndex' in wire.body) {
+          const { sameAsBodyIndex, ...rest } = wire.body;
+          body = { ...rest, shape: bodies[sameAsBodyIndex]!.shape };
+        } else {
+          const { shapeBytes, ...rest } = wire.body;
+          const shape = this.kernel.shapeFromBytes(shapeBytes);
+          shapes.push(shape);
+          body = { ...rest, shape };
+        }
+      }
+      return {
+        shapes,
+        result: {
+          features: wire.features,
+          body,
+          bodies,
+          sketches: wire.sketches,
+          frames: wire.frames,
+          axes: wire.axes,
+          points: wire.points,
+          systems: wire.systems,
+          sheet: wire.sheet,
+          cosmeticThreads: wire.cosmeticThreads,
+          meshes: wire.meshes,
+          totalMs: wire.totalMs,
+        },
+      };
+    } catch (e) {
+      this.releaseShapes(shapes);
+      throw e;
+    }
   }
 
   /** The kernel heap now (the only true measure, AGENTS.md §3.1), or null when it cannot be read. */
@@ -223,7 +319,19 @@ export class CadSession {
   }
 
   dispose(): void {
+    this.releaseWorkerShapes();
     this.regen.dispose();
+    void this.runner?.dispose();
+    for (const fn of this.disposers) fn();
+    this.disposers.length = 0;
+  }
+
+  private async loadSourcesFor(doc: PartDoc): Promise<{ tree: SerializedDerivedSource[]; docKey: string | undefined }> {
+    if (!hasDerivedBody(doc)) return { tree: [], docKey: undefined };
+    const docPath = this.path ?? join(this.root, '__unsaved__.3dbx');
+    const docKey = this.path ? await realpath(this.path).catch(() => resolve(this.path!)) : undefined;
+    const tree = await loadDerivedSourcesTree(doc, docPath, (p) => this.inside(p));
+    return { tree, docKey };
   }
 
   /** Builds `doc` and keeps the result. The heap of OCCT only grows (AGENTS.md §3.5): past the limit, a new kernel takes the work (ADR 0126). */
@@ -232,11 +340,21 @@ export class CadSession {
     measure?: ReadonlySet<string>,
     extra?: { timeoutMs?: number; onProgress?: (p: { progress: number; total: number; message: string }) => void },
   ): Promise<RebuildResult> {
+    const { tree, docKey } = await this.loadSourcesFor(doc);
     // past the limit, or once the module has trapped, even if that was taken as a refusal (ADR 0242)
     if (shouldRestartHeap(this.heapBytes(), this.heapBase, this.heapLimit) || this.kernel.trapsAbsorbed > 0) {
+      this.releaseWorkerShapes();
       this.regen.dispose();
       await this.loadKernel();
       this.restarts++;
+    } else {
+      this.releaseWorkerShapes();
+    }
+    if (tree.length > 0 || docKey) {
+      this.regen.dispose();
+      this.regen = new Regenerator(this.kernel, this.solver, this.blobs, buildSourceProvider(tree), docKey ? [docKey] : []);
+    } else {
+      this.regen.useSources(undefined);
     }
     await this.solver.fresh(); // the same numbers for the same document every time (see PlaneGcsSolver.fresh)
     try {
@@ -496,12 +614,42 @@ export class CadSession {
     const changed = new Set(next.features.filter((f) => old.get(f.id) !== JSON.stringify(f)).map((f) => f.id));
     const measure = new Set(next.features.filter((f) => !NO_VOLUME.has(f.type) && changed.has(f.id)).map((f) => f.id));
     const timeoutMs = options.timeoutMs ?? this.timeoutMs;
+    const prevResult = this.result;
     let r: RebuildResult;
+    let nextWorkerShapes: ShapeId[] | null = null;
+    let mainKernelRecycled = false;
     try {
-      r = await this.rebuild(next, measure, { timeoutMs, onProgress: options.onProgress });
+      if (this.runner) {
+        const { tree, docKey } = await this.loadSourcesFor(next);
+        const wire = await this.runner.rebuild(
+          {
+            doc: next,
+            blobs: [...this.blobs.entries()],
+            measure: [...measure],
+            timeoutMs,
+            locale: this.locale,
+            ...(tree.length > 0 ? { derivedSources: tree } : {}),
+            ...(docKey ? { docKey } : {}),
+          },
+          options.onProgress,
+        );
+        if (shouldRestartHeap(this.heapBytes(), this.heapBase, this.heapLimit) || this.kernel.trapsAbsorbed > 0) {
+          this.releaseWorkerShapes();
+          this.regen.dispose();
+          await this.loadKernel();
+          this.restarts++;
+          mainKernelRecycled = true;
+        }
+        const rehydrated = this.rehydrateWorkerResult(wire);
+        r = rehydrated.result;
+        nextWorkerShapes = rehydrated.shapes;
+        this.result = r;
+      } else {
+        r = await this.rebuild(next, measure, { timeoutMs, onProgress: options.onProgress });
+      }
     } catch (e) {
       if (e instanceof RebuildTimeoutError) {
-        await this.rebuild(before);
+        if (!this.runner || mainKernelRecycled) await this.rebuild(before);
         const afterBefore = this.summary();
         this.record('apply', false, afterBefore, dryRun);
         return {
@@ -516,7 +664,7 @@ export class CadSession {
         };
       }
       // a rebuild that throws is a fault of the program, not of the agent: the part goes back as it was, and the agent is told
-      await this.rebuild(before);
+      if (!this.runner || mainKernelRecycled) await this.rebuild(before);
       return { committed: false, dryRun, error: { message: `rebuild failed: ${messageOf(e)}` }, broken: [], after: this.summary(), volumeChange: 0 };
     }
     const broken = r.features.filter((f) => (f.status === 'error' || f.status === 'incomplete') && statusBefore.get(f.id) !== f.status).map((f) => this.row(next, f));
@@ -560,10 +708,21 @@ export class CadSession {
     }
     this.record('apply', keep, after, dryRun);
     if (keep) {
+      if (nextWorkerShapes !== null) {
+        this.releaseWorkerShapes();
+        this.regen.dispose();
+        this.workerShapes = nextWorkerShapes;
+      }
       this.undoStack.push(before);
       this.doc = next;
     } else {
-      await this.rebuild(before);
+      if (nextWorkerShapes !== null && !mainKernelRecycled) {
+        this.releaseShapes(nextWorkerShapes);
+        this.result = prevResult;
+      } else {
+        if (nextWorkerShapes !== null) this.releaseShapes(nextWorkerShapes);
+        await this.rebuild(before);
+      }
     }
     const hygieneMessage = hygieneFailures.length
       ? `${hygieneFailures.length} sketch(es) failed sketchHygiene (add real driving dimensions like distance/distanceX/distanceY/radius/diameter/angle and geometric relations instead of empty constraints or fix/block; use dry_run: true while drafting): ${hygieneFailures.map((h) => `${h.name} (${h.id}: ${h.issues.join(', ')}, dof=${h.dof}, dims=${h.dimensions}, fix=${h.fixed})`).join('; ')}`

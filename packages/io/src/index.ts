@@ -11,6 +11,7 @@ export * from './derivedAssembly';
 export * from './bomCsv';
 export * from './stl';
 export * from './meshExport';
+export * from './mp4';
 export * from './package';
 export * from './threeMf';
 export * from './liveBridge';

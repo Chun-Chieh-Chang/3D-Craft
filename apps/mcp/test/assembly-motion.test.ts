@@ -6,7 +6,7 @@ import { mkdtemp, mkdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { afterAll, beforeAll, expect, it } from 'vitest';
-import { readDocumentFile } from '@3db/io';
+import { readDocumentFile, writeAssemblyFile } from '@3db/io';
 import { AssemblyHistory, applyAssemblyCommand, createEmptyAssembly, createEmptyPart, DocHistory, isFilePath, joinPath, type AssemblyDoc, type Id, type Leaf, type Pose, type SourceTree } from '@3db/model';
 import { motionComponentsOf } from '@3db/assembly';
 import type { ShapeId } from '@3db/kernel';
@@ -313,6 +313,157 @@ it('refuses invalid motion inputs, missing faces and sub-assembly turn refs with
     }],
   };
   expect(subsetProblem(withSubPath)).toMatch(/sub-assemblies/);
+});
+
+it('reports a study the mates cannot follow as unsolvable, with where it stopped and why', async () => {
+  const own = await CadSession.create({ root, locale: 'en' });
+  const call = (name: string, args = {}) => callTool(own, name, args);
+  const held = (id: string, name: string) => ({ type: 'insertMate', mate: { id, name, type: 'distance', align: 'antiAligned', value: '10', suppressed: false,
+    a: { component: 'plate', ref: refOf(plateEls, TOP) }, b: { component: 'pin', ref: refOf(pinEls, FLANGE_UNDERSIDE) } } });
+  const setup = await call('assembly_apply_commands', { commands: [
+    { type: 'insertComponent', file: { id: 'f-plate', path: 'locating-plate.3dbx' },
+      component: { id: 'plate', file: 'f-plate', instance: 1, fixed: true, placement: pose([0, 0, 0]) } },
+    { type: 'insertComponent', file: { id: 'f-pin', path: 'diamond-pin.3dbx' },
+      component: { id: 'pin', file: 'f-pin', instance: 1, fixed: false, placement: pose([-30, 40, 12]) } },
+    { type: 'insertMate', mate: { id: 'shank', name: 'Shank', type: 'concentric', align: 'aligned', suppressed: false,
+      a: { component: 'plate', ref: refOf(plateEls, HOLE) }, b: { component: 'pin', ref: refOf(pinEls, SHANK) } } },
+    held('lift', 'Lift'),
+    held('hold', 'Hold'),
+    { type: 'insertMotion', motion: { id: 'm-held', name: 'Held', driver: { kind: 'mate', mate: 'lift' }, from: '10', to: '20', suppressed: false } },
+  ] });
+  expect(setup.isError, JSON.stringify(setup.content[0])).toBeFalsy();
+
+  const swept = await call('assembly_inspect', { motion: 'm-held' });
+  expect(swept.isError, JSON.stringify(swept.content[0])).toBeFalsy();
+  const motion = data(swept).motion;
+  expect(motion.stop.reason).toBe('unsolvable');
+  expect(motion.stop.message.length).toBeGreaterThan(0);
+  expect(motion.stop.value).toBeGreaterThanOrEqual(10);
+  expect(motion.stop.value).toBeLessThan(10.1);
+  expect(motion.end).toBe(motion.stop.value);
+  own.dispose();
+});
+
+it('reports a mechanism that jumps to another solution branch as branch, with where it stopped and no leaked shapes', async () => {
+  const own = await CadSession.create({ root, locale: 'en' });
+  try {
+    const call = (name: string, args = {}) => callTool(own, name, args);
+    // Isosceles slider-crank (R = L = 80 mm) built purely from MCP-legal mates (concentric cylinder+cylinder, coincident/distance plane+plane):
+    // Two Ø8 holes on locating-plate sit at (-40, *, 0) and (+40, *, 0), 80 mm apart along x.
+    // `wheel` pivots on base.holeLeft (-40, 0), driven by `turn` from -1° to -5° (moving wheel.holeRight along (-40 + 80 cos|θ|, 80 sin|θ|)).
+    // `rod` (length 80) connects wheel.holeRight to slider.holeLeft (-40, z), where `track` keeps slider on x = 0.
+    // Since (80 cos θ)^2 + (z - 80 sin|θ|)^2 = 80^2, every θ has two exact branches: z = 160 sin|θ| (moving) and z = 0 (folded).
+    // `limit` caps slider's z <= 4 mm: starting on the moving branch at |θ| = 1° (z ≈ 2.792 mm), past |θ*| = arcsin(4/160) ≈ 1.4325° only the
+    // folded branch z = 0 (4 mm away) holds, so the solver jumps to z = 0 and the sweep stops with reason 'branch' (converted to degrees).
+    type MateRef = AssemblyDoc['mates'][number]['a']['ref'];
+    const holes = (plateEls.elements as { ref: MateRef; geometry?: { kind?: string; radius?: number }; center?: number[] }[])
+      .filter((e) => e.geometry?.kind === 'cylinder' && Math.abs((e.geometry.radius ?? 0) - 4) < 0.1);
+    const holeLeft = holes.find((e) => (e.center?.[0] ?? 0) < -35);
+    const holeRight = holes.find((e) => (e.center?.[0] ?? 0) > 35);
+    expect(holeLeft).toBeDefined();
+    expect(holeRight).toBeDefined();
+
+    const th0 = (1 * Math.PI) / 180;
+    const z0 = 160 * Math.sin(th0); // ≈ 2.7924 mm
+    const rotY = (theta: number): [number, number, number, number] => [0, -Math.sin(theta / 2), 0, Math.cos(theta / 2)];
+    const placeBar = (px: number, py: number, pz: number, th: number): Pose => ({
+      position: [px + 40 * Math.cos(th), py, pz + 40 * Math.sin(th)],
+      rotation: rotY(th),
+    });
+
+    const planeTop: MateRef = { kind: 'datum', name: 'plane:top' };
+    const planeFront: MateRef = { kind: 'datum', name: 'plane:front' };
+    const planeRight: MateRef = { kind: 'datum', name: 'plane:right' };
+
+    let doc = createEmptyAssembly();
+    const addPart = (id: string, instance: number, fixed: boolean, placement: Pose) => {
+      doc = applyAssemblyCommand(doc, {
+        type: 'insertComponent',
+        ...(instance === 1 ? { file: { id: 'f-plate', path: 'locating-plate.3dbx' } } : {}),
+        component: { id, file: 'f-plate', instance, fixed, placement },
+      });
+    };
+    addPart('base', 1, true, pose([0, 0, 0]));
+    addPart('wheel', 2, false, placeBar(-40, 30, 0, th0));
+    addPart('rod', 3, false, placeBar(-40 + 80 * Math.cos(th0), 60, 80 * Math.sin(th0), Math.PI - th0));
+    addPart('slider', 4, false, pose([0, 90, z0]));
+
+    const addMate = (mate: AssemblyDoc['mates'][number]) => {
+      doc = applyAssemblyCommand(doc, { type: 'insertMate', mate });
+    };
+    // Stack the 4 plates 30 mm apart in Y so none ever touch
+    for (const [id, y] of [['wheel', '30'], ['rod', '60'], ['slider', '90']] as const) {
+      addMate({
+        id: `y-${id}`, name: `Y ${id}`, type: 'distance', align: 'aligned', value: y, suppressed: false,
+        a: { component: 'base', ref: planeTop }, b: { component: id, ref: planeTop },
+      });
+    }
+    addMate({
+      id: 'track', name: 'Track', type: 'coincident', align: 'aligned', suppressed: false,
+      a: { component: 'base', ref: planeRight }, b: { component: 'slider', ref: planeRight },
+    });
+    addMate({
+      id: 'p-wheel', name: 'Pivot Wheel', type: 'concentric', align: 'aligned', suppressed: false,
+      a: { component: 'base', ref: holeLeft!.ref }, b: { component: 'wheel', ref: holeLeft!.ref },
+    });
+    addMate({
+      id: 'p-elbow', name: 'Pivot Elbow', type: 'concentric', align: 'aligned', suppressed: false,
+      a: { component: 'wheel', ref: holeRight!.ref }, b: { component: 'rod', ref: holeLeft!.ref },
+    });
+    addMate({
+      id: 'p-slider', name: 'Pivot Slider', type: 'concentric', align: 'aligned', suppressed: false,
+      a: { component: 'slider', ref: holeLeft!.ref }, b: { component: 'rod', ref: holeRight!.ref },
+    });
+    addMate({
+      id: 'limit', name: 'Limit', type: 'distance', align: 'aligned', value: z0.toFixed(4), max: '4', suppressed: false,
+      a: { component: 'base', ref: planeFront }, b: { component: 'slider', ref: planeFront },
+    });
+
+    const branchAsm = 'branch-jump.3dba';
+    await writeFile(join(root, branchAsm), await writeAssemblyFile(doc));
+    const opened = await call('assembly_open', { path: branchAsm });
+    expect(opened.isError, JSON.stringify(opened.content[0])).toBeFalsy();
+    expect(data(opened).valid).toBe(true);
+
+    const added = await call('assembly_apply_commands', {
+      commands: [{
+        type: 'insertMotion',
+        motion: {
+          id: 'm-branch',
+          name: 'Branch Jump',
+          driver: {
+            kind: 'turn',
+            axis: { component: 'base', ref: holeLeft!.ref },
+            a: { component: 'base', ref: planeFront },
+            b: { component: 'wheel', ref: planeFront },
+          },
+          from: '-1',
+          to: '-5',
+          suppressed: false,
+        },
+      }],
+    });
+    expect(added.isError, JSON.stringify(added.content[0])).toBeFalsy();
+
+    const { kernel } = await own.assemblyGeometry();
+    const shapesBefore = kernel.liveShapes;
+    const swept = await call('assembly_inspect', { motion: 'm-branch' });
+    expect(swept.isError, JSON.stringify(swept.content[0])).toBeFalsy();
+    expect(kernel.liveShapes).toBe(shapesBefore);
+
+    const motion = data(swept).motion;
+    const exactBranchDeg = -(Math.asin(4 / 160) * 180) / Math.PI; // -1.4325437...°
+    expect(motion.unit).toBe('deg');
+    expect(motion.stop.reason).toBe('branch');
+    expect(motion.stop.message.length).toBeGreaterThan(0);
+    expect(motion.stop.value).toBeLessThanOrEqual(exactBranchDeg + 0.01);
+    expect(motion.stop.value).toBeGreaterThanOrEqual(exactBranchDeg - 0.02);
+    expect(motion.start).toBeCloseTo(-1, 5);
+    expect(motion.end).toBe(motion.stop.value);
+    expect(motion.frames).toBeGreaterThan(20);
+  } finally {
+    own.dispose();
+  }
 });
 
 it('works over the live link: insertMotion, sweep via assembly_inspect, and undo takes it back', async () => {

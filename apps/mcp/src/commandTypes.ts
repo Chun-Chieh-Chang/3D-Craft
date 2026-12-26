@@ -61,6 +61,7 @@ export const COMMAND_TYPES = {
   setImportOptions: true,
   setJog: true,
   setKeepInside: true,
+  setCells: true,
   setKnit: true,
   setKnurl: true,
   setLengthRatio: true,

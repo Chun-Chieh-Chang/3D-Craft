@@ -2,6 +2,7 @@ import { t } from '@3db/i18n';
 import { CommandError } from './commands';
 import type { Id } from './ids';
 import type { DrawingRef } from './drawing';
+import { validCalloutKey } from './drawingModelWords';
 
 /**
  * What a point of an annotation is fastened to (v15, D-I2, ADR 0138): a vertex of the model, a straight edge at `u` of the way from one of its ends to the
@@ -81,6 +82,8 @@ export interface NoteAnnotation extends AnnotationCommon {
   kind: 'note';
   at: P;
   text: string;
+  /** The callout of the part the text is of (v52, ADR 0309): it is then written from the part when the drawing is drawn, and `text` is what it said when it was put there. */
+  modelText?: string;
   /** The height of the capitals (mm on the sheet). Absent: 3.5. */
   height?: number;
   /** Maximum text width in millimetres on the sheet. */
@@ -202,6 +205,7 @@ export function checkAnnotation(a: Annotation, viewExists: (id: Id) => boolean, 
     case 'note': {
       if (!finite(a.at) || (a.leader !== undefined && !finite(a.leader))) throw new CommandError(t('drawing.badPosition'));
       if (typeof a.text !== 'string' || a.text.trim() === '') throw new CommandError(t('drawing.noteEmpty'));
+      if (a.modelText !== undefined && !validCalloutKey(a.modelText)) throw new CommandError(t('drawing.badModelWords'));
       if (a.text.length > NOTE_MAX) throw new CommandError(t('drawing.noteTooLong', { max: String(NOTE_MAX) }));
       if (a.height !== undefined && !(Number.isFinite(a.height) && a.height >= NOTE_HEIGHT.min && a.height <= NOTE_HEIGHT.max)) throw new CommandError(t('drawing.noteBadHeight', { min: String(NOTE_HEIGHT.min), max: String(NOTE_HEIGHT.max) }));
       if (a.wrapWidth !== undefined && !validDrawingTextWidth(a.wrapWidth)) throw new CommandError(t('drawing.badTextWidth', DRAWING_TEXT_WIDTH));
@@ -272,7 +276,7 @@ export type AnnotationPatch = { [K in string]?: unknown };
 
 /** The fields each kind may have changed, and which of them may be taken away. */
 export const ANNOTATION_FIELDS: Record<AnnotationKind, { set: string[]; optional: string[] }> = {
-  note: { set: ['at', 'text', 'height', 'wrapWidth', 'enclosure', 'leader', 'attach', 'color'], optional: ['height', 'wrapWidth', 'enclosure', 'leader', 'attach', 'color'] },
+  note: { set: ['at', 'text', 'modelText', 'height', 'wrapWidth', 'enclosure', 'leader', 'attach', 'color'], optional: ['modelText', 'height', 'wrapWidth', 'enclosure', 'leader', 'attach', 'color'] },
   datum: { set: ['at', 'label', 'angle', 'length', 'attach', 'color'], optional: ['angle', 'length', 'attach', 'color'] },
   fcf: { set: ['at', 'characteristic', 'tolerance', 'diameter', 'material', 'datums', 'leader', 'attach', 'color'], optional: ['diameter', 'material', 'leader', 'attach', 'color'] },
   centreLine: { set: ['from', 'to', 'color'], optional: ['color'] },

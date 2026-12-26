@@ -125,6 +125,7 @@ export const RELATION_LABEL: Record<SketchConstraint['type'], string> = labelsOf
   tangentExternal:'relation.tangentExternal',
   tangentInternal:'relation.tangentInternal',
   endpointTangent:'relation.endpointTangent',
+  endpointCurvature:'relation.endpointCurvature',
   concentric: 'relation.concentric',
   coradial: 'relation.coradial',
   intersection: 'relation.intersection',

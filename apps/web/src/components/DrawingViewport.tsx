@@ -295,7 +295,8 @@ function ModelDrawingViewport() {
   const elements = useMemo(() => (plan ? new Map(drw.elements).set('preview', { elements: plan.facts }) : drw.elements), [drw.elements, plan]);
   // the annotations fastened to the model, where the model has their elements now (D-I2)
   const attached = useMemo(() => attachedAnnotations(shown.annotations ?? [], new Map(curPage.views.map((v) => [v.id, { seen: seenByView.get(v.id), features: drw.features.get(v.id) ?? [] }]))), [shown, seenByView, curPage.views, drw.features]);
-  const shownDoc = useMemo(() => drawingPageForOutput(drw.doc, activePageIndex, { ...shown, annotations: attached.annotations }), [drw.doc, activePageIndex, shown, attached]);
+  // the words linked to the part as it says them now (ADR 0309): `drw.sources` is what they are worked out from
+  const shownDoc = useMemo(() => d.worded(drawingPageForOutput(drw.doc, activePageIndex, { ...shown, annotations: attached.annotations })), [d, drw.doc, drw.sources, activePageIndex, shown, attached]);
   const built = useMemo(() => buildScene(shownDoc, drw.lines, elements, drw.features, drw.boms), [shownDoc, drw.lines, elements, drw.features, drw.boms]);
   const revisionOverlap = useMemo(() => revisionTableOverlaps(shownDoc, built.scene.items), [shownDoc, built.scene.items]);
   // turning an axonometric view by hand (ADR 0280, ADR 0296): each view that can be turned has a turn button in its corner; while it is on, a drag in the view
