@@ -39,12 +39,14 @@ export interface SketchPlacement {
   angle?: number;
 }
 
+export type SplineReshape = { id: Id; points: Id[] } & ({ bezier: true } | { nurbs: SplineNurbs });
+
 /** What `editSketch` does to a sketch, in this order: `entities`, `constraints`, `place`, `add`, `remove`. */
 export interface SketchEdit {
   /** Convert a circle to an arc while retaining the entity ID and its references. */
   openCircle?: { id: Id; start: Id; end: Id };
-  /** A spline that becomes one drawn by these poles, retaining its ID (ADR 0314: the first piece of a cut one). */
-  reshapeSpline?: { id: Id; points: Id[] } & ({ bezier: true } | { nurbs: SplineNurbs });
+  /** A spline that becomes one drawn by these poles, retaining its ID (ADR 0314: the first piece of a cut one); several when one stroke trims several. */
+  reshapeSpline?: SplineReshape | SplineReshape[];
   /** Entities whose points change (a line that now ends elsewhere). */
   entities?: { id: Id; set: EntityRefs }[];
   /** Relations and dimensions that now refer to something else, or whose value changes. */
@@ -1932,8 +1934,7 @@ export function mutate(draft: Draft<PartDoc>, cmd: Command): void {
         }
         f.entities[index] = { id, type: 'arc', center: circle.center, start, end, construction: circle.construction };
       }
-      if (cmd.reshapeSpline) {
-        const { id, points, ...form } = cmd.reshapeSpline;
+      for (const { id, points, ...form } of cmd.reshapeSpline ? [cmd.reshapeSpline].flat() : []) {
         const index = f.entities.findIndex((e) => e.id === id);
         const spline = f.entities[index];
         if (spline?.type !== 'spline' || spline.ref) throw new CommandError(t('cmd.sketchEditField', { id, field: 'reshapeSpline' }));

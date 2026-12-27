@@ -1220,7 +1220,7 @@ export type DrawingCommand =
   | { type: 'insertDimensions'; pageIndex?: number; pageId?: Id; dimensions: Dimension[] }
   /** Changes a dimension: what is given replaces what is there; `null` takes `reference`, `count` or `tolerance` away. A field that does not belong to its kind is refused. */
   | { type: 'setDimension'; dimensionId: Id; patch: DimensionPatch }
-  | { type: 'deleteDimensions'; dimensionIds: Id[] }
+  | { type: 'deleteDimensions'; pageIndex?: number; pageId?: Id; dimensionIds: Id[] }
   /** Adds tables (C16.6), each with its own new id, on views that are there. */
   | { type: 'saveRevision'; previousRevision?: string; entry: DrawingRevision }
   | { type: 'deleteRevision'; revision: string }
@@ -1252,9 +1252,9 @@ export type DrawingCommand =
   | { type: 'moveViewToPage'; viewId: Id; targetPageIndex: number; at?: [number, number] | null }
   /**
    * Several commands as one step (D-I1a, ADR 0130): what is done to everything chosen at once — the same tolerance on five dimensions, deleting what is chosen —
-   * is undone at once, and is done wholly or not at all (the first that is refused refuses them all and leaves the document as it was). Not nested.
+   * is undone at once, and is done wholly or not at all (the first that is refused refuses them all and leaves the document as it was). Not nested. The page is that of every command in it that does not name its own.
    */
-  | { type: 'batch'; commands: DrawingCommand[] };
+  | { type: 'batch'; pageIndex?: number; pageId?: Id; commands: DrawingCommand[] };
 
 /** What `setSurfaceFinish` may change; `null` takes the field away (the symbol back to its default). */
 export type SurfaceFinishPatch = {
@@ -2180,9 +2180,11 @@ export function mutateDrawing(draft: Draft<DrawingDoc>, cmd: DrawingCommand): vo
     case 'batch': {
       if (!Array.isArray(cmd.commands) || cmd.commands.length === 0) throw new CommandError(t('drawing.batchEmpty'));
       // every command sees what the ones before it did; a refusal throws out of the recipe, so immer keeps the document as it was
+      const page = cmd.pageIndex !== undefined ? { pageIndex: cmd.pageIndex } : cmd.pageId !== undefined ? { pageId: cmd.pageId } : {};
       for (const c of cmd.commands) {
         if (c.type === 'batch') throw new CommandError(t('drawing.batchNested'));
-        mutateDrawing(draft, c);
+        const own = ('pageIndex' in c && c.pageIndex !== undefined) || ('pageId' in c && c.pageId !== undefined);
+        mutateDrawing(draft, own ? c : ({ ...c, ...page } as DrawingCommand));
       }
       return;
     }

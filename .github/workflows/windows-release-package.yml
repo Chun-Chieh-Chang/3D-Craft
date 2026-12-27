@@ -4,13 +4,11 @@ on:
   workflow_dispatch:
     inputs:
       previous_version:
-        description: Previous release version to upgrade in the test
-        required: true
-        default: '0.12.0'
+        description: Previous 3D-Craft release version to upgrade from; leave empty for the first release (upgrade is then unverified)
+        required: false
       previous_sha256:
-        description: SHA-256 of the previous Windows installer
-        required: true
-        default: '1a47c67ac95fedfb764d74773a231560b4fa852bb7a78b73de10034cb1fbdeb9'
+        description: SHA-256 of the previous 3D-Craft Windows installer; required when previous_version is given
+        required: false
 
 permissions:
   contents: read
@@ -73,7 +71,35 @@ jobs:
           $install = Start-Process -FilePath $installer.FullName -ArgumentList '/S', "/D=$locked" -WindowStyle Hidden -Wait -PassThru
           if ($install.ExitCode -ne 2) { throw "Expected exit code 2, got $($install.ExitCode)" }
           if (Get-ChildItem -LiteralPath $locked -Force) { throw 'The refused install left files behind' }
-      - name: Verify upgrade and installed MCP restart
+      # Coexistence check (M5 work item 1): install 3D-Builder first, then install and uninstall 3D-Craft below,
+      # and compare 3D-Builder's files and uninstall registry entries against this snapshot.
+      - name: Install 3D-Builder and snapshot it for the coexistence check
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $builderVersion = '0.19.0'
+          $builderSha256 = 'd0b3a075691c66d0879420b0669b45feb5e18fb240e417d6823093f437ec24af'
+          $name = "3D-Builder_${builderVersion}_x64-setup.exe"
+          $path = Join-Path $env:RUNNER_TEMP $name
+          $url = "https://github.com/Chun-Chieh-Chang/3D-Builder/releases/download/v${builderVersion}/$name"
+          Invoke-WebRequest -Uri $url -OutFile $path
+          if ((Get-FileHash -LiteralPath $path -Algorithm SHA256).Hash -ne $builderSha256) {
+            throw '3D-Builder installer SHA-256 mismatch'
+          }
+          $install = Start-Process -FilePath $path -ArgumentList '/S' -WindowStyle Hidden -Wait -PassThru
+          if ($install.ExitCode -ne 0) { throw "3D-Builder installer exit code: $($install.ExitCode)" }
+          $builderDir = Join-Path $env:LOCALAPPDATA '3D-Builder'
+          $files = Get-ChildItem -LiteralPath $builderDir -Recurse -File | ForEach-Object {
+            [pscustomobject]@{ path = $_.FullName.Substring($builderDir.Length); sha256 = (Get-FileHash -LiteralPath $_.FullName -Algorithm SHA256).Hash }
+          } | Sort-Object path
+          $uninstall = @(Get-ItemProperty 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\*', 'HKLM:\Software\Microsoft\Windows\CurrentVersion\Uninstall\*' -ErrorAction SilentlyContinue |
+            Where-Object { $_.DisplayName -like '3D-Builder*' } |
+            ForEach-Object { [pscustomobject]@{ key = $_.PSChildName; displayName = $_.DisplayName; uninstallString = $_.UninstallString; displayVersion = $_.DisplayVersion } } |
+            Sort-Object key)
+          New-Item -ItemType Directory -Path out/windows-release -Force | Out-Null
+          @{ version = $builderVersion; files = @($files); uninstall = $uninstall } | ConvertTo-Json -Depth 5 |
+            Set-Content -LiteralPath out/windows-release/builder-before.json -Encoding utf8
+      - name: Install and verify the installed MCP restart
         shell: pwsh
         env:
           PREVIOUS_VERSION: ${{ inputs.previous_version }}
@@ -81,30 +107,36 @@ jobs:
         run: |
           $ErrorActionPreference = 'Stop'
           $version = (Get-Content -LiteralPath 'apps/desktop/src-tauri/tauri.conf.json' -Raw | ConvertFrom-Json).version
-          if ($env:PREVIOUS_VERSION -notmatch '^\d+\.\d+\.\d+$' -or $env:PREVIOUS_SHA256 -notmatch '^[a-fA-F0-9]{64}$') {
-            throw 'Invalid previous release version or checksum'
-          }
-          if ([version]$env:PREVIOUS_VERSION -ge [version]$version) { throw 'Previous release must be older' }
           $installer = Get-Item -LiteralPath "apps/desktop/src-tauri/target/release/bundle/nsis/3D-Craft_${version}_x64-setup.exe"
-          $oldName = "3D-Builder_$($env:PREVIOUS_VERSION)_x64-setup.exe"
-          $oldInstaller = Join-Path $env:RUNNER_TEMP $oldName
-          $oldUrl = "https://github.com/$env:GITHUB_REPOSITORY/releases/download/v$($env:PREVIOUS_VERSION)/$oldName"
-          Invoke-WebRequest -Uri $oldUrl -OutFile $oldInstaller
-          if ((Get-FileHash -LiteralPath $oldInstaller -Algorithm SHA256).Hash -ne $env:PREVIOUS_SHA256) {
-            throw 'Previous installer SHA-256 mismatch'
-          }
           function Install-Desktop($path, $expectedVersion) {
             $install = Start-Process -FilePath $path -ArgumentList '/S' -WindowStyle Hidden -Wait -PassThru
             if ($install.ExitCode -ne 0) { throw "Installer exit code: $($install.ExitCode)" }
-            $app = Get-Item -LiteralPath (Join-Path $env:LOCALAPPDATA '3D-Builder/desktop.exe')
+            $app = Get-Item -LiteralPath (Join-Path $env:LOCALAPPDATA '3D-Craft/desktop.exe')
             if ($app.VersionInfo.ProductVersion -ne $expectedVersion) {
               throw "Installed version $($app.VersionInfo.ProductVersion) does not match $expectedVersion"
             }
             Write-Output $app
           }
-          $previousApp = Install-Desktop $oldInstaller $env:PREVIOUS_VERSION
-          $app = Install-Desktop $installer.FullName $version
-          if ($previousApp.FullName -ne $app.FullName) { throw 'Upgrade did not reuse the existing installation path' }
+          # The first 3D-Craft release has no predecessor in this repository: upgrade is explicitly unverified until a v<N> Release exists.
+          if ($env:PREVIOUS_VERSION) {
+            if ($env:PREVIOUS_VERSION -notmatch '^\d+\.\d+\.\d+$' -or $env:PREVIOUS_SHA256 -notmatch '^[a-fA-F0-9]{64}$') {
+              throw 'Invalid previous release version or checksum'
+            }
+            if ([version]$env:PREVIOUS_VERSION -ge [version]$version) { throw 'Previous release must be older' }
+            $oldName = "3D-Craft_$($env:PREVIOUS_VERSION)_x64-setup.exe"
+            $oldInstaller = Join-Path $env:RUNNER_TEMP $oldName
+            $oldUrl = "https://github.com/$env:GITHUB_REPOSITORY/releases/download/v$($env:PREVIOUS_VERSION)/$oldName"
+            Invoke-WebRequest -Uri $oldUrl -OutFile $oldInstaller
+            if ((Get-FileHash -LiteralPath $oldInstaller -Algorithm SHA256).Hash -ne $env:PREVIOUS_SHA256) {
+              throw 'Previous installer SHA-256 mismatch'
+            }
+            $previousApp = Install-Desktop $oldInstaller $env:PREVIOUS_VERSION
+            $app = Install-Desktop $installer.FullName $version
+            if ($previousApp.FullName -ne $app.FullName) { throw 'Upgrade did not reuse the existing installation path' }
+          } else {
+            Write-Output 'No previous 3D-Craft release given: in-place upgrade is NOT verified by this run.'
+            $app = Install-Desktop $installer.FullName $version
+          }
           $launcher = Get-Item -LiteralPath (Join-Path $app.DirectoryName '3d-craft-mcp.exe')
           New-Item -ItemType Directory -Path out/windows-release -Force | Out-Null
           node scripts/verify-windows-release-mcp.mjs $launcher.FullName $version $env:PREVIOUS_VERSION
@@ -117,7 +149,7 @@ jobs:
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
-          $dir = Join-Path $env:LOCALAPPDATA '3D-Builder'
+          $dir = Join-Path $env:LOCALAPPDATA '3D-Craft'
           $worker = Join-Path $dir 'craft-worker.exe'
           if (-not (Test-Path -LiteralPath $worker)) { throw "Installed native worker missing next to the exe: $worker" }
           if (-not (Get-ChildItem -LiteralPath $dir -Filter 'TK*.dll' -File)) { throw "OCCT runtime DLLs missing next to $worker" }
@@ -138,14 +170,14 @@ jobs:
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
-          $env:CRAFT_ENGINE_APP = Join-Path $env:LOCALAPPDATA '3D-Builder'
+          $env:CRAFT_ENGINE_APP = Join-Path $env:LOCALAPPDATA '3D-Craft'
           cargo test --manifest-path native/Cargo.toml -p craft-host --test engine_process -- --ignored --exact the_engine_builds_a_part_in_the_container
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - name: Accept the installed MCP sidecar end to end
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
-          $launcher = Join-Path $env:LOCALAPPDATA '3D-Builder/3d-craft-mcp.exe'
+          $launcher = Join-Path $env:LOCALAPPDATA '3D-Craft/3d-craft-mcp.exe'
           if (-not (Test-Path -LiteralPath $launcher)) { throw "Installed launcher missing: $launcher" }
           $env:MCP_ACCEPTANCE_MODE = 'ci-clean-windows-runner'
           $env:MCP_ACCEPTANCE_NOTE = 'Official installer installed silently on a clean ephemeral Windows runner; the sidecar runs outside the repository with an empty PATH and without a system Node.'
@@ -156,13 +188,13 @@ jobs:
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
-          node scripts/verify-installed-mcp-payload.mjs (Join-Path $env:LOCALAPPDATA '3D-Builder') 'apps/desktop/src-tauri/resources/mcp' out/mcp-acceptance/payload.json
+          node scripts/verify-installed-mcp-payload.mjs (Join-Path $env:LOCALAPPDATA '3D-Craft') 'apps/desktop/src-tauri/resources/mcp' out/mcp-acceptance/payload.json
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - name: Uninstall and check the installation is gone
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
-          $installDir = Join-Path $env:LOCALAPPDATA '3D-Builder'
+          $installDir = Join-Path $env:LOCALAPPDATA '3D-Craft'
           $uninstaller = Get-ChildItem -LiteralPath $installDir -Filter '*uninstall*.exe' -File | Select-Object -First 1
           if (-not $uninstaller) { throw "No uninstaller found in $installDir" }
           $process = Start-Process -FilePath $uninstaller.FullName -ArgumentList '/S' -WindowStyle Hidden -Wait -PassThru
@@ -170,6 +202,31 @@ jobs:
           foreach ($left in @('3d-craft-mcp.exe', 'craft-worker.exe', 'mcp/node.exe', 'mcp/dist/server.mjs', 'engine/engine.mjs')) {
             if (Test-Path -LiteralPath (Join-Path $installDir $left)) { throw "The uninstall left $left behind" }
           }
+      - name: Verify 3D-Builder survived the 3D-Craft install and uninstall
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $before = Get-Content -LiteralPath out/windows-release/builder-before.json -Raw | ConvertFrom-Json
+          $builderDir = Join-Path $env:LOCALAPPDATA '3D-Builder'
+          $files = Get-ChildItem -LiteralPath $builderDir -Recurse -File | ForEach-Object {
+            [pscustomobject]@{ path = $_.FullName.Substring($builderDir.Length); sha256 = (Get-FileHash -LiteralPath $_.FullName -Algorithm SHA256).Hash }
+          } | Sort-Object path
+          $uninstall = @(Get-ItemProperty 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\*', 'HKLM:\Software\Microsoft\Windows\CurrentVersion\Uninstall\*' -ErrorAction SilentlyContinue |
+            Where-Object { $_.DisplayName -like '3D-Builder*' } |
+            ForEach-Object { [pscustomobject]@{ key = $_.PSChildName; displayName = $_.DisplayName; uninstallString = $_.UninstallString; displayVersion = $_.DisplayVersion } } |
+            Sort-Object key)
+          $now = @{ files = @($files); uninstall = $uninstall }
+          if (($now.files | ConvertTo-Json -Depth 5) -ne ($before.files | ConvertTo-Json -Depth 5)) {
+            throw '3D-Craft changed 3D-Builder files'
+          }
+          if (($now.uninstall | ConvertTo-Json -Depth 5) -ne ($before.uninstall | ConvertTo-Json -Depth 5)) {
+            throw '3D-Craft changed 3D-Builder uninstall registry entries'
+          }
+          $builderUninstaller = Get-ChildItem -LiteralPath $builderDir -Filter '*uninstall*.exe' -File | Select-Object -First 1
+          if (-not $builderUninstaller) { throw "No 3D-Builder uninstaller found in $builderDir" }
+          $process = Start-Process -FilePath $builderUninstaller.FullName -ArgumentList '/S' -WindowStyle Hidden -Wait -PassThru
+          if ($process.ExitCode -ne 0) { throw "3D-Builder uninstaller exit code: $($process.ExitCode)" }
+          Write-Output "Coexistence verified: $($before.files.Count) files and $($before.uninstall.Count) registry entries of 3D-Builder $($before.version) unchanged."
       - uses: actions/upload-artifact@v7
         with:
           name: windows-release-package

@@ -1,7 +1,7 @@
 import { t } from '@3db/i18n';
 import { Algorithm, GcsWrapper, init_planegcs_module, SolveStatus, type SketchPrimitive } from '@salusoft89/planegcs';
 import { relationCrossings } from './ops';
-import { brokenJoin, HANDLE_TRIES, poleEnd } from './curvatureJoin';
+import { brokenJoin, HANDLE_TRIES, poleEnd, turnedBack } from './curvatureJoin';
 import {
   constraintRefs,
   entityPoints,
@@ -13,6 +13,7 @@ import {
   sketchAxisDir,
   SKETCH_ORIGIN,
   type Id,
+  type SketchConstraint,
   type SketchEntity,
   type SketchFeature,
 } from '@3db/model';
@@ -106,6 +107,25 @@ function lostLines(geometry: Map<Id, SolvedGeometry>, before: Map<Id, number>): 
   return lost;
 }
 
+/** The radius of each arc and circle at the start of a solve. */
+function startRadii(sketch: SketchFeature, start: Start): Map<Id, number> {
+  const points = new Map(sketch.entities.flatMap((e): [Id, [number, number]][] => (e.type === 'point' ? [[e.id, start.points.get(e.id) ?? [e.x, e.y]]] : [])));
+  return new Map(sketch.entities.flatMap((e): [Id, number][] => {
+    if (e.type === 'circle') return [[e.id, start.radii.get(e.id) ?? e.radius]];
+    if (e.type !== 'arc') return [];
+    const [c, p] = [points.get(e.center), points.get(e.start)];
+    return c && p ? [[e.id, Math.hypot(p[0] - c[0], p[1] - c[1])]] : [];
+  }));
+}
+
+/** The arcs and circles that had a radius at the start and have none now: a point is tangent to everything through it (ADR 0211 §7). */
+function lostRounds(geometry: Map<Id, SolvedGeometry>, before: Map<Id, number>): Id[] {
+  return [...before].flatMap(([id, was]) => { const g = geometry.get(id); return (g?.type === 'arc' || g?.type === 'circle') && was > HAD_LENGTH && Math.abs(g.r) < NO_LENGTH ? [id] : []; });
+}
+
+/** The radii a lost arc is held at in turn, in shares of the one it had. */
+const RADIUS_TRIES = [1, 0.5, 2, 0.25, 4];
+
 /** Where a solution put the points and the circles, as the start of the next solve. */
 function startOf(geometry: Map<Id, SolvedGeometry>): Start {
   const out: Start = { points: new Map(), radii: new Map() };
@@ -114,6 +134,24 @@ function startOf(geometry: Map<Id, SolvedGeometry>): Start {
     else if (g.type === 'circle') out.radii.set(id, g.r);
   }
   return out;
+}
+
+/**
+ * The same system with every smooth tangency (ADR 0318) said with its direction: the angle from the one tangent line or radius to the other instead of
+ * "parallel" or "square", which a curve that turns back meets as well. As many equations, so the freedoms are the same.
+ */
+function directed(sketch: SketchFeature, prims: Prim[]): Prim[] {
+  const smooth = new Map(sketch.constraints.flatMap((c): [Id, Extract<SketchConstraint, { type: 'endpointTangent' }>][] => (c.type === 'endpointTangent' && c.smooth ? [[c.id, c]] : [])));
+  const kind = new Map(sketch.entities.map((e) => [e.id, e.type]));
+  // how far the line that stands for an end is turned from the way into its curve there: a tangent as it is drawn, or the radius to an end of an arc
+  const turned = (id: Id, end: 'start' | 'end') => (kind.get(id) === 'arc' ? (end === 'start' ? -1 : 1) * (Math.PI / 2) : end === 'start' ? 0 : Math.PI);
+  return prims.map((p) => {
+    if (p.type !== 'parallel' && p.type !== 'perpendicular_ll') return p;
+    const c = smooth.get(p.id.split('#')[0]!);
+    if (!c) return p;
+    const angle = Math.PI + turned(c.b, c.bEnd) - turned(c.a, c.aEnd);
+    return { id: p.id, type: 'l2l_angle_ll', l1_id: p.l1_id, l2_id: p.l2_id, angle: Math.atan2(Math.sin(angle), Math.cos(angle)) };
+  });
 }
 
 /** Other places to start from: the handles of every spline with an equal-curvature join at both ends at the lengths of `HANDLE_TRIES`. */
@@ -1311,24 +1349,40 @@ export class PlaneGcsSolver implements SketchSolver {
     }
   }
 
-  private solveMapped(sketch: SketchFeature, options: SolveOptions, begin: Start, prims: Prim[]): SolvedSketch {
+  private solveMapped(sketch: SketchFeature, options: SolveOptions, begin: Start, plain: Prim[], held = false): SolvedSketch {
+    // `held`: smooth tangencies are solved with their direction
+    const as = (list: Prim[]) => (held ? directed(sketch, list) : list), prims = as(plain);
     const pull = dragPrimitives(sketch, options.drag);
     let run = this.run([...prims, ...pull]);
     let ok = run.ok;
     // curves that meet with equal curvature only because they turn back on each other, or because one shrank to a point, are no answer; the handles of splines joined at both ends are tried at other lengths
     let broken = ok ? brokenJoin(sketch.constraints, readGeometry(run.values, sketch)) : null;
     if ((!ok || broken) && run.conflicting.length + run.redundant.length === 0) for (const start of otherHandles(sketch, begin)) {
-      const again = this.run([...toPrimitives(sketch, start), ...pull]);
+      const again = this.run([...as(toPrimitives(sketch, start)), ...pull]);
       if (!again.ok || brokenJoin(sketch.constraints, readGeometry(again.values, sketch))) continue;
       [run, ok, broken] = [again, true, null];
       break;
     }
     if (broken) return { geometry: readGeometry(startValuesOf(prims), sketch), status: 'failed', dof: 0, conflicting: [], redundant: [], message: t(broken === 'gone' ? 'sketch.curvatureGone' : 'sketch.curvatureFolded') };
+    let answer: Map<Id, SolvedGeometry> | null = null;
+    // nor is an arc or a circle shrunk to a point: it is held at the radius it had, or one near it; the freedoms are then those of the sketch without the hold
+    const radii = startRadii(sketch, begin), rounds = ok ? lostRounds(readGeometry(run.values, sketch), radii) : [];
+    if (rounds.length > 0) {
+      for (const share of RADIUS_TRIES) {
+        const held = this.run([...prims, ...pull, ...rounds.map((id): Prim => ({ id: `@keep:${id}`, type: 'equal', param1: { o_id: id, prop: 'radius' }, param2: radii.get(id)! * share }))]);
+        if (!held.ok || held.conflicting.length + held.redundant.length > 0) continue;
+        const placed = readGeometry(held.values, sketch);
+        if (lostRounds(placed, radii).length > 0 || brokenJoin(sketch.constraints, placed) || lostLines(placed, lineLengths(sketch, begin)).length > 0) continue;
+        run = this.run(as(toPrimitives(sketch, startOf(placed))));
+        answer = placed;
+        break;
+      }
+      if (!answer) return { geometry: readGeometry(startValuesOf(prims), sketch), status: 'failed', dof: 0, conflicting: [], redundant: [], message: t('regen.roundCollapsed', { names: rounds.join(', ') }), collapsed: rounds };
+    }
     // a line the relations shrank to a point is not a solution (ADR 0211): the solve is made again with each such line held at the length it had, which
     // makes the relations turn it or move it; then the sketch is solved once more as it is, from where that left it, for its own freedoms and conflicts
     const before = lineLengths(sketch, begin);
-    let lost = ok ? lostLines(readGeometry(run.values, sketch), before) : [];
-    let answer: Map<Id, SolvedGeometry> | null = null;
+    let lost = ok && !answer ? lostLines(readGeometry(run.values, sketch), before) : [];
     if (lost.length > 0) {
       const lines = new Map(sketch.entities.flatMap((e): [Id, Extract<SketchEntity, { type: 'line' }>][] => (e.type === 'line' ? [[e.id, e]] : [])));
       // every line that has a length is held at it: held only the lost one, the relation is met by shrinking another instead. A line whose length the
@@ -1348,7 +1402,7 @@ export class PlaneGcsSolver implements SketchSolver {
         const [c, s] = [Math.cos(turn), Math.sin(turn)];
         nudged.points.set(line.p2, [a[0] + (b[0] - a[0]) * c - (b[1] - a[1]) * s, a[1] + (b[0] - a[0]) * s + (b[1] - a[1]) * c]);
       });
-      const start = toPrimitives(sketch, nudged);
+      const start = as(toPrimitives(sketch, nudged));
       let placed: Map<Id, SolvedGeometry> | null = null;
       for (let round = 0, rounds = holds.length + 1; round < rounds && holds.length > 0 && !placed; round++) {
         const keep: Prim[] = holds.map((id) => ({ id: `@keep:${id}`, type: 'p2p_distance', p1_id: lines.get(id)!.p1, p2_id: lines.get(id)!.p2, distance: before.get(id)! }));
@@ -1366,7 +1420,7 @@ export class PlaneGcsSolver implements SketchSolver {
       if (placed && lostLines(placed, before).length === 0) {
         // the freedoms and conflicts are those of the sketch as it is, without the holds; the answer is the held one, which meets all of it: solved again
         // from there, a sketch that leaves the length free (two lines made one) slides along it
-        run = this.run(toPrimitives(sketch, startOf(placed)));
+        run = this.run(as(toPrimitives(sketch, startOf(placed))));
         ok = true;
         answer = placed;
         lost = [];
@@ -1397,6 +1451,11 @@ export class PlaneGcsSolver implements SketchSolver {
       if (e.type !== 'offsetCurve' || result.geometry.has(e.id) || !ok) continue;
       const g = offsetGeometry(e, sketch, result.geometry);
       if ('problem' in g) { result.status = 'failed'; result.message = offsetProblemText(g.problem); }
+    }
+    // curves that ran on into each other and now turn back at the join: solved again with the direction said; kept as it is when that leads nowhere (ADR 0318)
+    if (!held && (status === 'fully' || status === 'under') && turnedBack(sketch.constraints, result.geometry)) {
+      const again = this.solveMapped(sketch, options, begin, plain, true);
+      if (again.status === 'fully' || again.status === 'under') return again;
     }
     if (options.analyze) Object.assign(result, this.analyzeApart(sketch, result, ok));
     return result;

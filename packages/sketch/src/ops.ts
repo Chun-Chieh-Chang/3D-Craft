@@ -21,10 +21,11 @@ import {
   type SketchPatternSpec,
   type SketchPlacement,
 } from '@3db/model';
-import { closestOn, geometryOf, goldenMin, pointOf, splineNearestAt, splinePoint } from './interact';
+import { closestOn, geometryOf, pointOf, splineNearestAt, splinePoint } from './interact';
+import { crossingsOf, type Crossing } from './cells';
 import { textContours } from './font';
 import { offsetProblemText, offsetSpline } from './splineOffset';
-import { splitSpline, type Spline } from './splineSplit';
+import { nearestParameter, onKnot, splitSpline, stretchOf, type Spline, type SplinePiece } from './splineSplit';
 import type { P2, SolvedGeometry } from './types';
 export { acceptsAutoDimensions, autoDimensionCandidates, autoDimensionDatums, trialAutoDimensions, type AutoDimensionPreferences, type AutoDimensionRow } from './autoDimension';
 
@@ -740,17 +741,41 @@ export interface Hit {
   other: Id;
 }
 
+/** Where a line, arc or circle taken whole (a line as infinite) crosses a spline, on the spline as drawn. */
+function onSpline(g: Curve, h: Spline): Crossing[] {
+  if (g.type === 'line') {
+    // as far as the spline reaches, whichever way
+    const d = unit(sub(g.b, g.a)), us = h.points.map((p) => dot(sub(p, g.a), d)), margin = 1 + Math.max(...h.points.map((p) => Math.abs(cross(d, sub(p, g.a)))), Math.max(...us) - Math.min(...us));
+    return crossingsOf(h, { ...g, a: add(g.a, scale(d, Math.min(...us) - margin)), b: add(g.a, scale(d, Math.max(...us) + margin)) });
+  }
+  return crossingsOf(h, g.type === 'circle' ? g : { type: 'circle', c: g.c, r: g.r, center: g.center, construction: g.construction });
+}
+
 /** Where `id` meets the other curves of the sketch; `beyond` also counts the stretch past its ends (a line's extension, the rest of an arc's circle). */
 export function hitsOf(geometry: Geometry, id: Id, g: Curve, beyond: boolean): Hit[] {
   const hits: Hit[] = [];
   for (const [other, h] of geometry) {
-    if (other === id || !isCurve(h)) continue;
-    for (const at of crossings(g, h)) {
-      if (!drawn(h, at) || (!beyond && !drawn(g, at))) continue;
+    if (other === id || (!isCurve(h) && h.type !== 'spline')) continue;
+    for (const at of isCurve(h) ? crossings(g, h).filter((p) => drawn(h, p)) : onSpline(g, h).map((c) => c.at)) {
+      if (!beyond && !drawn(g, at)) continue;
       hits.push({ u: along(g, at), at, other });
     }
   }
-  return hits.sort((x, y) => x.u - y.u).filter((h, i, all) => i === 0 || h.u - all[i - 1]!.u > SAME);
+  // where several meet it in one place, one that an end can be held on (ADR 0319: there is no relation for "on a spline") stands for them
+  const held = (h: Hit) => isCurve(geometry.get(h.other));
+  return hits.sort((x, y) => x.u - y.u).reduce<Hit[]>((out, h) => {
+    const last = out.at(-1);
+    if (!last || h.u - last.u > SAME) out.push(h);
+    else if (held(h) && !held(last)) out[out.length - 1] = h;
+    return out;
+  }, []);
+}
+
+/** Where a spline crosses the lines, arcs, circles and other splines of the sketch; `u` counts as in `curveOf`. */
+function splineHits(geometry: Geometry, id: Id, g: Spline): Hit[] {
+  const hits: Hit[] = [];
+  for (const [other, h] of geometry) if (other !== id && (isCurve(h) || h.type === 'spline')) for (const c of crossingsOf(g, h)) hits.push({ ...c, other });
+  return hits.sort((x, y) => x.u - y.u);
 }
 
 export const refsOf = (e: SketchEntity): Id[] =>
@@ -780,15 +805,118 @@ const stale = (sketch: Pick<SketchFeature, 'constraints'>, id: Id): Id[] =>
 
 // ---------------------------------------------------------------- trim (C1.16)
 
+/** The end point of a curve that stands at a place, if one does. */
+function endAt(sketch: Pick<SketchFeature, 'entities'>, geometry: Geometry, id: Id, at: P2): Id | undefined {
+  const e = sketch.entities.find((x) => x.id === id);
+  const ends = e?.type === 'line' ? [e.p1, e.p2] : e?.type === 'arc' ? [e.start, e.end] : e?.type === 'spline' && !e.closed ? [e.points[0]!, e.points.at(-1)!] : e?.type === 'offsetCurve' && e.end !== undefined ? [e.start, e.end] : [];
+  return ends.find((p) => { const q = pointOf(geometry, p); return q !== undefined && dist(q, at) <= SAME; });
+}
+
+/**
+ * The new end of a line or arc on what cuts it off: a point on that curve. Nothing holds a point on a spline (ADR 0319), so there it is the spline's own end
+ * where it stands at one, and else a point left free.
+ */
+function pinOn(sketch: Pick<SketchFeature, 'entities'>, geometry: Geometry, b: Parts, hit: Hit, taken: readonly Id[]): Id {
+  if (isCurve(geometry.get(hit.other))) {
+    const p = b.point(hit.at);
+    b.relation({ type: 'pointOnCurve', point: p, curve: hit.other });
+    return p;
+  }
+  const end = endAt(sketch, geometry, hit.other, hit.at);
+  return end !== undefined && !taken.includes(end) ? end : b.point(hit.at);
+}
+
+/** Said when an end that was made stands on a spline and nothing keeps it there. */
+const freeEnds = (geometry: Geometry, b: Parts, hits: readonly (Hit | undefined)[]): string[] =>
+  hits.some((h) => h && !isCurve(geometry.get(h.other)) && b.entities.some((e) => e.type === 'point' && e.x === h.at[0] && e.y === h.at[1])) ? [t('sketch.trimFreeEnd')] : [];
+
+/**
+ * A spline becomes `one`, and `two` when there is one; `ends` are the ends it had that are still there. What is said about a pole that is no more goes with it.
+ */
+function redraw(sketch: Pick<SketchFeature, 'entities' | 'constraints'>, b: Parts, e: Extract<SketchEntity, { type: 'spline' }>, one: SplinePiece, two: SplinePiece | null, ends: { start: boolean; end: boolean }): { edit: SketchEdit; lost: boolean; copy?: Id } {
+  const own = (poles: SplinePiece['poles']) => poles.map((p) => p.id ?? b.point(p.at));
+  const a = own(one.poles);
+  let copy: Id | undefined, c: Id[] = [];
+  if (two) {
+    // the pieces of a split share their cuts; those of a trimmed curve do not
+    const first = two.poles[0]!, last = two.poles.at(-1)!, start = one.poles[0]!, end = one.poles.at(-1)!;
+    c = [first === end ? a.at(-1)! : first.id ?? b.point(first.at), ...own(two.poles.slice(1, -1)), last === start ? a[0]! : last.id ?? b.point(last.at)];
+    copy = b.ids.take('sp');
+    b.entities.push({ id: copy, type: 'spline', points: c, ...two.form, ...(e.construction ? { construction: true } : {}) });
+  }
+  const edit: SketchEdit = { reshapeSpline: { id: e.id, points: a, ...one.form }, add: b.added, constraints: [], remove: [] };
+  // a pole another curve uses stays, with what is said about it
+  const gone = new Set(e.points.filter((p) => !a.includes(p) && !c.includes(p) && !usedElsewhere(sketch, p, e.id)));
+  let lost = false;
+  const drop = (k: SketchConstraint) => { edit.remove!.push(k.id); lost = true; };
+  for (const k of sketch.constraints) {
+    if (constraintRefs(k).some((r) => gone.has(r))) drop(k);
+    else if (k.type === 'endpointTangent' || k.type === 'endpointCurvature') {
+      const at = ([[k.a, k.aEnd], [k.b, k.bEnd]] as const).flatMap(([curve, end]) => (curve === e.id ? [end] : []));
+      // an end that was cut off has nothing to be tangent to, and a piece with no handle to speak of at that end no direction to keep
+      const bare = at.some((end) => { const p = (end === 'end' && two ? two : one).poles; return !ends[end] || dist(...(end === 'end' ? [p.at(-1)!.at, p.at(-2)!.at] : [p[0]!.at, p[1]!.at]) as [P2, P2]) <= 1e-7; });
+      if (bare) { drop(k); continue; }
+      // the last end is now the second piece's
+      const set = copy === undefined ? {} : { ...(k.a === e.id && k.aEnd === 'end' ? { a: copy } : {}), ...(k.b === e.id && k.bEnd === 'end' ? { b: copy } : {}) };
+      if (Object.keys(set).length > 0) edit.constraints!.push({ id: k.id, set });
+    }
+  }
+  edit.remove!.push(...gone);
+  return { edit, lost, ...(copy === undefined ? {} : { copy }) };
+}
+
+/** Trims a spline: what is left keeps its shape, and its new ends are held on the line, arc or circle that cut them off (ADR 0319). */
+function trimSpline(sketch: Pick<SketchFeature, 'entities' | 'constraints' | 'patterns'>, geometry: Geometry, ids: IdAllocator, e: Extract<SketchEntity, { type: 'spline' }>, g: Spline, click: P2): OpResult {
+  const here = nearestParameter(g, click);
+  const hits = splineHits(geometry, e.id, g).map((h) => ({ ...h, u: onKnot(g, h.u, SAME) })).filter((h) => g.closed || (stretchOf(g, undefined, h.u, SAME) !== null && stretchOf(g, h.u, undefined, SAME) !== null));
+  let before = hits.filter((h) => h.u < here).at(-1), after = hits.find((h) => h.u > here);
+  if (g.closed) {
+    before ??= hits.at(-1);
+    after ??= hits[0];
+  }
+  const keep = g.closed ? [before && after ? stretchOf(g, after.u, before.u, SAME) : null] : [before ? stretchOf(g, undefined, before.u, SAME) : null, after ? stretchOf(g, after.u, undefined, SAME) : null];
+  const [one, two] = keep.filter((p): p is SplinePiece => p !== null);
+  if (!one) return { edit: { remove: [e.id] } };
+  if (followsModel(e)) return error('sketch.xformFollowsModel');
+  if (sketch.patterns?.some((p) => [...p.seeds, ...p.instances.flatMap((i) => i.entities)].includes(e.id))) return error('sketch.splitPatterned');
+  if (sketch.entities.some((x) => x.type === 'offsetCurve' && x.source === e.id)) return error('sketch.splitOffset');
+  const b = new Parts(ids);
+  const taken: Id[] = [...e.points];
+  const pin = (pole: SplinePiece['poles'][number], hit: Hit) => {
+    pole.at = hit.at;
+    if (pole.id !== undefined) return; // a point the curve goes through: it is held as it was
+    const end = endAt(sketch, geometry, hit.other, hit.at);
+    if (end !== undefined && !taken.includes(end)) pole.id = end;
+    else {
+      pole.id = b.point(hit.at);
+      if (isCurve(geometry.get(hit.other))) b.relation({ type: 'pointOnCurve', point: pole.id, curve: hit.other });
+    }
+    taken.push(pole.id);
+  };
+  if (g.closed) {
+    pin(one.poles[0]!, after!);
+    pin(one.poles.at(-1)!, before!);
+  } else {
+    if (before) pin(one.poles.at(-1)!, before);
+    if (after) pin((before ? two! : one).poles[0]!, after);
+  }
+  const { edit, lost } = redraw(sketch, b, e, one, two ?? null, { start: !g.closed && !!before, end: !g.closed && !!after });
+  const words = [...(g.bezier || g.nurbs ? [] : [t('sketch.trimPoles')]), ...(lost ? [t('sketch.splitPolesLost')] : []), ...freeEnds(geometry, b, [before, after])];
+  return { edit, ...(words.length ? { message: words.join('') } : {}) };
+}
+
 /**
  * Trims the stretch of a line, arc or circle under `click` that lies between the nearest crossings with other curves (or
  * its ends). A curve with nothing to cross is deleted. A stretch in the middle splits the curve in two: the second piece
  * takes over the horizontal, vertical, parallel, perpendicular and collinear relations of the first, an arc piece is equal
  * in radius to the first. The new ends lie on the curves that cut them off. Lengths and equalities of the whole curve go.
+ * A spline keeps its shape (`trimSpline`).
  */
-export function trim(sketch: Pick<SketchFeature, 'entities' | 'constraints'>, geometry: Geometry, ids: IdAllocator, entityId: Id, click: P2): OpResult {
+export function trim(sketch: Pick<SketchFeature, 'entities' | 'constraints' | 'patterns'>, geometry: Geometry, ids: IdAllocator, entityId: Id, click: P2): OpResult {
   const e = sketch.entities.find((x) => x.id === entityId);
   const g = geometry.get(entityId);
+  if (!click.every(Number.isFinite)) return error('sketch.trimNotCurve');
+  if (e?.type === 'spline' && g?.type === 'spline') return trimSpline(sketch, geometry, ids, e, g, click);
   if (!e || e.type === 'point' || e.type === 'spline' || !isCurve(g)) return error('sketch.trimNotCurve');
   const [lo0, hi0] = [SAME, spanOf(g) - SAME];
   const hits = hitsOf(geometry, entityId, g, false).filter((h) => g.type === 'circle' || (h.u > lo0 && h.u < hi0));
@@ -803,22 +931,27 @@ export function trim(sketch: Pick<SketchFeature, 'entities' | 'constraints'>, ge
     return { edit: { remove: [entityId] } };
   }
   const b = new Parts(ids);
+  const taken = [...refsOf(e)];
   const pin = (hit: Hit): Id => {
-    const p = b.point(hit.at);
-    b.relation({ type: 'pointOnCurve', point: p, curve: hit.other });
+    const p = pinOn(sketch, geometry, b, hit, taken);
+    taken.push(p);
     return p;
   };
   const gone = stale(sketch, entityId);
+  // a spline's end that is now this curve's own end is on it as it is: saying so again would over-define the sketch
+  const owned = (p: Id): Id[] => sketch.constraints.filter((k) => k.type === 'pointOnCurve' && k.point === p && k.curve === entityId).map((k) => k.id);
+  const said = () => { const words = freeEnds(geometry, b, [before, after]); return words.length ? { message: words.join('') } : {}; };
 
   if (e.type === 'circle') {
     // what is left of a circle is an arc, from where the cut ends round to where it begins
-    const keep = b.arc(e.center, pin(after!), pin(before!), e.construction);
+    const [from, to] = [pin(after!), pin(before!)], keep = b.arc(e.center, from, to, e.construction), already = [...owned(from), ...owned(to)];
     const retarget = sketch.constraints.flatMap((k) => {
+      if (already.includes(k.id)) return [];
       const set: Record<string, Id> = {};
       for (const field of ['a', 'b', 'circle', 'curve'] as const) if ((k as Record<string, unknown>)[field] === entityId) set[field] = keep;
       return Object.keys(set).length > 0 ? [{ id: k.id, set }] : [];
     });
-    return { edit: { constraints: retarget, add: b.added, remove: [entityId] } };
+    return { edit: { constraints: retarget, add: b.added, remove: [entityId, ...already] }, ...said() };
   }
 
   const [first, second] = e.type === 'line' ? (['p1', 'p2'] as const) : (['start', 'end'] as const);
@@ -833,6 +966,7 @@ export function trim(sketch: Pick<SketchFeature, 'entities' | 'constraints'>, ge
     const x2 = pin(after);
     const end = (e as unknown as Record<string, Id>)[second]!;
     entities.push({ id: entityId, set: { [second]: x1 } });
+    remove.push(...owned(x1), ...(e.type === 'arc' ? owned(x2) : []));
     if (e.type === 'line') {
       const copy = b.line(x2, end, e.construction);
       for (const k of sketch.constraints) {
@@ -846,50 +980,24 @@ export function trim(sketch: Pick<SketchFeature, 'entities' | 'constraints'>, ge
       b.relation({ type: 'equal', a: entityId, b: copy });
     }
   } else if (before) {
-    entities.push({ id: entityId, set: { [second]: pin(before) } });
+    const x = pin(before);
+    entities.push({ id: entityId, set: { [second]: x } });
+    remove.push(...owned(x));
     dropEnd(second);
   } else {
-    entities.push({ id: entityId, set: { [first]: pin(after!) } });
+    const x = pin(after!);
+    entities.push({ id: entityId, set: { [first]: x } });
+    remove.push(...owned(x));
     dropEnd(first);
   }
-  return { edit: { entities, add: b.added, remove } };
+  return { edit: { entities, add: b.added, remove }, ...said() };
 }
 
 /** Whether a curve needs two cuts to be in two pieces: a circle, or a closed spline. */
 export const splitsTwice = (g: SolvedGeometry | undefined): boolean => g?.type === 'circle' || (g?.type === 'spline' && g.closed);
 
-/** Where a spline can be cut on something: its own points it goes through, and where lines, circles and arcs cross it (a tangent touch is not a crossing). */
-export function splineCuts(geometry: Geometry, id: Id, g: Spline): P2[] {
-  const cuts: P2[] = g.bezier || g.nurbs ? [] : [...g.points];
-  // steps short enough to tell two crossings apart, as the curve is drawn
-  const [end, steps] = g.bezier ? [1, 64] : g.nurbs ? [1, 32 * (g.nurbs.knots.length - 1)] : ((n) => [n, 32 * n] as const)(g.closed ? g.points.length : g.points.length - 1);
-  for (const [other, h] of geometry) {
-    if (other === id || !isCurve(h)) continue;
-    const side = h.type === 'line' ? (p: P2) => cross(unit(sub(h.b, h.a)), sub(p, h.a)) : (p: P2) => dist(p, h.c) - h.r;
-    const f = (u: number) => side(splinePoint(g, u));
-    // where it is on one side at `i`, and where it comes nearest to the other between two such places: it can cross and come back within a step
-    const us = Array.from({ length: steps + 1 }, (_, i) => (end * i) / steps), v = us.map(f);
-    const dips = us.flatMap((_, i) => {
-      if (i === 0 || i === steps || v[i - 1]! * v[i]! <= 0 || v[i]! * v[i + 1]! <= 0 || Math.abs(v[i]!) > Math.min(Math.abs(v[i - 1]!), Math.abs(v[i + 1]!))) return [];
-      const s = Math.sign(v[i]!), m = goldenMin((u) => s * f(u), us[i - 1]!, us[i + 1]!, 1e-12);
-      return f(m) * s < 0 ? [m] : [];
-    });
-    const stops = [...us, ...dips].sort((a, b) => a - b).map((u) => [u, f(u)] as const);
-    for (let i = 1; i < stops.length; i++) {
-      const sa = stops[i - 1]![1];
-      if (sa * stops[i]![1] > 0 || (sa === 0 && i > 1)) continue;
-      let [a, b] = [stops[i - 1]![0], stops[i]![0]];
-      for (let k = 0; k < 50; k++) {
-        const m = (a + b) / 2;
-        if (f(m) * sa > 0) a = m;
-        else b = m;
-      }
-      const p = splinePoint(g, b);
-      if (drawn(h, p)) cuts.push(p);
-    }
-  }
-  return cuts;
-}
+/** Where a spline can be cut on something: its own points it goes through, and where lines, circles, arcs and other splines cross it (a touch is not a crossing). */
+export const splineCuts = (geometry: Geometry, id: Id, g: Spline): P2[] => [...(g.bezier || g.nurbs ? [] : g.points), ...splineHits(geometry, id, g).map((h) => h.at)];
 
 /** A spline cut without changing its shape (ADR 0314). What is said about a pole that is no more goes with it. */
 function splitCurve(sketch: Pick<SketchFeature, 'entities' | 'constraints' | 'patterns'>, ids: IdAllocator, e: Extract<SketchEntity, { type: 'spline' }>, g: Spline, first: P2, second?: P2): OpResult {
@@ -899,29 +1007,12 @@ function splitCurve(sketch: Pick<SketchFeature, 'entities' | 'constraints' | 'pa
   if (!pieces) return error('sketch.splitPosition');
   const b = new Parts(ids);
   const [one, two] = pieces;
-  const own = (poles: typeof one.poles) => poles.map((p) => p.id ?? b.point(p.at));
-  const a = own(one.poles), rest = two.poles.slice(1, g.closed ? -1 : undefined);
-  const c = [a.at(-1)!, ...own(rest), ...(g.closed ? [a[0]!] : [])];
-  const copy = ids.take('sp');
-  b.entities.push({ id: copy, type: 'spline', points: c, ...two.form, ...(e.construction ? { construction: true } : {}) });
-  const edit: SketchEdit = { reshapeSpline: { id: e.id, points: a, ...one.form }, add: b.added, constraints: [], remove: [] };
-  const gone = new Set(e.points.filter((p) => !a.includes(p) && !c.includes(p)));
-  let lost = false;
-  for (const k of sketch.constraints) {
-    const refs = constraintRefs(k);
-    if (refs.some((r) => gone.has(r))) { edit.remove!.push(k.id); lost = true; }
-    else if (k.type === 'endpointTangent' || k.type === 'endpointCurvature') {
-      // its last end is now the second piece's
-      const set = { ...(k.a === e.id && k.aEnd === 'end' ? { a: copy } : {}), ...(k.b === e.id && k.bEnd === 'end' ? { b: copy } : {}) };
-      // a piece with no handle to speak of at that end has no direction to keep
-      const bare = ([[k.a, k.aEnd], [k.b, k.bEnd]] as const).some(([curve, end]) => { const p = (end === 'end' ? two : one).poles; return curve === e.id && dist(...(end === 'end' ? [p.at(-1)!.at, p.at(-2)!.at] : [p[0]!.at, p[1]!.at]) as [P2, P2]) <= 1e-7; });
-      if (bare) { edit.remove!.push(k.id); lost = true; }
-      else if (Object.keys(set).length > 0) edit.constraints!.push({ id: k.id, set });
-    }
-  }
-  for (const p of gone) if (!usedElsewhere(sketch, p, e.id)) edit.remove!.push(p);
+  // one cut, one point: the pieces share it
+  two.poles[0] = one.poles.at(-1)!;
+  if (g.closed) two.poles[two.poles.length - 1] = one.poles[0]!;
+  const { edit, lost, copy } = redraw(sketch, b, e, one, two, { start: true, end: true });
   // two Béziers stay smooth at the cut, as the two halves of a line stay parallel
-  if (!g.closed && 'bezier' in one.form && 'bezier' in two.form) b.relation({ type: 'endpointTangent', a: e.id, b: copy, aEnd: 'end', bEnd: 'start', opposed: false });
+  if (!g.closed && 'bezier' in one.form && 'bezier' in two.form) b.relation({ type: 'endpointTangent', a: e.id, b: copy!, aEnd: 'end', bEnd: 'start', opposed: false, smooth: true });
   const words = [...(g.bezier || g.nurbs ? [] : [t('sketch.splitPoles')]), ...(lost ? [t('sketch.splitPolesLost')] : [])];
   return { edit, ...(words.length ? { message: words.join('') } : {}) };
 }
@@ -1011,6 +1102,29 @@ function extensionOverlaps(geometry:Geometry,id:Id,g:Extract<Curve,{type:'line'|
 }
 
 /**
+ * A spline goes on past its end as a straight line along the tangent there, a curve of its own: the spline, its points and what holds them are not touched
+ * (ADR 0319). One drawn by its poles takes the tangency as a relation. One through its points has none, but its tangent at an end runs to the point
+ * beside it (ADR 0244), so that point on the line says the same.
+ */
+function extendSpline(sketch: Pick<SketchFeature, 'entities' | 'constraints'>, geometry: Geometry, ids: IdAllocator, e: Extract<SketchEntity, { type: 'spline' }>, g: Spline, click: P2, boundary?: Id): OpResult {
+  if (g.closed) return error('sketch.extendClosed');
+  const n = g.points.length, atEnd = dist(click, g.points[n - 1]!) < dist(click, g.points[0]!);
+  const [end, beside] = atEnd ? [n - 1, n - 2] : [0, 1], [p, q] = [g.points[end]!, g.points[beside]!];
+  if (!(dist(p, q) > SAME)) return error('sketch.extendNoDirection');
+  const way = unit(sub(p, q)), ray = { type: 'line' as const, a: sub(p, way), b: p, p1: '', p2: '', construction: false };
+  const ahead = hitsOf(geometry, e.id, ray, true).filter((h) => h.u - 1 > SAME);
+  const wanted = boundary !== undefined && boundary !== e.id;
+  const next = wanted ? ahead.find((h) => h.other === boundary) : ahead[0];
+  if (!next) return error(wanted ? 'sketch.extendBoundaryMissed' : 'sketch.extendNothing');
+  if (extensionOverlaps(geometry, e.id, ray, true, next)) return error('sketch.extendOverlap');
+  const b = new Parts(ids);
+  const line = b.line(e.points[end]!, pinOn(sketch, geometry, b, next, e.points), e.construction);
+  if (e.bezier || e.nurbs) b.relation({ type: 'endpointTangent', a: e.id, b: line, aEnd: atEnd ? 'end' : 'start', bEnd: 'start', opposed: !atEnd, smooth: true });
+  else b.relation({ type: 'pointOnCurve', point: e.points[beside]!, curve: line });
+  return { edit: { add: b.added }, message: [t('sketch.extendTangent'), ...freeEnds(geometry, b, [next])].join('') };
+}
+
+/**
  * Lengthens the end of a line or arc nearest `click` until it meets the first curve in its way — or, when `boundary` names
  * another curve (G08, P2-5), until it meets that curve, crossing any curves in between (an explicit target past a nearer
  * one). The new end lies on that curve; the old end goes (with what was attached to it), and so do the length and
@@ -1022,6 +1136,7 @@ export function extend(sketch: Pick<SketchFeature, 'entities' | 'constraints'>, 
   if(!click.every(Number.isFinite))return error('sketch.extendPointInvalid');
   const e = sketch.entities.find((x) => x.id === entityId);
   const g = geometry.get(entityId);
+  if (e?.type === 'spline' && g?.type === 'spline') return extendSpline(sketch, geometry, ids, e, g, click, boundary);
   if (!e || (e.type !== 'line' && e.type !== 'arc') || (g?.type !== 'line' && g?.type !== 'arc')) return error('sketch.extendNotCurve');
   const [at0, at1]: [P2, P2] = g.type === 'line' ? [g.a, g.b] : [add(g.c, scale([Math.cos(g.a0), Math.sin(g.a0)], g.r)), add(g.c, scale([Math.cos(g.a1), Math.sin(g.a1)], g.r))];
   const atEnd = dist(click, at1) < dist(click, at0);
@@ -1040,16 +1155,17 @@ export function extend(sketch: Pick<SketchFeature, 'entities' | 'constraints'>, 
   if(extensionOverlaps(geometry,entityId,g,atEnd,next))return error('sketch.extendOverlap');
   const shared=usedElsewhere(sketch,old,entityId);
   const b = new Parts(ids);
-  const x = b.point(next.at);
-  b.relation({ type: 'pointOnCurve', point: x, curve: next.other });
+  const x = pinOn(sketch, geometry, b, next, refsOf(e)), said = (words: string) => [words, ...freeEnds(geometry, b, [next])].join('');
+  // as in `trim`: the end of a spline that is now this curve's own end is on it as it is
+  const already = sketch.constraints.filter((k) => k.type === 'pointOnCurve' && k.point === x && k.curve === entityId && !(shared && e.type === 'line')).map((k) => k.id);
   if(shared) {
     if(e.type==='line') {
       const continuation=b.line(atEnd?old:x,atEnd?x:old,e.construction);
       b.relation({type:'parallel',a:entityId,b:continuation});
     } else b.arc(e.center,atEnd?old:x,atEnd?x:old,e.construction);
-    return {edit:{add:b.added},message:t('sketch.extendContinued')};
+    return {edit:{add:b.added,...(already.length?{remove:already}:{})},message:said(t('sketch.extendContinued'))};
   }
-  return { edit: { entities: [{ id: entityId, set: { [field]: x } }], add: b.added, remove: [old, ...stale(sketch, entityId)] }, message:t('sketch.extendCompleted') };
+  return { edit: { entities: [{ id: entityId, set: { [field]: x } }], add: b.added, remove: [old, ...stale(sketch, entityId), ...already] }, message:said(t('sketch.extendCompleted')) };
 }
 
 // ---------------------------------------------------------------- offset (C1.17)

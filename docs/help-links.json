@@ -14,6 +14,7 @@
     "delete-keep-body": "delete/keep body feature (ADR 0165): no item of the manual yet",
     "jog": "jog feature (ADR 0159): no item of the manual yet",
     "tool-intersect": "intersection curves sketch tool (ADR 0162): no item of the manual yet",
+    "sketch-curvature": "ADR 0320: dedicated e2e (sketch-curvature-comb.js), no manual item yet",
     "select-underdefined": "E6, ADR 0188: no item of the manual selects the entities that still have freedom",
     "tool-silhouette": "D3, ADR 0189; no manual item yet",
     "ruled-surface": "D5, ADR 0190; no manual item yet",
@@ -264,7 +265,8 @@
     "drw-dim-chamfer",
     "drw-baseline",
     "drw-ordinate",
-    "drw-arrange"
+    "drw-arrange",
+    "drw-repeats"
   ],
   "F4": [
     "concept.drawing-dimensions",

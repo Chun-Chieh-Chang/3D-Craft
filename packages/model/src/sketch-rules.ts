@@ -216,7 +216,7 @@ export function sketchError(sketch: Pick<SketchFeature, 'entities' | 'constraint
       const splines = [c.a, c.b].flatMap((id) => { const e = byId.get(id); return e?.type === 'spline' ? [e] : []; });
       if (splines.length === 0 || splines.some((e) => e.points.length < 3 || (e.nurbs?.degree ?? 2) < 2)) return t('sketch.curvatureNeedsPoles');
     }
-    if(c.type==='endpointTangent'&&(!['start','end'].includes(c.aEnd)||!['start','end'].includes(c.bEnd)||typeof c.opposed!=='boolean'))return t('sketch.endpointInvalid');
+    if(c.type==='endpointTangent'&&(!['start','end'].includes(c.aEnd)||!['start','end'].includes(c.bEnd)||typeof c.opposed!=='boolean'||(c.smooth!==undefined&&c.smooth!==true)))return t('sketch.endpointInvalid');
     if(c.type==='symmetricEntity'||c.type==='symmetricEntityPoint'){
       if(ks[0]!==ks[1]||(c.reverse!==undefined&&typeof c.reverse!=='boolean'))return t('sketch.symmetryKinds');
       const a=byId.get(c.a)!,b=byId.get(c.b)!;

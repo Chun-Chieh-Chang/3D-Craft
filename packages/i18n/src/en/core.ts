@@ -4,6 +4,7 @@ import type { Translation } from '../index';
 export const core: Translation = {
   'regen.sketchOver': 'The sketch is over defined',
   'regen.sketchUnsolved': 'The sketch cannot be solved',
+  'regen.roundCollapsed': 'This would shrink the circle or arc "{names}" to a point (radius 0), so the sketch does not accept it; dimension its radius, or use another relation or dimension',
   'regen.sketchCollapsed': 'This would shrink the line "{names}" to a point (length 0), so the sketch does not accept it; use another relation or dimension',
   'regen.sketchTooLarge': 'Too many connected entities and relations in one part of the sketch ({size} unknowns and equations) for the solver\'s memory, so the sketch is not solved; split it into several sketches, or connect fewer entities to each other',
   'regen.solverReloading': 'The sketch solver is restarting after running out of memory; try again in a moment',

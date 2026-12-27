@@ -554,6 +554,7 @@ code { font-family: Consolas, 'Cascadia Mono', monospace; font-size: var(--fs-xs
 .overlay-label.relation.related { background: var(--warn-soft); border-color: var(--warn); color: var(--warn-ink); }
 .overlay-label.relation.dim { opacity: 0.4; }
 .overlay-label.motion { font-size: var(--fs-xs); padding: 1px 3px; background: var(--card); border: 1px solid var(--under); border-radius: var(--r-xs); color: var(--under); }
+.overlay-label.comb { font-size: var(--fs-xs); padding: 1px 3px; background: var(--card); border: 1px solid var(--child); border-radius: var(--r-xs); color: var(--child); }
 .overlay-label.selected { background: var(--accent-soft); border-color: var(--accent); color: var(--accent-strong); }
 .overlay-label.over { color: var(--error); border-color: var(--error-line); background: var(--error-soft); }
 .overlay-label.hint { font-size: var(--fs-xs); padding: 1px 4px; background: var(--warn-soft); border: 1px solid var(--warn-line); border-radius: var(--r-xs); color: var(--warn-ink); }
@@ -1062,6 +1063,9 @@ html[lang="en"] .view-cube .cube-label { font-size: var(--fs-md); }
 .sw-panel .selection-box li button { border: 0; background: none; color: var(--faint); padding: 0 2px; cursor: pointer; visibility: hidden; }
 .sw-panel .selection-box li:hover button, .sw-panel .selection-box li.selected button { visibility: visible; }
 .sw-panel .selection-box li button:hover { color: var(--error); }
+.repeat-group { margin: 6px 0; }
+.repeat-what { flex: 1; min-width: 0; display: flex; flex-direction: column; overflow-wrap: anywhere; }
+.repeat-text { white-space: pre-line; }
 .sw-panel .pm-details { margin-top: 4px; }
 .sw-panel .pm-details > summary { color: var(--muted); font-size: var(--fs-sm); }
 .sw-panel .muted { font-size: var(--fs-sm); line-height: 1.45; margin: 2px 0; }

@@ -13,6 +13,7 @@
     "./check": "./src/check.ts",
     "./profiles": "./src/profiles.ts",
     "./cells": "./src/cells.ts",
+    "./comb": "./src/comb.ts",
     "./font": "./src/font.ts"
   },
   "dependencies": {

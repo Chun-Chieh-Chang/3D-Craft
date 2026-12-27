@@ -463,6 +463,33 @@ describe('drag-sweep trim (G07, P2-4)', () => {
     c.setTool('select');
   });
 
+  it('a stroke over two splines and the line one of them ends on trims all three at once; the end the line now has stays (ADR 0319)', async () => {
+    const pts = [[-10, 0], [-4, 9], [4, 9], [10, 0], [-10, 12], [-3, 3], [3, 3], [10, 12]] as const;
+    const h = new Host(applyCommand(applyCommand(createEmptyPart(), EMPTY_SKETCH), { type: 'addSketchItems', featureId: 'sketch1', entities: [
+      ...pts.map(([x, y], i) => ({ id: `p${i + 1}`, type: 'point' as const, x, y })),
+      { id: 'sp1', type: 'spline', points: ['p1', 'p2', 'p3', 'p4'], bezier: true }, { id: 'sp2', type: 'spline', points: ['p5', 'p6', 'p7', 'p8'] },
+      { id: 'v1', type: 'point', x: 9, y: -9 }, { id: 'v2', type: 'point', x: 9, y: 20 }, { id: 'l1', type: 'line', p1: 'v1', p2: 'v2' },
+      { id: 'b1', type: 'point', x: -20, y: 0 }, { id: 'b2', type: 'point', x: 20, y: 0 }, { id: 'l2', type: 'line', p1: 'b1', p2: 'b2' },
+    ], constraints: [{ id: 'c1', type: 'pointOnCurve', point: 'p4', curve: 'l2' }] }));
+    const c = new SketchController(h), before = h.history.doc, g = (id: string) => h.last!.geometry.get(id) as Extract<SolvedGeometry, { type: 'spline' }>;
+    c.setTool('trim');
+    // down past the line at x = 9: over the second spline, the end of the first, and the line to the right of where that ends
+    c.pointerMove(at(9.7, 14), false);
+    c.pointerDown(at(9.7, 14));
+    for (const y of [11.55, 6, 0.6, 0.5, 0.4]) c.pointerMove(at(9.75, y), true);
+    c.pointerMove(at(12, 0), true);
+    expect(overview(c).filter((s) => s.role === 'change').length).toBeGreaterThan(30); // both curves as they will be
+    c.pointerUp(at(12, -3));
+    await c.settled();
+    expect(h.history.doc).not.toBe(before);
+    expect(g('sp1').points.at(-1)![0]).toBeCloseTo(9, 7);
+    expect(g('sp2').points.at(-1)![0]).toBeCloseTo(9, 7);
+    expect(h.sketch().entities.find((e) => e.id === 'l2')).toMatchObject({ p2: 'p4' });
+    expect(h.last!.status).toBe('under');
+    h.history.undo();
+    expect(h.history.doc).toEqual(before);
+  });
+
   it('crossing the same segment again within one stroke trims it only once', async () => {
     const h = new Host();
     const c = new SketchController(h);

@@ -6,7 +6,7 @@ import type { Id } from './ids';
  * DOF status, mass properties and error lists are derived data and never stored.
  */
 
-export const SCHEMA_VERSION = 101;
+export const SCHEMA_VERSION = 102;
 
 /** Value expression (B5.2, B5.3): "20", "25.4mm", "30deg", "wall_t*2", "D1@草圖1/2", "property('厚度')"; see `expr/`. */
 export type Expr = string;
@@ -121,7 +121,8 @@ export type SketchConstraint =
   | { id: Id; type: 'perpendicular'; a: Id; b: Id }
   | { id: Id; type: 'tangent'; a: Id; b: Id }
   | { id:Id; type:'tangentExternal'|'tangentInternal'; a:Id; b:Id }
-  | { id:Id; type:'endpointTangent'; a:Id; b:Id; aEnd:'start'|'end'; bEnd:'start'|'end'; opposed:boolean }
+  /** `smooth` (v102, ADR 0318): the curves ran on into each other when it was made, so they may not turn back at the join. Absent: as before, either way. */
+  | { id:Id; type:'endpointTangent'; a:Id; b:Id; aEnd:'start'|'end'; bEnd:'start'|'end'; opposed:boolean; smooth?:true }
   /** Joined, tangent and of equal curvature there (G2, v101, ADR 0317); at least one of the two is a spline drawn by its poles. */
   | { id:Id; type:'endpointCurvature'; a:Id; b:Id; aEnd:'start'|'end'; bEnd:'start'|'end' }
   | { id: Id; type: 'concentric'; a: Id; b: Id }

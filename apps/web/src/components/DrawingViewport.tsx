@@ -60,8 +60,10 @@ import {
   type SceneItem,
   type ViewLines,
   type PreviewMesh,
+  hatchedPartAt,
+  partHatchLines,
 } from '@3db/drawing';
-import { sameDrawingRef, allViews, axesOf, axesToOrientation, canRotateView, turnAxes, orientationAxes, rollOrientation, displayOf, isShaded, type ViewOrientation, type ViewAxes, currentDrawingRevision, oppositeSide, page, drawingPageForOutput, projectedAxes, type Annotation, type Attachment, type AuxiliaryDrawingView, type ClosedOutline, sectionArrow, sectionLookAxes, type Dimension, type DrawingView, type Id, type Scale, type LocalSectionDrawingView, type SectionDrawingView, type SurfaceFinish, type ViewCorner, type ViewSide} from '@3db/model';
+import { sameDrawingRef, hatchPartsOf, hatchStyleOf, allViews, axesOf, axesToOrientation, canRotateView, turnAxes, orientationAxes, rollOrientation, displayOf, isShaded, type ViewOrientation, type ViewAxes, currentDrawingRevision, oppositeSide, page, drawingPageForOutput, projectedAxes, type Annotation, type Attachment, type AuxiliaryDrawingView, type ClosedOutline, sectionArrow, sectionLookAxes, type Dimension, type DrawingView, type Id, type Scale, type LocalSectionDrawingView, type SectionDrawingView, type SurfaceFinish, type ViewCorner, type ViewSide} from '@3db/model';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { store, useStore } from '../state/store';
 import type { DrawingPick } from '../state/drawing';
@@ -1051,7 +1053,9 @@ function ModelDrawingViewport() {
     const hit = viewUnder(p);
     capture(e);
     if (hit) {
-      d.select(hit.id);
+      // on the hatching of a part of an assembly, that part is chosen with the view (ADR 0321)
+      const part = hatchedPartAt(viewLines.get(hit.id), built.placed.get(hit.id)!, p, hatchStyleOf(hit, allDocViews), hatchPartsOf(hit, allDocViews));
+      if (part === null || !d.selectHatchPart(hit.id, part)) d.select(hit.id);
       // a locked view (B2.1) keeps its place: it is chosen, but not dragged, and that is said
       if (hit.locked) {
         d.notifyInfo(t('drawing.viewLocked'));
@@ -1724,6 +1728,11 @@ function ModelDrawingViewport() {
   })();
   const chosenFinishIds = new Set(drw.selection.filter((x) => x.kind === 'finish').map((x) => x.id));
   const chosenFinishItems = surfaceHit.filter((i) => chosenFinishIds.has(i.group));
+  /** The hatching of the part chosen in a section view (ADR 0321), as it is drawn now. */
+  const chosenHatch = useMemo((): SceneItem[] => {
+    const c = drw.hatchPart, v = c && curPage.views.find((x) => x.id === c.view), placed = c && built.placed.get(c.view);
+    return v && placed ? partHatchLines(viewLines.get(v.id), placed, c.component, hatchStyleOf(v, allDocViews), hatchPartsOf(v, allDocViews)).map((points) => ({ kind: 'polyline', points, style: 'thin' })) : [];
+  }, [drw.hatchPart, curPage.views, built, viewLines, allDocViews]);
   // the geometry of the tool's preview on the sheet
   const drawn = drag?.kind === 'draw' ? drag : pendingDraw ? { ...pendingDraw, to: drawCursor ?? pendingDraw.from } : null;
   const placementCursor = drag?.kind === 'placeDraw' ? drag.to : pendingPlacement ? drawCursor : null;
@@ -1806,6 +1815,7 @@ function ModelDrawingViewport() {
         <div className="drawing-paper" data-svg dangerouslySetInnerHTML={{ __html: svg }} />
         <svg className="drawing-overlay" data-overlay width={sheet.width * PX} height={sheet.height * PX} viewBox={`0 0 ${sheet.width} ${sheet.height}`}>
           {chosen.length > 0 && <Highlight pixel={pan.zoom * PX} items={chosen} height={sheet.height} color="var(--accent)" />}
+          {chosenHatch.length > 0 && <g data-hatch-part={drw.hatchPart!.component}><Highlight pixel={pan.zoom * PX} items={chosenHatch} height={sheet.height} color="var(--accent)" /></g>}
           {chosenFinishItems.length > 0 && <Highlight pixel={pan.zoom * PX} items={chosenFinishItems} height={sheet.height} color="var(--accent)" />}
           {chosenAnnotationItems.length > 0 && <Highlight pixel={pan.zoom * PX} items={chosenAnnotationItems} height={sheet.height} color="var(--accent)" />}
           {tool?.kind === 'annotate' && tool.first?.edge && (() => {

@@ -33,6 +33,23 @@ export function chamferSecond(corner: number, distance: number, angle: number): 
   return angle > 0 && rest > 1e-9 ? (distance * Math.sin(angle)) / Math.sin(rest) : null;
 }
 
+/** The other way round: the angle (radians) of a chamfer that takes `distance` off one face and `second` off the other. Zero or less when `second` is. */
+export function chamferAngle(corner: number, distance: number, second: number): number {
+  return Math.atan2(second * Math.sin(corner), distance - second * Math.cos(corner));
+}
+/**
+ * The angle (degrees) of a chamfer whose end on the second face was at `from` and is dragged along that face, the first distance kept; `axis` is what one mm
+ * along the face is on the screen. It is as fine as a pixel is worth where the drag has come to: near a right angle a pixel is a small part of a degree.
+ */
+export function draggedChamferAngle(corner: number, distance: number, from: number, delta: P2, axis: P2): number {
+  const n = axis[0] * axis[0] + axis[1] * axis[1];
+  if (![corner, distance, from, n, ...delta].every(Number.isFinite) || n === 0) throw new Error('Invalid pointer coordinates');
+  const second = from + (delta[0] * axis[0] + delta[1] * axis[1]) / n;
+  const chord = distance * distance + second * second - 2 * distance * second * Math.cos(corner);
+  const perPixel = ((distance * Math.sin(corner)) / chord) * (180 / Math.PI) / Math.sqrt(n);
+  return toStep((chamferAngle(corner, distance, second) * 180) / Math.PI, Math.min(1, dragStep(perPixel)));
+}
+
 /** `p` turned about the axis through `origin` along the unit vector `dir`, by `degrees`. */
 export function turned(p: ArrayLike<number>, origin: ArrayLike<number>, dir: V3, degrees: number): V3 {
   const a = (degrees * Math.PI) / 180, v = sub(p, origin), c = Math.cos(a), s = Math.sin(a), k = dot(dir, v) * (1 - c), x = cross(dir, v);

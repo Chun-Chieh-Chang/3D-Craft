@@ -316,6 +316,20 @@ describe('the sketch menu', () => {
     ]);
   });
 
+  it('on a circle the curvature comb is offered too (ADR 0320); a line, which has none, is not', () => {
+    const h = new Host();
+    const c = new Controller(h);
+    c.setTool('circle');
+    click(c, 0, 0);
+    click(c, 10, 0);
+    c.escape();
+    c.escape();
+    const hit = c.contextPick(at(0, 10));
+    const ids = menus.menuIds(menus.sketchMenu(sketchState(h), c, h.sketch(), hit));
+    expect(ids).toContain('sketch-curvature');
+    expect(ids.indexOf('sketch-curvature')).toBe(ids.indexOf('sketch-select-chain') + 1);
+  });
+
   it('移動／複製 → 移動圖元 starts the tool on what the right click selected (ADR 0178)', async () => {
     // the registry's command acts on the store's sketcher: this controller is it for the test
     const { store } = await import('../../apps/web/src/state/store');

@@ -1,5 +1,14 @@
 # 3D-Craft 開發日誌 (DEV_LOG.md)
 
+## 2026-12-27 — 每週上游同步、五處 `BRepBuilderAPI_Copy` 結案、512 MiB 重測、Windows 發行流程改寫
+
+- **Q7 每週上游同步（3D-Builder `22165670..bf262574`）**：帶進 ADR 0318～0323 的程式、測試與對應文件（圓弧不再縮成點、相切不折返、樣條修剪與延伸、曲率梳、點剖面線選零件、重複尺寸、模型上拖曳可變圓角半徑與倒角角度）；Part schema 101 → 102、Drawing 結構補頁索引，Schema 版號跟上游。略過上游的版號提升、發行紀錄、`handoff.md`、`DEV_LOG.md`、AGENTS §2.3 與 `tag-release.yml`；版號維持 0.12.0。84 檔、1 處衝突：`packages/kernel/src/kernel.ts` 抽出 `lawEnds` 時，保留 3D-Craft 對 `ex.Current()` 的 `arena.own`（libcascade 3.1.0，AGENTS §3.5）。上游 `tests/phase5/drawing-find-repeats.test.ts` 的排序洗牌改用 `tests/support/shuffle.ts`（ADR 1009）。
+- **Q6 結案**：新增 `packages/kernel/test/copy-builder-heap.test.ts`，逐一量測仍用 `BRepBuilderAPI_Copy` 的五處（偏移面 distance 0／3、加厚、合併圓角碎面、精確圓角）。每處先 `fill` 用掉堆積餘裕，再以 `freesNothing` 跑同一運算當對照：對照 +30.8～+228.8 MiB，現行全部 +0.0 MiB、`liveShapes` 不變。五處皆不必改寫，宣告關閉。
+- **Q2 512 MiB 門檻重測**：`tests/phase8/heap-threshold-boolean.test.ts`，螺牙布林 2000 次、逐次讀 `wasmMemory.buffer.byteLength`：起點 128.0 MiB，每 200 次皆 +0.0 MiB，`shouldRestartHeap` 從未觸發（門檻 512 MiB），耗時 731.5 s。這是「2000 次內看不到成長」，不是零洩漏的證明；門檻暫維持 512 MiB。
+- **M5 工作項 1 起手**：`.github/workflows/windows-release-package.yml` 所有安裝路徑由 `3D-Builder` 改為 `3D-Craft`；升級輸入改選填，第一版沒有前一版時明列升級未驗證；新增與 3D-Builder v0.19.0 並存檢查（先裝 3D-Builder 並快照檔案 SHA-256 與解除安裝登錄，再裝／卸 3D-Craft 後逐一比對）；`scripts/verify-windows-release-mcp.mjs` 接受無前一版。**3D-Craft 自己的版本號起點仍待使用者決定，流程尚未在 GitHub 觸發。**
+- **紅隊四問**：輸入破壞：Heap 量測先斷言 `wasmMemory.buffer.byteLength > 0`，五處皆附會成長的 `freesNothing` 對照，工作流程的版號與 SHA 皆正規式驗證。拓樸／幾何：Q6 用會實質走到分支的幾何（斷言 `lastFilletMerge` 為 `merged`、`exactRoundLog` 為兩次 `exact`），Q2 用歷史上最會長堆的螺牙切除。依賴鏈：schema 102 與 migration、i18n、`check-deps.mjs` 子路徑、`docs/repository-inventory.md` 全數對齊；`lawEnds` 保留 `arena.own(ex.Current())`。真實性：全以 `wasmMemory` 實測，並存檢查比對真實檔案雜湊與登錄，無代理指標與假資料。
+- **驗證**：`npm run prepush` 通過；同步相關 13 個測試檔 150／151（唯一失敗為 `tests/phase1/value-handle.test.ts` 的 60 組可變圓角在 4 worker 並行下 126.8 s 逾 120 s 限，單檔重跑 32.0 s 通過，未放寬門檻）；Q6 5／5、Q2 1／1 通過。完整 `npm test` 與 `npm run verify:ui` 尚未跑。
+
 ## 2026-12-27 — 八題裁決（全選 A）：M5 開工、門檻重測、M2 條文修訂、DFM 與凍結點取消
 
 - **裁決**（可點選題頁 `out/next-decisions.html` 匯出，八題皆選 A）：

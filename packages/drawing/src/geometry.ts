@@ -155,6 +155,23 @@ function insidePolygon(poly: readonly (readonly [number, number])[], x: number, 
   return inside;
 }
 
+/** Whether a point is inside the outline of a detail, a cropped view or a local section. */
+export function insideOutline(outline: ClosedOutline, x: number, y: number): boolean {
+  if (outline.kind === 'circle') return Math.hypot(x - outline.centre[0], y - outline.centre[1]) <= outline.radius;
+  return insidePolygon(outlinePoints(outline), x, y);
+}
+
+/** Whether a point is inside the region boundary polylines bound, by the even-odd rule `hatch` fills it by: the polylines may be in any order and direction. */
+export function insideBoundary(boundary: readonly (readonly number[])[], x: number, y: number): boolean {
+  let inside = false;
+  for (const l of boundary)
+    for (let i = 0; i + 3 < l.length; i += 2) {
+      const [ax, ay, bx, by] = [l[i]!, l[i + 1]!, l[i + 2]!, l[i + 3]!];
+      if (ay > y !== by > y && x < ((bx - ax) * (y - ay)) / (by - ay) + ax) inside = !inside;
+    }
+  return inside;
+}
+
 /**
  * Where the segment p–q crosses the segment a–b, as the parameter along p–q, or null when they do not cross (parallel counts as not, and a crossing beyond
  * the outline's own segment does not count either). Used to cut a line at the outline of a cropped view.

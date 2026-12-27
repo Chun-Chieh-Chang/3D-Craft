@@ -79,7 +79,7 @@ import { DrawingStore, type DrawingSource, type DrawingState } from './drawing';
 import { buildSource } from './partSource';
 import { dxfText, flatPatternDxf, importDxf, surveyDxf, type DxfImport, type DxfSurvey } from '@3db/drawing';
 import { calibrateOutlineReference, candidateModelContours, closeContour, compareOutlineSets, confirmOutlineReference } from '@3db/regen/outline';
-import type { FlatReport, OutlineReference, OutlineSetComparison, Point2, SheetCheck, ValueCorner } from '@3db/regen';
+import type { FlatReport, OutlineReference, OutlineSetComparison, Point2, SheetCheck, ValueCorners } from '@3db/regen';
 import type { ChamferFeature, FilletFeature } from '@3db/model';
 import { orderProblem, suppressionTargets, type SuppressAction } from '@3db/regen/dag';
 import { areasOf, pickArea, type AreaPick, type AreasOf } from '@3db/sketch/cells';
@@ -904,7 +904,7 @@ class AppStore {
   }
 
   /** Where the fillet or chamfer being edited can be dragged (ADR 0312). */
-  valueCorner(feature: FilletFeature | ChamferFeature, seq: number): Promise<ValueCorner | null> {
+  valueCorner(feature: FilletFeature | ChamferFeature, seq: number): Promise<ValueCorners | null> {
     return this.api.valueCorner(feature, seq);
   }
 

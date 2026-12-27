@@ -8,6 +8,7 @@ export * from './pick';
 export * from './scene';
 export * from './svg';
 export * from './geometry';
+export * from './sectionHatch';
 export * from './dimension';
 export * from './autoDimension';
 export * from './repeatedDimensions';

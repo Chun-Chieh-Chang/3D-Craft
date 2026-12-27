@@ -17,10 +17,10 @@ export interface Cell {
 /** Why some cells make no region: the outline comes back to a point it has been through. */
 export type CellProblem = 'pinch';
 
-type Drawn = Exclude<SolvedGeometry, { type: 'point' | 'text' }>;
-interface Source { id: Id; g: Drawn; curve: Curve; closed: boolean }
+export type Drawn = Exclude<SolvedGeometry, { type: 'point' | 'text' }>;
+export interface Source { id: Id; g: Drawn; curve: Curve; closed: boolean }
 /** A stretch of one curve that turns little enough to be crossed by another such stretch in a way that can be sampled. */
-interface Span { source: number; index: number; u0: number; u1: number; h: Pole['h'][]; box: [number, number, number, number] }
+export interface Span { source: number; index: number; u0: number; u1: number; h: Pole['h'][]; box: [number, number, number, number] }
 interface Piece { source: number; u0: number; u1: number; from: number; to: number; line: P2[]; area: number }
 interface Half { piece: number; forward: boolean; loop: number }
 
@@ -145,8 +145,13 @@ function onto(b: Span, p: P2): { t: number; h: number } {
   return { t, h: (q.d[0] * (p[1] - q.p[1]) - q.d[1] * (p[0] - q.p[0])) / l };
 }
 
+/** The length of the lines from pole to pole. */
+const legs = (s: Span): number => s.h.slice(1).reduce((sum, q, i) => { const p = s.h[i]!; return sum + Math.hypot(q[0] / q[2] - p[0] / p[2], q[1] / q[2] - p[1] / p[2]); }, 0);
+
 /** Where two stretches cross or touch, as their own parameters 0 to 1; `overlap` when they run on each other. */
 function meet(a: Span, b: Span): { hits: [number, number][]; overlap: boolean } {
+  // walked along the shorter: seen from far off a short stretch the foot on it is nowhere, and a crossing between two such steps was missed
+  if (legs(b) < legs(a)) { const r = meet(b, a); return { hits: r.hits.map(([s, t]) => [t, s]), overlap: r.overlap }; }
   if (a.h.length === 2 && b.h.length === 2) {
     const [p, q, r, s] = [a.h[0]!, a.h[1]!, b.h[0]!, b.h[1]!], d: P2 = [q[0] - p[0], q[1] - p[1]], e: P2 = [s[0] - r[0], s[1] - r[1]], den = d[0] * e[1] - d[1] * e[0];
     if (Math.abs(den) > 1e-3 * Math.hypot(...d) * Math.hypot(...e)) {
@@ -184,6 +189,78 @@ function meet(a: Span, b: Span): { hits: [number, number][]; overlap: boolean } 
     if (h < -TOL) { root(lo, m, sign); root(m, hi, -sign); } else if (h < TOL) take(m);
   }
   return { hits, overlap: false };
+}
+
+/** Where two curves cross: the parameter on the first (as `curveOf` counts), and the place. */
+export interface Crossing { u: number; at: P2 }
+
+// a solve makes new curves and none is changed after: under a moving cursor the same ones are asked for again and again
+const CROSSINGS = new WeakMap<SolvedGeometry, WeakMap<SolvedGeometry, Crossing[]>>();
+const SPANS = new WeakMap<SolvedGeometry, { s: Source; spans: Span[] } | null>();
+/** A curve as the stretches it is taken in, each a rational Bézier. */
+export function spanned(g: Drawn): { s: Source; spans: Span[] } | null {
+  let r = SPANS.get(g);
+  if (r === undefined) {
+    const s = sourceOf('', g);
+    SPANS.set(g, (r = s && { s, spans: spansOf(s, 0) }));
+  }
+  return r;
+}
+
+/** On which side of a curve a place is and how far, by the stretch of it that is nearest; null when none has it beside it. */
+function sideOf(spans: Span[], p: P2): number | null {
+  let best: number | null = null;
+  for (const b of spans) {
+    const q = onto(b, p);
+    if (q.t < -1e-9 || q.t > 1 + 1e-9 || Math.abs(apart(bezierAt(b.h, q.t).p, p) - Math.abs(q.h)) > TOL) continue;
+    if (best === null || Math.abs(q.h) < Math.abs(best)) best = q.h;
+  }
+  return best;
+}
+
+/**
+ * The places where `a` passes from one side of `b` to the other, in order along `a`; an end of `b` that stands on `a` is one too. A touch is none, nor is a
+ * stretch where they run on each other. Curves are taken as far as they are drawn.
+ */
+export function crossingsOf(a: Drawn, b: Drawn): Crossing[] {
+  let of = CROSSINGS.get(a);
+  if (!of) CROSSINGS.set(a, (of = new WeakMap()));
+  let r = of.get(b);
+  if (!r) of.set(b, (r = crossed(a, b)));
+  return r;
+}
+
+function crossed(a: Drawn, b: Drawn): Crossing[] {
+  const [x, y] = [spanned(a), spanned(b)];
+  if (!x || !y) return [];
+  const [k0, k1] = [x.s.curve.knots[0]!, x.s.curve.knots.at(-1)!], whole = k1 - k0;
+  const at = (u: number, below = false) => evalAt(x.s.curve, u, below);
+  const walk = (u: number, way: 1 | -1): number => {
+    for (let w = 1e-6 * whole; w < 0.05 * whole; w *= 2) {
+      let v = u + way * w;
+      if (v < k0 || v > k1) { if (!x.s.closed) return 0; v += v < k0 ? whole : -whole; }
+      const h = sideOf(y.spans, at(v).p);
+      if (h === null) return 0;
+      if (Math.abs(h) > 1e-8) return Math.sign(h);
+    }
+    return 0;
+  };
+  const found: Crossing[] = [];
+  for (const p of x.spans) for (const q of y.spans) {
+    if (p.box[0] > q.box[2] || q.box[0] > p.box[2] || p.box[1] > q.box[3] || q.box[1] > p.box[3]) continue;
+    for (const [s, t] of meet(p, q).hits) {
+      const u = p.u0 + s * (p.u1 - p.u0), v = q.u0 + t * (q.u1 - q.u0), db = evalAt(y.s.curve, v).d;
+      const turn = (d: P2) => (d[0] * db[1] - d[1] * db[0]) / (Math.hypot(...d) * Math.hypot(...db) || Infinity);
+      const [before, after] = [turn(at(u, true).d), turn(at(u).d)];
+      if (Math.min(Math.abs(before), Math.abs(after)) > 1e-3 ? before * after < 0 : walk(u, 1) * walk(u, -1) >= 0) continue;
+      found.push({ u, at: at(u).p });
+    }
+  }
+  found.sort((m, n) => m.u - n.u);
+  const same = (m: Crossing, n: Crossing, mid: number) => apart(m.at, n.at) < 2 * TOL && apart(at(mid > k1 ? mid - whole : mid).p, m.at) < 2 * TOL;
+  const out = found.filter((c, i) => i === 0 || !same(found[i - 1]!, c, (found[i - 1]!.u + c.u) / 2));
+  if (x.s.closed && out.length > 1 && same(out.at(-1)!, out[0]!, (out.at(-1)!.u + out[0]!.u + whole) / 2)) out.pop();
+  return out;
 }
 
 /** Points nearer than the sketch tells apart are one place. */

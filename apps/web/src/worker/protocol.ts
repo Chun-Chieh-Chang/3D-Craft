@@ -385,8 +385,8 @@ export type DrawingElementsResult = { elements: (ElementFacts | { error: string 
 
 export interface KernelApi {
   entranceTarget(refs: Ref[], seq: number): Promise<import('@3db/regen').EntranceTarget>;
-  /** Where a fillet or a chamfer being edited can be dragged (ADR 0312), on the model of rebuild `seq`; null when that is no longer the model, or when it has no corner. */
-  valueCorner(feature: import('@3db/model').FilletFeature | import('@3db/model').ChamferFeature, seq: number): Promise<import('@3db/regen').ValueCorner | null>;
+  /** Where a fillet or a chamfer being edited can be dragged (ADR 0312), on the model of rebuild `seq`; null when that is no longer the model. */
+  valueCorner(feature: import('@3db/model').FilletFeature | import('@3db/model').ChamferFeature, seq: number): Promise<import('@3db/regen').ValueCorners | null>;
   init(): Promise<{ occtMs: number; gcsMs: number }>;
   /** The language of the messages the worker makes (errors, warnings); what it made before keeps its language. */
   setLocale(locale: Locale): Promise<void>;

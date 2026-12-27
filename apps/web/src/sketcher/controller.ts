@@ -62,6 +62,7 @@ import {
   type RelationBody,
   type Snap,
 } from '@3db/sketch/interact';
+import { bends, combScale, type Bent } from '@3db/sketch/comb';
 import type { P2, SolvedGeometry } from '@3db/sketch';
 import { angleStep, DEFAULT_SNAPS, extensionSnap, gridPoint, intersectionSnap, lengthStep, perpendicularSnap, quadrantSnap, quickSettings, tangentSnap, visibleGridSpacing, type SnapItem, type SnapSettings } from '@3db/sketch/snaps';
 import { snapHold, type HoldCandidate, type HoldKind } from './snap-hold';
@@ -81,6 +82,7 @@ import {
   extend,
   fillet,
   hitsOf,
+  refsOf,
   isCurve,
   mergePoints,
   mirror,
@@ -291,6 +293,19 @@ export interface EntryView {
   focus: number;
 }
 
+/** Curvature combs (ADR 0320): of which curves, and how they are drawn. A way of looking, so it is not in the document and ends with the sketch. */
+export interface CombView {
+  ids: Id[];
+  /** The length of a tooth (mm) for a curvature of 1/mm, and the longest one drawn. Set when curves are added or taken away and then kept, so that dragging a point shows what it does; 0 while there was nothing bent to set it by. */
+  scale: number;
+  limit: number;
+  teeth: number;
+  /** What the user multiplies the scale by. */
+  factor: number;
+}
+export const COMB_FACTOR = [0.1, 10] as const;
+export const COMB_TEETH = [20, 400] as const;
+
 export interface ControllerView {
   autoDimensions?: (AutoDimensionRow & { checked: boolean })[];
   autoDimensionBusy?: boolean;
@@ -314,6 +329,8 @@ export interface ControllerView {
   /** The set grid spacing while the grid snap is on (it is drawn then, stepped up when zoomed out); null when it is off. */
   grid: number | null;
   preview: PreviewShape[];
+  /** The curvature combs that are on (ADR 0320). */
+  comb?: CombView | null;
   /** Entities picked so far by the dimension tool. */
   picks: Id[];
   /** Where the dimension tool has picked a crossing of two lines: not a point of the sketch yet, so it is drawn from here (ADR 0212). */
@@ -432,6 +449,7 @@ export class SketchController {
   private dimensionDrag: { id: Id; from: P2; text: P2; position: P2; moved: boolean } | null = null;
   private box: { a: P2; b: P2 } | null = null;
   private options: ToolOptions = { ...DEFAULT_OPTIONS };
+  private comb: CombView | null = null;
   /** An operation (trim, round, mirror …) being checked by the solver: clicks wait until it is done. */
   private busy = false;
   /** See ControllerView.message: the text and the selection it was said for. */
@@ -490,6 +508,7 @@ export class SketchController {
       quickSnap: this.quick,
       grid: this.gridShown(),
       preview: this.previewShapes(),
+      comb: this.comb,
       picks: [...this.picks],
       pickedCrossings: this.tool === 'split' ? this.clicks.map(c => c.p) : this.picks.flatMap((id) => (this.crossings.has(id) ? [this.crossings.get(id)!.p] : [])),
       cursor: this.cursor,
@@ -1167,6 +1186,37 @@ export class SketchController {
     const c = this.sketch().constraints.find((x) => x.id === constraintId);
     if (!c || !isDimension(c)) return;
     this.host.execute({ type: 'setDimensionPosition', featureId: this.host.featureId, constraintId, position: [position[0], position[1]] });
+    this.changed();
+  }
+
+  /** The selected curves that can have a curvature comb: a line is bent nowhere. */
+  private bent(ids: Iterable<Id>): Id[] {
+    const geometry = this.geometry();
+    return [...ids].filter((id) => bends(geometry.get(id)));
+  }
+
+  /** Turns the combs of the selected curves on, or off when all of them have theirs (ADR 0320). */
+  toggleCombs(): void {
+    const chosen = this.bent(this.selection), on = new Set(this.comb?.ids);
+    if (chosen.length === 0) return this.comb ? this.hideCombs() : this.notice(t('sketch.comb.select'));
+    const off = chosen.every((id) => on.has(id));
+    for (const id of chosen) if (off) on.delete(id); else on.add(id);
+    const geometry = this.geometry(), ids = this.bent(on), fit = combScale(ids.map((id) => geometry.get(id) as Bent));
+    this.comb = ids.length === 0 ? null : { teeth: 80, factor: 1, ...this.comb, ids, ...(fit ?? { scale: 0, limit: 0 }) };
+    this.changed();
+  }
+
+  /** How the combs are drawn. A value that makes no sense is refused, not changed to one that does. */
+  setComb(change: Partial<Pick<CombView, 'factor' | 'teeth'>>): void {
+    if (!this.comb) return;
+    const { factor, teeth } = { ...this.comb, ...change };
+    if (!(factor >= COMB_FACTOR[0] && factor <= COMB_FACTOR[1] && Number.isInteger(teeth) && teeth >= COMB_TEETH[0] && teeth <= COMB_TEETH[1])) throw new RangeError(`comb: factor ${factor}, teeth ${teeth}`);
+    this.comb = { ...this.comb, factor, teeth };
+    this.changed();
+  }
+
+  hideCombs(): void {
+    this.comb = null;
     this.changed();
   }
 
@@ -2308,7 +2358,7 @@ export class SketchController {
     const edits: SketchEdit[] = [];
     for (const [id, p] of at) {
       const r = trim(sketch, geometry, ids, id, p);
-      if (!('error' in r)) edits.push(r.edit); // a curve the op cannot trim (a spline, a point) is left out of the sweep
+      if (!('error' in r)) edits.push(r.edit); // a curve the op cannot trim (an ellipse, an offset) is left out of the sweep
     }
     return edits.length > 0 ? mergeEdits(edits) : null;
   }
@@ -3137,6 +3187,7 @@ function mergeEdits(edits: SketchEdit[]): SketchEdit {
   const remove = new Set<Id>();
   const addEntities: SketchEntity[] = [];
   const addConstraints: SketchConstraint[] = [];
+  const reshape = edits.flatMap((e) => e.reshapeSpline ?? []);
   for (const e of edits) {
     entities.push(...(e.entities ?? []));
     constraints.push(...(e.constraints ?? []));
@@ -3144,7 +3195,10 @@ function mergeEdits(edits: SketchEdit[]): SketchEdit {
     addEntities.push(...(e.add?.entities ?? []));
     addConstraints.push(...(e.add?.constraints ?? []));
   }
+  // an end one curve lost may be where another was cut off and now ends (ADR 0319): it stays
+  for (const p of [...entities.flatMap((x) => Object.values(x.set).flat()), ...reshape.flatMap((r) => r.points), ...addEntities.flatMap(refsOf)]) if (typeof p === 'string') remove.delete(p);
   const out: SketchEdit = {};
+  if (reshape.length) out.reshapeSpline = reshape;
   if (entities.length) out.entities = entities;
   if (constraints.length) out.constraints = constraints;
   if (remove.size) out.remove = [...remove];
@@ -3177,7 +3231,7 @@ function editPreviewShapes(edit: SketchEdit, geometry: Geometry): PreviewShape[]
     const pts = controlSamples(poles, nurbs);
     for (let i = 1; i < pts.length; i++) shapes.push({ kind: 'line', a: pts[i - 1]!, b: pts[i]!, role });
   };
-  if (edit.reshapeSpline) spline(edit.reshapeSpline.points, 'nurbs' in edit.reshapeSpline ? edit.reshapeSpline.nurbs : undefined, 'change');
+  for (const r of edit.reshapeSpline ? [edit.reshapeSpline].flat() : []) spline(r.points, 'nurbs' in r ? r.nurbs : undefined, 'change');
   for (const en of edit.add?.entities ?? []) {
     if (en.type === 'spline' && (en.bezier || en.nurbs)) spline(en.points, en.nurbs, 'add');
     if (en.type === 'offsetCurve') {

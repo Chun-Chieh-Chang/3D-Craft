@@ -86,7 +86,7 @@ const PART: DocMenu = {
         g('draw', ['tool-line', 'tool-centerline', 'tool-rect', 'tool-centerRect', 'tool-circle', 'tool-perimeterCircle', 'tool-arc', 'tool-tangentArc', 'tool-threePointArc', 'tool-slot', 'tool-polygon', 'tool-point', 'tool-text', 'tool-ellipse', 'tool-bezier']),
         g('sketchModify', ['tool-trim', 'tool-split', 'tool-extend', 'tool-sketchFillet', 'tool-sketchChamfer', 'tool-offset']),
         g('transform', ['tool-mirror', 'tool-moveEntities', 'tool-copyEntities', 'tool-rotateEntities', 'tool-scaleEntities', 'tool-stretchEntities', 'tool-linearPattern', 'tool-circularPattern']),
-        g('relations', ['tool-dimension', 'tool-autoDimension', 'construction', 'select-underdefined', 'automatic-relations']),
+        g('relations', ['tool-dimension', 'tool-autoDimension', 'construction', 'sketch-curvature', 'select-underdefined', 'automatic-relations']),
         g('sketchReference', ['tool-convert', 'tool-pierce', 'tool-intersect', 'tool-silhouette', 'sketch-picture', 'sketch-dxf']),
         g('finish', ['exit-sketch']),
       ],
@@ -169,7 +169,7 @@ const DRAWING: DocMenu = {
       label: 'tab.annotation',
       groups: [
         g('dimensions', ['drw-dimension']),
-        g('dimensionLayout', ['drw-baseline', 'drw-ordinate', 'drw-arrange']),
+        g('dimensionLayout', ['drw-baseline', 'drw-ordinate', 'drw-arrange', 'drw-repeats']),
         g('notes', ['drw-note', 'drw-revision', 'drw-datum', 'drw-fcf', 'drw-surface']),
         g('centres', ['drw-centre-mark', 'drw-centre-line']),
       ],

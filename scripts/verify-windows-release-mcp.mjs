@@ -6,8 +6,9 @@ import { tmpdir } from 'node:os';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js';
 
-const [launcher, version, previousVersion] = process.argv.slice(2);
-assert.ok(launcher && version && previousVersion, 'Provide the installed launcher, version and previous version');
+const [launcher, version, previousArg] = process.argv.slice(2);
+assert.ok(launcher && version, 'Provide the installed launcher and version');
+const previousVersion = previousArg && previousArg !== 'null' ? previousArg : null;
 const port = 38923;
 const workspace = await mkdtemp(join(tmpdir(), '3db-windows-upgrade-'));
 
@@ -49,6 +50,6 @@ for (let cycle = 1; cycle <= 2; cycle++) {
   assert.equal(await isListening(), false, 'Installed sidecar left its port open after client shutdown');
   cycles.push({ cycle, port, released: true });
 }
-const report = { previousVersion, version, upgradedInPlace: true, cycles };
+const report = { previousVersion, version, upgradedInPlace: previousVersion !== null, cycles };
 await writeFile('out/windows-release/upgrade-verification.json', JSON.stringify(report, null, 2) + '\n');
 console.log(JSON.stringify(report));

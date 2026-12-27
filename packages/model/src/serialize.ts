@@ -282,6 +282,8 @@ const migrations: Record<number, (doc: Json) => Json> = {
   99: (doc) => doc,
   // v101: two curves may meet with equal curvature (`endpointCurvature`, ADR 0317). Nothing to convert; an older version refuses the file rather than lose the relation.
   100: (doc) => doc,
+  // v102: a tangency at an end may say it is smooth (`smooth`, ADR 0318). Nothing to convert, a file without it solves as it did; an older version refuses the file rather than draw a cusp.
+  101: (doc) => doc,
 };
 
 /**

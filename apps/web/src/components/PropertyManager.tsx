@@ -115,6 +115,7 @@ import {
 import type { RebuildPayload, SketchSolvePayload } from '../worker/protocol';
 import type { SolvedGeometry } from '@3db/sketch';
 import { constraintsOf, conditionEnds, dimensionText, measuredText, mid } from '@3db/sketch/interact';
+import { bends, tightest } from '@3db/sketch/comb';
 import { findSketchPatternGroupForSelection, fromStoredPatternSpec, type PatternSpec } from '@3db/sketch/ops';
 import { relationsOffered } from '../sketcher/relationsOffered';
 import { referenceRows, withReplacedRef, type ReferenceRow, type UnresolvedRef } from '../sketcher/sketch-references';
@@ -124,7 +125,8 @@ import { store, useSketcherView, useStore, type FilletGroup } from '../state/sto
 import { accepts, attachFlip, axisDefinitionFor, fill, filled, planeDefinitionFor, pointDefinitionFor, slotsOf } from '../state/datumSlots';
 import { AXIS_MODE_LABEL, DATUM_ITEMS, DIMENSION_LABEL, FEATURE_LABEL, featureLabel, PLANE_MODE_LABEL, POINT_MODE_LABEL, RELATION_LABEL, SKETCH_STATUS_LABEL, TOOL_LABEL } from '../strings';
 import { Icon } from './Icon';
-import type { ControllerView, SketchController, SketchFix } from '../sketcher/controller';
+import { COMB_FACTOR, COMB_TEETH, type CombView, type ControllerView, type SketchController, type SketchFix } from '../sketcher/controller';
+import { radiusText } from '../sketcher/overlay';
 import type { SketchIssue } from '@3db/sketch/check';
 import type { EntityFreedom } from '@3db/sketch';
 import type { AreaPick } from '@3db/sketch/cells';
@@ -843,6 +845,32 @@ function ReferencesBox({ f, sketcher }: { f: SketchFeature; sketcher: SketchCont
 }
 
 /** 「檢查草圖用於特徵」 (C1.35): what keeps the sketch from making a profile; click one to see where, and 「修復草圖」 for what needs no decision. */
+/** The curvature combs that are on (ADR 0320): the smallest radius of each curve, how long and how close the teeth are, and off. */
+function CombBox({ f, comb, solve, sketcher }: { f: SketchFeature; comb: CombView; solve: SketchSolvePayload | null; sketcher: SketchController }) {
+  const curves = comb.ids.flatMap((id) => { const g = solve?.geometry.get(id); return bends(g) ? [{ id, at: tightest(g) }] : []; });
+  if (curves.length === 0) return null;
+  return (
+    <section className="pm-group" data-sketch-comb>
+      <h4>{t('sketch.comb.title')}</h4>
+      <ul className="selection-box">
+        {curves.map(({ id, at }) => <li key={id} data-comb-curve={id}>{describe(f, id)} · {at ? t('sketch.comb.smallest', { radius: radiusText(at.radius) }) : t('sketch.comb.straight')}</li>)}
+      </ul>
+      <label className="pm-row">
+        <span>{t('sketch.comb.scale')}</span>
+        <input type="range" name="combScale" min={Math.log10(COMB_FACTOR[0])} max={Math.log10(COMB_FACTOR[1])} step={0.05} value={Math.log10(comb.factor)} aria-valuetext={`${comb.factor.toFixed(2)}×`} onChange={(e) => sketcher.setComb({ factor: Math.min(COMB_FACTOR[1], Math.max(COMB_FACTOR[0], 10 ** Number(e.target.value))) })} />
+      </label>
+      <label className="pm-row">
+        <span>{t('sketch.comb.teeth')}</span>
+        <input type="range" name="combTeeth" min={COMB_TEETH[0]} max={COMB_TEETH[1]} step={10} value={comb.teeth} onChange={(e) => sketcher.setComb({ teeth: Number(e.target.value) })} />
+      </label>
+      <p className="hint">{t('sketch.comb.hint')}</p>
+      <div className="relation-buttons">
+        <button type="button" name="hideCombs" onClick={() => sketcher.hideCombs()}>{t('sketch.comb.hide')}</button>
+      </div>
+    </section>
+  );
+}
+
 function CheckBox({ f, view, sketcher }: { f: SketchFeature; view: ControllerView | null; sketcher: SketchController }) {
   const issues = sketcher.issues();
   const text = (i: SketchIssue): string => {
@@ -1167,6 +1195,7 @@ function SketchPanel({ f }: { f: SketchFeature }) {
         </section>
       )}
 
+      {sketcher && view?.comb && <CombBox f={f} comb={view.comb} solve={solve} sketcher={sketcher} />}
       <PicturesBox f={f} />
       {sketcher && <PatternGroupsBox f={f} selection={selection} sketcher={sketcher} />}
       {sketcher && solve && <DiagnosisBox f={f} solve={solve} sketcher={sketcher} />}

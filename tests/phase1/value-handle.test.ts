@@ -1,10 +1,10 @@
-// The handles of a fillet, a chamfer and a revolution (ADR 0312): where they rest and what they draw is held against the solids the kernel makes.
+// The handles of a fillet, a chamfer and a revolution (ADR 0312, 0323): where they rest and what they draw is held against the solids the kernel makes.
 import { beforeAll, expect, it } from 'vitest';
 import { Kernel, type MeshData, type ShapeId } from '@3db/kernel';
 import type { ChamferFeature, Feature, FilletFeature, PartDoc, Ref } from '@3db/model';
-import { Regenerator, valueCorner, type RebuildResult } from '@3db/regen';
+import { Regenerator, valueCorner, variableCorners, type RebuildResult } from '@3db/regen';
 import { PlaneGcsSolver } from '@3db/sketch';
-import { along, chamferSecond, draggedAlong, dragStep, filletSection, filletSetback, nearestAngle, toStep, turnCircle, turned, type V3 } from '../../apps/web/src/state/valueHandle';
+import { along, chamferAngle, chamferSecond, draggedAlong, draggedChamferAngle, dragStep, filletSection, filletSetback, nearestAngle, toStep, turnCircle, turned, type V3 } from '../../apps/web/src/state/valueHandle';
 import { build, circle, edge, extrude, face, fillet, front, line, rectangle, revolve, sketch, statuses } from './builders';
 
 let kernel: Kernel;
@@ -186,4 +186,100 @@ it('a drag ends on a number a person would type, and bad input is refused', () =
   expect(() => nearestAngle(() => [0, 0], [NaN, 0], 0)).toThrow();
   expect(chamferSecond(Math.PI / 2, 3, Math.PI / 4)).toBeCloseTo(3, 12);
   expect(chamferSecond(Math.PI / 2, 3, Math.PI / 2)).toBeNull(); expect(chamferSecond(2.5, 3, 1)).toBeNull(); expect(chamferSecond(1, 3, 0)).toBeNull();
+});
+
+it('60 random variable fillets: the round drawn at each control point lies on the round the kernel makes there', () => {
+  const rnd = cubic(323);
+  let slanted = 0;
+  for (let n = 0; n < 60; n++) {
+    const angle = ((40 + rnd() * 100) * Math.PI) / 180, turn = rnd() * 6;
+    const at = (d: number, a: number): [number, number] => [5 + d * Math.cos(turn + a), -3 + d * Math.sin(turn + a)];
+    const pts = [[5, -3] as [number, number], at(30, 0), at(30, angle)];
+    // the prism leans along no axis, so that which end of the edge is counted from is not the end its own parameter starts at
+    const down = rnd() < 0.5;
+    const s = kernel.extrude({ origin: [0, 0, 0], xDir: [1, 0, 0], yDir: [0, 1, 0], normal: [0, 0, 1] }, [{ outer: pts.map((a, i) => ({ kind: 'line' as const, a, b: pts[(i + 1) % 3]!, source: `l${i}` })), holes: [] }], [0, 0, down ? -10 : 10]).shape;
+    const made: ShapeId[] = [s];
+    try {
+      const edge = [...Array(9).keys()].find((e) => { const c = kernel.edgeCorner(s, e)!; return Math.hypot(c.at[0] - 5, c.at[1] + 3) < 1e-9; })!;
+      const law = [{ t: 0, r: 0.3 + rnd() * 1.5 }, { t: 0.2 + rnd() * 0.6, r: 0.3 + rnd() * 1.5 }, { t: 1, r: 0.3 + rnd() * 1.5 }];
+      const corners = kernel.edgeCorners(s, edge, law.map((p) => p.t));
+      const r = kernel.fillet(s, [edge], 1, new Map([[edge, law]])); made.push(r.shape);
+      const after = kernel.mesh(r.shape, FINE);
+      if (Math.abs(law[0]!.r - law[2]!.r) > 0.3) slanted++;
+      corners.forEach((c, k) => {
+        expect(c!.at[2]).toBeCloseTo((down ? -10 : 0) + 10 * law[k]!.t, 9);
+        const corner = { at: c!.at, into: c!.into, angle: Math.acos(c!.into[0].reduce((x, v, i) => x + v * c!.into[1][i]!, 0)) };
+        expect(corner.angle).toBeCloseTo(angle, 9);
+        for (const p of filletSection(corner, law[k]!.r, 4)) expect(away(after, p), `${n} point ${k}`).toBeLessThan(6e-3);
+        // of a smaller radius the middle would hang where the material is gone (a larger one lies on the end face of the prism)
+        expect(away(after, filletSection(corner, law[k]!.r * 0.7, 2)[1]!)).toBeGreaterThan(0.15 * law[k]!.r * (1 / Math.sin(angle / 2) - 1));
+      });
+    } finally { for (const id of made) kernel.release(id); }
+  }
+  expect(slanted).toBeGreaterThan(20);
+}, 120_000);
+
+it('control points on a bent edge and round a hole are where the rebuild takes them', () => {
+  const law = [{ t: 0, radius: '1' }, { t: 0.3, radius: '2.5' }, { t: 1, radius: '1' }];
+  const step = [...base(), sketch('h', face('e:cap:end'), circle('k', 20, 15, 6)), extrude('x', 'h', 'cut', { type: 'blind', depth: '5' })];
+  const rim = '{e:cap:end|x:side:h.k}';
+  const f = fillet('f', [edge(rim)], '2', law.map((p) => ({ edge: rim, ...p })));
+  const corners = rebuilt(build(...step), (r) => variableCorners(kernel, r.body, f as FilletFeature));
+  // a full circle: both ends are one place, and 0.3 is a place of its own
+  expect(Math.hypot(...along(corners[0]!.at, corners[2]!.at, -1))).toBeLessThan(1e-6);
+  expect(Math.hypot(...along(corners[0]!.at, corners[1]!.at, -1))).toBeCloseTo(12 * Math.sin(0.3 * Math.PI), 6);
+  rebuilt(build(...step, f), (_, after) => corners.forEach((c, i) => { for (const p of filletSection(c!, Number(law[i]!.radius))) expect(away(after, p), `rim ${i}`).toBeLessThan(0.02); }));
+  // a half round: its two ends are at the same x, so the lower one is counted from, whichever way the arc runs
+  const half = { entities: [{ id: 'c', type: 'point', x: 0, y: 0 }, { id: 'p', type: 'point', x: 0, y: -8 }, { id: 'q', type: 'point', x: 0, y: 8 }, { id: 'a', type: 'arc', center: 'c', start: 'p', end: 'q' }, { id: 'l', type: 'line', p1: 'q', p2: 'p' }], constraints: [] } as unknown as Parameters<typeof sketch>[2];
+  const arc = '{e:cap:end|e:side:s.a}', g = fillet('f', [edge(arc)], '2', [{ edge: arc, t: 0, radius: '1' }, { edge: arc, t: 0.25, radius: '3' }, { edge: arc, t: 1, radius: '2' }]);
+  const parts = [sketch('s', front, half), extrude('e', 's', 'boss', { type: 'blind', depth: '12' })];
+  const on = rebuilt(build(...parts), (r) => variableCorners(kernel, r.body, g as FilletFeature));
+  expect(on[0]!.at[1]).toBeCloseTo(-8, 6); expect(on[2]!.at[1]).toBeCloseTo(8, 6);
+  expect(on[1]!.at[0]).toBeCloseTo(8 * Math.SQRT1_2, 6); expect(on[1]!.at[1]).toBeCloseTo(-8 * Math.SQRT1_2, 6);
+  rebuilt(build(...parts, g), (_, after) => [1, 3, 2].forEach((r, i) => { for (const p of filletSection(on[i]!, r)) expect(away(after, p), `arc ${i}`).toBeLessThan(0.02); }));
+});
+
+it('gives each control point its own place in the order they are kept, and none to what is lost, elsewhere or flat', () => {
+  const a = '{e:cap:end|e:side:s.rl0}', b = '{e:cap:end|e:side:s.rl1}';
+  const variable = [{ edge: b, t: 1, radius: '1' }, { edge: a, t: 0.25, radius: '2' }, { edge: 'gone', t: 0, radius: '1' }, { edge: a, t: 0, radius: '3' }, { edge: a, t: 2, radius: '1' }, { edge: a, t: NaN, radius: '1' }];
+  const of = (over: object = {}) => rebuilt(build(...base()), (r) => variableCorners(kernel, r.body, { ...fillet('f', [edge(a), edge('gone'), edge(b)], '2', variable), ...over } as FilletFeature));
+  const got = of();
+  expect(got.map((c) => c?.at.map((x) => Math.round(x * 1e6) / 1e6) ?? null)).toEqual([[40, 30, 12], [10, 0, 12], null, [0, 0, 12], null, null]);
+  // all of them on the top, the face whose name sorts first
+  for (const c of got) if (c) expect(c.into[0][2]).toBeCloseTo(0, 9);
+  expect(of({ edges: [edge(b)] }).map((c) => c !== null)).toEqual([true, false, false, false, false, false]);
+  expect(of({ kind: 'face' }).every((c) => c === null)).toBe(true);
+  expect(of({ variable: undefined })).toEqual([]);
+  expect(variableCorners(kernel, null, fillet('f', [edge(a)], '2', variable) as FilletFeature)).toEqual(variable.map(() => null));
+  // two equal round bars that cross: along the edge between them the faces go from square to flat, and where they are flat there is nothing to pull on
+  const bar = (id: string, plane: string) => [sketch(`s${id}`, { kind: 'datum', name: plane }, circle(`k${id}`, 0, 0, 5)), extrude(`e${id}`, `s${id}`, 'boss', { type: 'midPlane', depth: '40' } as never)];
+  rebuilt(build(...bar('1', 'plane:front'), ...bar('2', 'plane:right')), (r) => {
+    const names = r.body!.names.edges.filter((_, i) => r.body!.topology.edges[i]!.curve !== 'line' && r.body!.topology.edges[i]!.curve !== 'circle');
+    expect(names.length).toBeGreaterThan(0);
+    const spots = names.flatMap((name) => variableCorners(kernel, r.body, fillet('f', [edge(name)], '1', [0, 0.25, 0.5, 0.75, 1].map((t) => ({ edge: name, t, radius: '1' }))) as FilletFeature));
+    const live = spots.filter((c) => c !== null);
+    expect(live.length).toBeGreaterThan(0); expect(live.length).toBeLessThan(spots.length);
+    for (const c of live) expect(filletSetback(c.angle)).toBeGreaterThan(0.008);
+  });
+});
+
+it('200 drags of a chamfer angle end where the pointer is, with the distance kept', () => {
+  const rnd = cubic(45);
+  for (let n = 0; n < 200; n++) {
+    const corner = ((30 + rnd() * 120) * Math.PI) / 180, distance = 0.5 + rnd() * 8, most = Math.min(85, 175 - (corner * 180) / Math.PI);
+    const from = 3 + rnd() * (most - 3), to = 3 + rnd() * (most - 3), rad = Math.PI / 180;
+    const [a, b] = [chamferSecond(corner, distance, from * rad)!, chamferSecond(corner, distance, to * rad)!];
+    expect(chamferAngle(corner, distance, a) / rad).toBeCloseTo(from, 9);
+    const turn = rnd() * 6, scale = 2 + rnd() * 30, axis: [number, number] = [scale * Math.cos(turn), scale * Math.sin(turn)], side = rnd() * 60 - 30;
+    const got = draggedChamferAngle(corner, distance, a, [(b - a) * axis[0] - side * Math.sin(turn), (b - a) * axis[1] + side * Math.cos(turn)], axis);
+    // no farther from the pointer than a pixel, on the face it runs along
+    expect(Math.abs(chamferSecond(corner, distance, got * rad)! - b) * scale, `${n}`).toBeLessThan(0.75);
+    expect(got).toBe(Number(got.toFixed(6)));
+  }
+  // to the edge and past it there is no angle; past the square of an acute corner there is one, too large to be made
+  expect(draggedChamferAngle(Math.PI / 2, 3, 3, [-30, 0], [10, 0])).toBe(0);
+  expect(draggedChamferAngle(Math.PI / 2, 3, 3, [-60, 0], [10, 0])).toBe(-45);
+  expect(draggedChamferAngle(Math.PI / 3, 3, 3, [60, 0], [10, 0])).toBeGreaterThan(90);
+  for (const bad of [[NaN, 0], [Infinity, 0]] as [number, number][]) expect(() => draggedChamferAngle(1, 3, 3, bad, [8, 0])).toThrow();
+  expect(() => draggedChamferAngle(1, 3, 3, [1, 1], [0, 0])).toThrow(); expect(() => draggedChamferAngle(NaN, 3, 3, [1, 1], [8, 0])).toThrow();
 });

@@ -199,3 +199,93 @@ export function withoutRepeats(
   }
   return { drafts: kept, repeats };
 }
+
+/** A dimension of a group: `repeat` when the others write all it says, `keep` when it is the one (or one of those) to keep. */
+export interface RepeatMember { id: string; repeat: boolean; keep: boolean }
+/** Dimensions that say the same. `differ`: what is written with the size is not the same on all of them (a tolerance, words before or after it). */
+export interface RepeatGroup { members: RepeatMember[]; differ: boolean }
+
+/** A dimension as this file compares it. `items`: one test per thing it says, of whether another dimension writes it. */
+interface Said { id: string; items: ((x: Said) => boolean)[]; spans: Span[]; sizes: Size[]; model: number; details: Set<string> }
+
+/** What is written with the size that another dimension of the same size need not have. The Ø of a diameter seen from the side is part of the size. */
+function detailsOf(d: Dimension): Set<string> {
+  const details = new Set<string>();
+  if (d.tolerance) details.add(`tolerance ${JSON.stringify(Object.entries(d.tolerance).sort(([a], [b]) => (a < b ? -1 : 1)))}`);
+  if (d.kind === 'diameter' && d.callout) details.add('callout');
+  for (const w of d.modelWords ?? []) details.add(`words ${w.key}`);
+  const prefix = d.prefix?.trim();
+  if (prefix && prefix !== 'Ø') details.add(`prefix ${prefix}`);
+  if (d.suffix?.trim()) details.add(`suffix ${d.suffix.trim()}`);
+  return details;
+}
+
+/** What a dimension on the sheet says, or null when it is not one that can be compared, or not all of it is known. */
+function saidBy(d: Dimension, view: ViewOfModel, model: number, found: ElementsResult | undefined): Said | null {
+  const facts = found && 'elements' in found ? found.elements : undefined;
+  const spans = spansOf(d, view, facts);
+  const round = spans.length > 0 ? null : sizesOf(d, view, facts);
+  const sizes = round?.sizes ?? [];
+  if (spans.length === 0 && sizes.length === 0) return null;
+  // one that says more than is known here is never a repeat, but others may repeat what is known of it
+  const whole = d.kind === 'ordinate' ? spans.length === d.refs.length : spans.length > 0 || round!.certain;
+  return {
+    id: d.id, spans, sizes, model, details: detailsOf(d),
+    items: [
+      ...spans.map((s) => (x: Said) => x.spans.some((o) => sameSpan(s, o))),
+      ...sizes.map((s) => (x: Said) => x.sizes.some((o) => sameSize(s, o) && (!s.callout || o.callout))),
+      ...(whole ? [] : [() => false]),
+    ],
+  };
+}
+
+/**
+ * The dimensions of a drawing that say what another one says already (ADR 0322), on any page: the same comparison as `withoutRepeats`, for what is on the sheets.
+ * `models` are the views of the drawing, those of one model together; `written` its dimensions, in the order of the pages. `lost` answers which of the dimensions
+ * about to be deleted say something that no dimension left says.
+ */
+export function repeatedDimensions(
+  models: readonly (readonly ViewOfModel[])[],
+  written: readonly Dimension[],
+  elements: ReadonlyMap<string, ElementsResult> = new Map(),
+): { groups: RepeatGroup[]; lost: (deleted: readonly string[]) => string[] } {
+  const viewOf = new Map(models.flatMap((views, model) => views.map((view) => [view.viewId, { view, model }] as const)));
+  const all = written.flatMap((d) => {
+    const at = viewOf.get(d.view);
+    const said = at && saidBy(d, at.view, at.model, elements.get(d.id));
+    return said ? [said] : [];
+  });
+  // who writes each thing a dimension says, itself left out: worked out once, asked for many times
+  const writers = new Map(all.map((d) => [d, d.items.map((item) => all.filter((x) => x !== d && x.model === d.model && item(x)))]));
+  const covered = (d: Said, gone: ReadonlySet<Said>) => writers.get(d)!.every((by) => by.some((x) => !gone.has(x)));
+  const none = new Set<Said>();
+
+  // a repeat and those that write what it says are one group
+  const group = new Map<Said, Said[]>();
+  for (const d of all) {
+    if (!covered(d, none)) continue;
+    const joined = new Set([d, ...writers.get(d)!.flat()].flatMap((x) => group.get(x) ?? [x]));
+    const list = [...joined];
+    for (const x of list) group.set(x, list);
+  }
+  const order = new Map(all.map((d, i) => [d, i]));
+  const groups = [...new Set(group.values())].map((list): RepeatGroup => {
+    list.sort((a, b) => order.get(a)! - order.get(b)!);
+    const gone = new Set<Said>();
+    // the one that gives fewest places goes first, then the later one; one with something written that those left do not have stays
+    for (const d of [...list].sort((a, b) => a.items.length - b.items.length || order.get(b)! - order.get(a)!)) {
+      gone.add(d);
+      // asked of all that went before too: what one of them was a repeat of may be this one
+      const kept = [...gone].every((g) => writers.get(g)!.every((by) => by.some((x) => !gone.has(x) && [...g.details].every((key) => x.details.has(key)))));
+      if (!kept) gone.delete(d);
+    }
+    const extra = (d: Said) => JSON.stringify([...d.details].sort());
+    return { members: list.map((d) => ({ id: d.id, repeat: covered(d, none), keep: !gone.has(d) })), differ: new Set(list.map(extra)).size > 1 };
+  });
+  const lost = (deleted: readonly string[]) => {
+    const ids = new Set(deleted);
+    const gone = new Set(all.filter((d) => ids.has(d.id)));
+    return [...gone].filter((d) => !covered(d, gone)).map((d) => d.id);
+  };
+  return { groups, lost };
+}

@@ -1,6 +1,7 @@
 import { isShown, bodyKey } from '@3db/model';
 import { t } from '@3db/i18n';
 import type { Id, SketchFeature } from '@3db/model';
+import { bends } from '@3db/sketch/comb';
 import { SNAP_ITEMS } from '@3db/sketch/snaps';
 import { ACTIONS, matingBody } from './actions';
 import { relationsOffered } from './sketcher/relationsOffered';
@@ -122,7 +123,9 @@ export function sketchMenu(s: UiState, sketcher: SketchController, sketch: Sketc
   const relations: MenuEntry[] = offered.length > 0 ? [{ kind: 'submenu', id: 'add-relation', label: t('ctx.addRelation'), items: offered.map((r) => entry(`relation-${r.type}`, RELATION_LABEL[r.type], () => void sketcher.addRelation(r))) }] : [];
   // 移動／複製／旋轉／縮放圖元, the sketch patterns and the mirror (ADR 0178): they start with the selection the right click made
   const transforms: MenuEntry = { kind: 'submenu', id: 'transform-entities', label: t('ctx.transform'), items: [...TRANSFORM_TOOLS, 'mirror'].map((tool) => command(s, `tool-${tool}`)) };
-  return tidy([...relations, command(s, 'tool-dimension', () => sketcher.startDimension()), command(s, 'construction'), SEPARATOR, transforms, SEPARATOR, command(s, 'sketch-select-chain'), command(s, 'sketch-delete'), ...leave]);
+  // the curvature comb (ADR 0320) on what is bent
+  const comb = view.selection.some((id) => bends(s.sketchSolve?.geometry.get(id))) ? [command(s, 'sketch-curvature', () => sketcher.toggleCombs())] : [];
+  return tidy([...relations, command(s, 'tool-dimension', () => sketcher.startDimension()), command(s, 'construction'), SEPARATOR, transforms, SEPARATOR, command(s, 'sketch-select-chain'), ...comb, command(s, 'sketch-delete'), ...leave]);
 }
 
 const AXIS_NAME = ['X', 'Y', 'Z'] as const;

@@ -3,11 +3,12 @@ import { constraintRefs, entityPoints, isDimension, isPlain, modelRefOf, SKETCH_
 import { add, arcMidpoint, dimensionText, geometryOf, layoutSketchDimensions, measuredText, mid, polar, sample, type Geometry } from '@3db/sketch/interact';
 import { visibleGridSpacing } from '@3db/sketch/snaps';
 import { textContours } from '@3db/sketch/font';
+import { bends, combScale, combsOf, tightest, type Bent } from '@3db/sketch/comb';
 import type { EntityStatus, P2, SolvedGeometry } from '@3db/sketch';
 import type { OverlayCurve, OverlayLabel, OverlayPoint, SketchOverlay } from '@3db/render';
 import { RELATION_LABEL } from '../strings';
 import type { SketchSolvePayload } from '../worker/protocol';
-import type { ControllerView, OpRole, PreviewShape } from './controller';
+import type { CombView, ControllerView, OpRole, PreviewShape } from './controller';
 
 /** SolidWorks sketch colours: black = fully defined, blue = under-defined, red = over-defined. */
 /**
@@ -254,6 +255,29 @@ export function layoutRelationLabels(requests: readonly RelationLabelRequest[], 
   return out;
 }
 
+/**
+ * The curvature combs that are on (ADR 0320), under the curves they are of. They are left out of 「全部顯示」: a tooth at a sharp place is far longer than the sketch.
+ * The place where a curve is bent most is marked with its radius, except on an arc or a circle, which is bent the same all along.
+ */
+function drawCombs(comb: CombView, geometry: Geometry, px: number, curves: OverlayCurve[], points: OverlayPoint[], labels: OverlayLabel[]): void {
+  const shown = comb.ids.flatMap((id) => { const g = geometry.get(id); return bends(g) ? [[id, g] as [Id, Bent]] : []; });
+  const { scale, limit } = comb.scale > 0 ? comb : combScale(shown.map(([, g]) => g)) ?? { scale: 0, limit: 0 };
+  const drawn = combsOf(shown.map(([, g]) => g), { scale: scale * comb.factor, limit: limit * comb.factor, teeth: comb.teeth });
+  shown.forEach(([id, g], i) => {
+    for (const line of drawn[i]!.lines) curves.push({ points: line, color: SKETCH_COLORS.opChange, fit: false });
+    for (const line of drawn[i]!.cut) curves.push({ points: line, color: SKETCH_COLORS.over, fit: false });
+    if (g.type === 'arc' || g.type === 'circle') return;
+    const at = tightest(g);
+    if (!at) return;
+    const inward = (at.left ? 18 : -18) * px;
+    points.push({ p: at.p, color: SKETCH_COLORS.opChange, size: 7 });
+    labels.push({ key: `comb:${id}`, p: [at.p[0] + at.n[0] * inward, at.p[1] + at.n[1] * inward], text: radiusText(at.radius), className: 'comb' });
+  });
+}
+
+/** The smallest radius of a curve in words; none is left where the curve turns back on itself. */
+export const radiusText = (radius: number): string => (radius < 5e-5 ? t('sketch.comb.cusp') : `R ${shown(radius)}`);
+
 function previewCurves(shapes: PreviewShape[], px: number): OverlayCurve[] {
   return shapes.map((s): OverlayCurve => {
     switch (s.kind) {
@@ -318,6 +342,7 @@ export function buildOverlay(frame: PlaneFrame, sketch: SketchFeature, solve: Sk
   );
   points.push({ p: [0, 0], color: highlighted.has(SKETCH_ORIGIN) || lit.has(SKETCH_ORIGIN) ? SKETCH_COLORS.hover : SKETCH_COLORS.origin, size: 6 });
 
+  if (view.comb) drawCombs(view.comb, geometry, px, curves, points, labels);
   for (const [id, g] of geometry) {
     if (g.type === 'point') points.push({ p: g.p, color: colorOf(id), size: selected.has(id) || highlighted.has(id) ? 8 : 5 });
     else if (g.type === 'text') {

@@ -5,6 +5,7 @@ import { findProfiles, PlaneGcsSolver, type SolvedSketch } from '../src/index';
 import { split, splineCuts, splitsTwice, type OpResult } from '../src/ops';
 import { splineNearest } from '../src/interact';
 import type { P2, SolvedGeometry } from '../src/types';
+import { truth } from './spline-truth';
 
 type Spline = Extract<SolvedGeometry, { type: 'spline' }>;
 let solver: PlaneGcsSolver;
@@ -24,28 +25,6 @@ const names = (n: number) => Array.from({ length: n }, (_, i) => `p${i + 1}`);
 const dist = (a: P2, b: P2) => Math.hypot(a[0] - b[0], a[1] - b[1]);
 let seed = 314;
 const rnd = () => (seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0) / 2 ** 32;
-
-/** The curve worked out apart from the product: Cox–de Boor basis functions; a curve through its points by its Hermite form. */
-function basis(U: number[], i: number, p: number, u: number): number {
-  if (p === 0) return (U[i]! <= u && u < U[i + 1]!) || (u === U.at(-1) && U[i]! < u && U[i + 1] === u) ? 1 : 0;
-  const a = U[i + p]! - U[i]!, b = U[i + p + 1]! - U[i + 1]!;
-  return (a > 0 ? ((u - U[i]!) / a) * basis(U, i, p - 1, u) : 0) + (b > 0 ? ((U[i + p + 1]! - u) / b) * basis(U, i + 1, p - 1, u) : 0);
-}
-/** `t` from 0 to 1 over the whole curve. */
-function truth(g: Spline, t: number): P2 {
-  const n = g.points.length;
-  if (g.bezier || g.nurbs) {
-    const p = g.nurbs?.degree ?? n - 1, U = g.nurbs ? g.nurbs.knots.flatMap((k, i) => Array<number>(g.nurbs!.mults[i]!).fill(k)) : [...Array<number>(n).fill(0), ...Array<number>(n).fill(1)];
-    const u = t >= 1 ? U.at(-1)! : U[0]! + t * (U.at(-1)! - U[0]!);
-    let [x, y, w] = [0, 0, 0];
-    g.points.forEach((q, i) => { const b = basis(U, i, p, u) * (g.nurbs?.weights?.[i] ?? 1); x += b * q[0]; y += b * q[1]; w += b; });
-    return [x / w, y / w];
-  }
-  const spans = g.closed ? n : n - 1, s = Math.min(spans - 1, Math.floor(t * spans)), v = t * spans - s;
-  const P = (i: number): P2 => (g.closed ? g.points[(i + n) % n]! : i < 0 ? [2 * g.points[0]![0] - g.points[1]![0], 2 * g.points[0]![1] - g.points[1]![1]] : i >= n ? [2 * g.points[n - 1]![0] - g.points[n - 2]![0], 2 * g.points[n - 1]![1] - g.points[n - 2]![1]] : g.points[i]!);
-  const h = (c: 0 | 1) => { const [a, b, d, e] = [P(s - 1)[c], P(s)[c], P(s + 1)[c], P(s + 2)[c]]; const [m, k] = [(d - a) / 2, (e - b) / 2]; return (2 * v ** 3 - 3 * v ** 2 + 1) * b + (v ** 3 - 2 * v ** 2 + v) * m + (-2 * v ** 3 + 3 * v ** 2) * d + (v ** 3 - v ** 2) * k; };
-  return [h(0), h(1)];
-}
 
 const KINDS = ['bezier', 'nurbs', 'rational', 'fit', 'closed'] as const;
 function shape(kind: (typeof KINDS)[number]): { ps: P2[]; e: SketchEntity } {
@@ -98,7 +77,7 @@ it('keeps what holds the points it still has, moves the tangency of its far end,
   expect(s.constraints.find((c) => c.id === 'c1')).toMatchObject({ a: copy, aEnd: 'end', b: 'l1' });
   expect(s.constraints.map((c) => c.id)).toContain('d1');
   expect(s.constraints.map((c) => c.id)).not.toContain('d2');
-  expect(s.constraints.find((c) => c.type === 'endpointTangent' && c.id !== 'c1')).toMatchObject({ a: 'sp1', aEnd: 'end', b: copy, bEnd: 'start' });
+  expect(s.constraints.find((c) => c.type === 'endpointTangent' && c.id !== 'c1')).toMatchObject({ a: 'sp1', aEnd: 'end', b: copy, bEnd: 'start', smooth: true });
   const after = solve(next, true);
   expect([after.conflicting, after.redundant]).toEqual([[], []]);
   // still smooth at the cut after the far end is moved by its dimension
@@ -149,7 +128,7 @@ it('refuses the ends, a place off the curve, a blocked one and one of a linked p
 it('as good as on a point is on that point; two cuts as good as one are none', () => {
   const ps: P2[] = [[0, 0], [20, -3], [25, 15], [8, 22], [-6, 12]], doc = start([...points(ps), { id: 'sp1', type: 'spline', points: names(5), closed: true }]), s = solve(doc), g = spline(s, 'sp1');
   const r = split(sketchOf(doc), s.geometry, ids(doc), 'sp1', truth(g, 0.2 + 5e-10), truth(g, 0.7));
-  expect('edit' in r && r.edit.reshapeSpline!.points[0]).toBe('p2');
+  expect('edit' in r && [r.edit.reshapeSpline!].flat()[0]!.points[0]).toBe('p2');
   expect(dist(truth(g, 0.5), truth(g, 0.5 + 4e-10))).toBeGreaterThan(1e-8);
   expect(split(sketchOf(doc), s.geometry, ids(doc), 'sp1', truth(g, 0.5), truth(g, 0.5 + 4e-10))).toHaveProperty('error');
 });

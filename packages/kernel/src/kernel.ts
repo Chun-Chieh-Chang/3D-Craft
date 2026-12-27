@@ -285,6 +285,9 @@ const CHAMFER_TOLERANCE_RATIO = 0.25;
  */
 const CUT_FILLET_TOLERANCE = 2e-4;
 
+/** The corner two faces make at a place on their edge (`Kernel.edgeCorners`). */
+export interface EdgeCorner { at: Vec3; faces: [number, number]; into: [Vec3, Vec3] }
+
 /** A body cut at its joints below C2 before a fillet (ADR 0265), with each of its faces, edges and vertices followed back to the uncut body's (-1: new). */
 interface FilletCut {
   shape: TopoDS_Shape;
@@ -3100,6 +3103,25 @@ export class Kernel {
     const oc = this.oc as any; const g = arena.own(new oc.GProp_GProps()); oc.BRepGProp.VolumeProperties(s, g, 1e-9, false, false); return g.Mass();
   }
 
+  /** The parameters on an edge that the positions t = 0 and t = 1 of a radius law stand for (ADR 0167); `first` and `last` are the edge's own range. */
+  private lawEnds(edge: TopoDS_Shape, first: number, last: number, arena: Arena): [number, number] {
+    const oc = this.oc;
+    const e = arena.own(oc.TopoDS.Edge(edge));
+    // the two ends of the edge, each with the parameter its own vertex has on the edge
+    const ends: { p: Vec3; u: number }[] = [];
+    for (const ex = arena.own(new oc.TopExp_Explorer(edge, oc.TopAbs_ShapeEnum.TopAbs_VERTEX, oc.TopAbs_ShapeEnum.TopAbs_SHAPE)); ex.More(); ex.Next()) {
+      const v = arena.own(oc.TopoDS.Vertex(arena.own(ex.Current())));
+      ends.push({ p: this.xyz(arena.own(oc.BRep_Tool.Pnt(v))), u: oc.BRep_Tool.Parameter(v, e) });
+    }
+    // the fraction the caller wrote runs from the smaller-coordinate end; a closed edge has none, so it runs with its own parameter
+    if (ends.length >= 2) {
+      const sorted = [...ends].sort((a, b) => a.p[0] - b.p[0] || a.p[1] - b.p[1] || a.p[2] - b.p[2]);
+      const apart = Math.hypot(sorted[1]!.p[0] - sorted[0]!.p[0], sorted[1]!.p[1] - sorted[0]!.p[1], sorted[1]!.p[2] - sorted[0]!.p[2]);
+      if (apart > 1e-9) return [sorted[0]!.u, sorted[1]!.u];
+    }
+    return [first, last];
+  }
+
   /**
    * The radius evolution OCCT interpolates along one edge (C5.2, ADR 0167): a law that is straight between two control points, so the radius at the
    * points the caller gave is exactly the one it asked for, and nowhere else is it anything but a straight line away from them.
@@ -3123,20 +3145,7 @@ export class Kernel {
     const first = curve.FirstParameter();
     const span = curve.LastParameter() - first;
     if (!(span > 0)) throw new KernelError(t('kernel.edgeZeroLength'));
-    // the two ends of the edge, each with the parameter its own vertex has on the edge
-    const ends: { p: Vec3; u: number }[] = [];
-    for (const ex = arena.own(new oc.TopExp_Explorer(edge, oc.TopAbs_ShapeEnum.TopAbs_VERTEX, oc.TopAbs_ShapeEnum.TopAbs_SHAPE)); ex.More(); ex.Next()) {
-      const v = arena.own(oc.TopoDS.Vertex(arena.own(ex.Current())));
-      ends.push({ p: this.xyz(arena.own(oc.BRep_Tool.Pnt(v))), u: oc.BRep_Tool.Parameter(v, e) });
-    }
-    // the fraction the caller wrote runs from the smaller-coordinate end; a closed edge has none, so it runs with its own parameter
-    let u0 = first;
-    let u1 = first + span;
-    if (ends.length >= 2) {
-      const sorted = [...ends].sort((a, b) => a.p[0] - b.p[0] || a.p[1] - b.p[1] || a.p[2] - b.p[2]);
-      const apart = Math.hypot(sorted[1]!.p[0] - sorted[0]!.p[0], sorted[1]!.p[1] - sorted[0]!.p[1], sorted[1]!.p[2] - sorted[0]!.p[2]);
-      if (apart > 1e-9) [u0, u1] = [sorted[0]!.u, sorted[1]!.u];
-    }
+    const [u0, u1] = this.lawEnds(edge, first, first + span, arena);
     const stops = [...points].sort((a, b) => a.t - b.t);
     const frac = (t: number) => (u0 + t * (u1 - u0) - first) / span; // the fraction of the edge, from the end the caller counts from
     // the samples of the polyline through the stops, each stretch cut into LAW_STRETCH_SAMPLES pieces
@@ -3241,37 +3250,45 @@ export class Kernel {
    * The corner the two faces of an edge make at its middle (ADR 0312): the point, and for each face the unit vector into it, square to the edge and tangent
    * to its surface there. Null for a seam, a free edge, or one whose faces continue smoothly into each other.
    */
-  edgeCorner(target: ShapeId, edgeIndex: number): { at: Vec3; faces: [number, number]; into: [Vec3, Vec3] } | null {
+  edgeCorner(target: ShapeId, edgeIndex: number): EdgeCorner | null {
+    return this.edgeCorners(target, edgeIndex, [0.5])[0]!;
+  }
+
+  /** The same at several positions along an edge, counted as a radius law counts them (`lawEnds`): the control points of a variable fillet (ADR 0323). */
+  edgeCorners(target: ShapeId, edgeIndex: number, positions: readonly number[]): (EdgeCorner | null)[] {
     const oc = this.oc;
-    const arena = new Arena();
-    const shape = this.get(target);
     const info = this.topology(target).edges[edgeIndex];
     if (!info) throw new KernelError(t('kernel.edgeOutOfRange', { index: edgeIndex }));
     const sides = [...new Set(info.faces)];
-    if (sides.length !== 2 || info.curve === 'degenerated' || this.smoothEdges(target, [edgeIndex])[0]) return null;
+    if (sides.length !== 2 || info.curve === 'degenerated' || this.smoothEdges(target, [edgeIndex])[0]) return positions.map(() => null);
+    const arena = new Arena();
+    const shape = this.get(target);
     const faces = ShapeIndex.of(oc, shape, T.FACE, arena);
     const edges = ShapeIndex.of(oc, shape, T.EDGE, arena);
     try {
       const curve = arena.own(new oc.BRepAdaptor_Curve(arena.own(oc.TopoDS.Edge(edges.keys[edgeIndex]!))));
-      const d = curve.EvalD1((curve.FirstParameter() + curve.LastParameter()) / 2);
-      const at = this.xyz(arena.own(d.Point)), along = this.xyz(arena.own(d.D1));
-      const into = sides.map((side): Vec3 | null => {
-        // the surface's own normal and the edge as the forward face has it: the face is then on the left of the edge
-        const f = arena.own(oc.TopoDS.Face(arena.own(faces.keys[side]!.Oriented(oc.TopAbs_Orientation.TopAbs_FORWARD))));
-        let sign = 0;
-        for (const ex = arena.own(new oc.TopExp_Explorer(f, T.EDGE as never, oc.TopAbs_ShapeEnum.TopAbs_SHAPE)); ex.More(); ex.Next()) {
-          const e = arena.own(ex.Current());
-          if (edges.indexOf(e) === edgeIndex) sign = e.Orientation() === oc.TopAbs_Orientation.TopAbs_REVERSED ? -1 : 1;
-        }
-        const uv = oc.GeomLib_Tool.Parameters(arena.own(oc.BRep_Tool.Surface(f)), this.pnt(arena, at), 1e-3);
-        if (!uv.returnValue || sign === 0) return null;
-        const d1 = arena.own(new oc.BRepAdaptor_Surface(f, true)).EvalD1(uv.U, uv.V);
-        arena.own(d1.Point);
-        const c = cross3(cross3(this.xyz(arena.own(d1.D1U)), this.xyz(arena.own(d1.D1V))), along);
-        const len = Math.hypot(...c);
-        return len < 1e-12 ? null : [(sign * c[0]) / len, (sign * c[1]) / len, (sign * c[2]) / len];
+      const [u0, u1] = this.lawEnds(edges.keys[edgeIndex]!, curve.FirstParameter(), curve.LastParameter(), arena);
+      return positions.map((position) => {
+        const d = curve.EvalD1(u0 + position * (u1 - u0));
+        const at = this.xyz(arena.own(d.Point)), along = this.xyz(arena.own(d.D1));
+        const into = sides.map((side): Vec3 | null => {
+          // the surface's own normal and the edge as the forward face has it: the face is then on the left of the edge
+          const f = arena.own(oc.TopoDS.Face(arena.own(faces.keys[side]!.Oriented(oc.TopAbs_Orientation.TopAbs_FORWARD))));
+          let sign = 0;
+          for (const ex = arena.own(new oc.TopExp_Explorer(f, T.EDGE as never, oc.TopAbs_ShapeEnum.TopAbs_SHAPE)); ex.More(); ex.Next()) {
+            const e = arena.own(ex.Current());
+            if (edges.indexOf(e) === edgeIndex) sign = e.Orientation() === oc.TopAbs_Orientation.TopAbs_REVERSED ? -1 : 1;
+          }
+          const uv = oc.GeomLib_Tool.Parameters(arena.own(oc.BRep_Tool.Surface(f)), this.pnt(arena, at), 1e-3);
+          if (!uv.returnValue || sign === 0) return null;
+          const d1 = arena.own(new oc.BRepAdaptor_Surface(f, true)).EvalD1(uv.U, uv.V);
+          arena.own(d1.Point);
+          const c = cross3(cross3(this.xyz(arena.own(d1.D1U)), this.xyz(arena.own(d1.D1V))), along);
+          const len = Math.hypot(...c);
+          return len < 1e-12 ? null : [(sign * c[0]) / len, (sign * c[1]) / len, (sign * c[2]) / len];
+        });
+        return into[0] && into[1] ? { at, faces: [sides[0]!, sides[1]!], into: [into[0], into[1]] } : null;
       });
-      return into[0] && into[1] ? { at, faces: [sides[0]!, sides[1]!], into: [into[0], into[1]] } : null;
     } finally {
       faces.dispose();
       edges.dispose();

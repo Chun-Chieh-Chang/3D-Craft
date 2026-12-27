@@ -1,13 +1,14 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { Parameters, sketchAxisDir, type ChamferFeature, type Command, type FilletFeature, type RevolveCondition, type RevolveFeature } from '@3db/model';
 import { t } from '@3db/i18n';
-import type { ValueCorner } from '@3db/regen';
+import type { ValueCorner, ValueCorners } from '@3db/regen';
 import { store, useStore } from '../state/store';
-import { along, chamferSecond, dragStep, draggedAlong, filletSection, filletSetback, nearestAngle, toStep, turnCircle, turned, type P2, type V3 } from '../state/valueHandle';
+import { along, chamferSecond, dragStep, draggedAlong, draggedChamferAngle, filletSection, filletSetback, nearestAngle, toStep, turnCircle, turned, type P2, type V3 } from '../state/valueHandle';
 
 /** One handle: where it is for a value, how the pointer moves the value, and the command that writes it. */
 interface Handle {
-  name: 'radius' | 'distance' | 'second' | 'angle';
+  /** `point-n` is the nth control point of a variable fillet. */
+  name: 'radius' | 'distance' | 'second' | 'angle' | `point-${number}`;
   value: number;
   text: string;
   unit: 'mm' | '°';
@@ -117,7 +118,7 @@ function OneHandle({ feature, handle, host, onDrag }: { feature: string; handle:
         <path d={`M${x * 56} ${y * 56}L${x * 43 - y * 6} ${y * 43 + x * 6}L${x * 43 + y * 6} ${y * 43 - x * 6}Z`} fill="var(--accent)" />
       </svg>
       <button type="button" data-action={`drag-feature-${handle.name}`} disabled={!direct} aria-invalid={invalid} title={direct ? handle.tip : t('valueHandle.expression')} onPointerDown={down} style={{ left: x * 38, top: y * 38 }}>
-        {handle.name === 'radius' ? 'R' : ''}{Number((shown ?? handle.value).toFixed(6))}{handle.unit === '°' ? '°' : ' mm'}
+        {handle.name === 'radius' || handle.name.startsWith('point-') ? 'R' : ''}{Number((shown ?? handle.value).toFixed(6))}{handle.unit === '°' ? '°' : ' mm'}
       </button>
     </div>
   );
@@ -127,12 +128,12 @@ function OneHandle({ feature, handle, host, onDrag }: { feature: string; handle:
 function Ghost({ lines, host }: { lines: V3[][]; host: DOMRect }) {
   return (
     <svg data-value-ghost aria-hidden="true" style={{ position: 'absolute', inset: 0, width: '100%', height: '100%', zIndex: 7, pointerEvents: 'none', overflow: 'hidden' }}>
-      {lines.map((line, i) => <polyline key={i} points={line.map((p) => { const q = screen(p); return `${(q[0] - host.left).toFixed(2)},${(q[1] - host.top).toFixed(2)}`; }).join(' ')} fill="none" stroke="var(--accent)" strokeWidth={2} strokeDasharray={i === 0 ? undefined : '4 3'} />)}
+      {lines.map((line, i) => <polyline key={i} points={line.map((p) => { const q = screen(p); return `${(q[0] - host.left).toFixed(2)},${(q[1] - host.top).toFixed(2)}`; }).join(' ')} fill="none" stroke="var(--accent)" strokeWidth={2} />)}
     </svg>
   );
 }
 
-/** Drags the radius of a fillet, the distances of a chamfer and the angle of a revolution on the model while the feature is made or edited (ADR 0312). */
+/** Drags the radii of a fillet, the distances and the angle of a chamfer and the angle of a revolution on the model while the feature is made or edited (ADR 0312, 0323). */
 export function FeatureValueHandle() {
   const editing = useStore((s) => s.editing), doc = useStore((s) => s.doc), result = useStore((s) => s.result);
   const [, setTick] = useState(0);
@@ -141,18 +142,19 @@ export function FeatureValueHandle() {
   useEffect(() => setDrag(null), [editing?.featureId]);
   const f = editing?.kind === 'feature' ? doc.features.find((x) => x.id === editing.featureId) : undefined;
   // the corner depends on what is picked, not on the values that are dragged: a drag does not ask for it again
-  const picks = f?.type === 'fillet' || f?.type === 'chamfer' ? JSON.stringify([f.edges, f.faces, f.type === 'fillet' ? [f.kind, f.faces2, f.variable] : null]) : null;
+  const picks = f?.type === 'fillet' || f?.type === 'chamfer' ? JSON.stringify([f.edges, f.faces, f.type === 'fillet' ? [f.kind, f.faces2, f.variable?.map((p) => [p.edge, p.t])] : null]) : null;
   const seq = result?.seq;
-  const [found, setFound] = useState<{ picks: string; id: string; corner: ValueCorner | null } | null>(null);
+  const [found, setFound] = useState<{ picks: string; id: string; corners: ValueCorners } | null>(null);
   useEffect(() => {
     if (picks === null || seq === undefined || (f?.type !== 'fillet' && f?.type !== 'chamfer')) return;
     let live = true;
-    // no answer means no handle: the panel still takes the value, and a broken worker is reported by the next rebuild
-    store.valueCorner(f, seq).then((corner) => { if (live) setFound({ picks, id: f.id, corner }); }, () => { if (live) setFound(null); });
+    // null: that model has been rebuilt since. The next result asks again; what was found stays until then, or a drag under way would lose its handle.
+    // An error means no handle: the panel still takes the value, and a broken worker is reported by the next rebuild
+    store.valueCorner(f, seq).then((corners) => { if (live && corners) setFound({ picks, id: f.id, corners }); }, () => { if (live) setFound(null); });
     return () => { live = false; };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [picks, seq]);
-  const corner = found && found.picks === picks && found.id === f?.id ? found.corner : null;
+  const corners = found && found.picks === picks && found.id === f?.id ? found.corners : null, corner = corners?.corner ?? null;
   const sketch = f?.type === 'revolve' ? result?.sketchGeometry.get(f.sketch) : undefined;
   const frame = f?.type === 'revolve' ? result?.frames.get(f.sketch) : undefined;
   const axisId = f?.type === 'revolve' ? f.axis : undefined;
@@ -180,12 +182,19 @@ export function FeatureValueHandle() {
   let handles: Handle[] = [];
   let ghost: V3[][] = [];
 
-  if (f.type === 'fillet' && f.kind !== 'full' && corner) {
-    const r = evaluate(f.radius, 'length');
-    if (r === null) return null;
+  if (f.type === 'fillet' && f.kind !== 'full' && corners) {
     const feature: FilletFeature = f;
-    handles = [{ name: 'radius', value: r, text: f.radius, unit: 'mm', tip: t('valueHandle.radius'), allowed: (v) => v > 0, refused: t('valueHandle.positive'), ...lineHandle(corner.at, corner.into[0], filletSetback(corner.angle)), write: (text) => ({ type: 'setFilletRadius', featureId: feature.id, value: text }) }];
-    ghost = [filletSection(corner, now('radius', r))];
+    const round = (name: Handle['name'], at: ValueCorner | null | undefined, text: string, tip: string, write: Handle['write']) => {
+      const r = at ? evaluate(text, 'length') : null;
+      if (!at || r === null) return;
+      handles.push({ name, value: r, text, unit: 'mm', tip, allowed: (v) => v > 0, refused: t('valueHandle.positive'), ...lineHandle(at.at, at.into[0], filletSetback(at.angle)), write });
+      ghost.push(filletSection(at, now(name, r)));
+    };
+    round('radius', corner, f.radius, t('valueHandle.radius'), (text) => ({ type: 'setFilletRadius', featureId: feature.id, value: text }));
+    f.variable?.forEach((p, i) => round(`point-${i}`, corners.points[i], p.radius, t('valueHandle.point'), (text) => {
+      const at = store.getState().doc.features.find((x) => x.id === feature.id) as FilletFeature;
+      return { type: 'setFilletVariable', featureId: feature.id, points: (at.variable ?? []).map((q, k) => (k === i ? { ...q, radius: text } : q)) };
+    }));
   } else if (f.type === 'chamfer' && corner) {
     const feature: ChamferFeature = f;
     const d = evaluate(f.distance, 'length'), s = evaluate(f.second, f.mode === 'distanceDistance' ? 'length' : 'angle');
@@ -200,6 +209,17 @@ export function FeatureValueHandle() {
     if (f.mode === 'distanceDistance') handles.push({ name: 'second', value: s, text: f.second, ...rule, ...lineHandle(corner.at, two, 1), write: write('second') });
     const d1 = now('distance', d), d2 = f.mode === 'distanceDistance' ? now('second', s) : chamferSecond(corner.angle, d1, (s * Math.PI) / 180);
     if (d2 !== null) ghost = [[along(corner.at, one, d1), along(corner.at, two, d2)]];
+    // the angle rests where the cut meets the second face, and is dragged along that face with the distance kept
+    const end = (angle: number) => chamferSecond(corner.angle, d1, (angle * Math.PI) / 180);
+    if (f.mode === 'angleDistance' && end(s) !== null) {
+      const line = lineHandle(corner.at, two, 1);
+      handles.push({
+        name: 'angle', value: s, text: f.second, unit: '°', tip: t('valueHandle.chamferAngle'), refused: t('valueHandle.chamferAngleRange'), write: write('second'),
+        allowed: (v) => v > 0 && v < 90 && end(v) !== null,
+        place: (v) => line.place(end(v)!),
+        start: () => { const from = end(s)!, { axis } = line.place(from); return (delta) => (delta[0] === 0 && delta[1] === 0 ? s : draggedChamferAngle(corner.angle, d1, from, delta, axis)); },
+      });
+    }
   } else if (f.type === 'revolve' && circle) {
     const feature: RevolveFeature = f, cond = f.dir1;
     const angle = evaluate(cond.angle, 'angle');

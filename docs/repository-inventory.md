@@ -6,9 +6,9 @@
 
 | 項目 | 程式來源值 |
 |---|---|
-| 零件／組合件／工程圖 Schema | 101／9／53 |
-| ADR 文件 | 326 |
-| 瀏覽器檔案／可執行腳本／呼叫 | 260／255／323 |
+| 零件／組合件／工程圖 Schema | 102／9／53 |
+| ADR 文件 | 332 |
+| 瀏覽器檔案／可執行腳本／呼叫 | 266／261／334 |
 | 實機清單項目 | 101 |
 | 本地 wiki/ | 不存在；未假定另有遠端 wiki |
 
@@ -695,6 +695,12 @@ Cargo.lock：423個package條目（含本專案）；`native/Cargo.lock`：51個
 - [ADR 0315：樣條與 Bézier 曲線的偏移（零件格式 v99）](<adr/0315-spline-offset-curve.md>)
 - [ADR 0316：交叉輪廓的子區域（零件格式 v100）](<adr/0316-areas-between-crossing-curves.md>)
 - [ADR 0317：曲線接點的曲率連續（G2，零件格式 v101）](<adr/0317-equal-curvature-joins.md>)
+- [ADR 0318：端點相切記住「平順」，不折返成尖角（零件格式 v102）](<adr/0318-smooth-tangency.md>)
+- [ADR 0319：修剪與延伸樣條](<adr/0319-trim-and-extend-splines.md>)
+- [ADR 0320：草圖曲率梳](<adr/0320-curvature-comb.md>)
+- [ADR 0321：點圖上的剖面線選零件](<adr/0321-choose-a-part-by-its-hatching.md>)
+- [ADR 0322：找出舊圖上重複的尺寸](<adr/0322-find-repeated-dimensions.md>)
+- [ADR 0323：在模型上拖曳變化半徑圓角的半徑與導角角度](<adr/0323-variable-radius-and-chamfer-angle-handles.md>)
 - [ADR 1000：頁面與原生 worker 共用 WebView2 共享緩衝區](<adr/1000-shared-buffers-page-to-worker.md>)
 - [ADR 1001：worker 的回覆通道與 stdout 分離](<adr/1001-worker-reply-channel.md>)
 - [ADR 1002：讀檔 job 的 AppContainer 降權與 CraftFrame fuzz](<adr/1002-file-job-sandbox-and-fuzz.md>)

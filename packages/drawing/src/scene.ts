@@ -3,14 +3,15 @@ import { cadScene } from './cadScene';
 import type { CadDrawing, CadLayer } from '@3db/model';
 import { bendTableItems } from './bendTable';
 import { getLocale, t, withLocale } from '@3db/i18n';
-import { autoHatchStyle, axesOf, baseDimStyle, DIM_STYLE_DEFAULT, docViews, hatchPartsOf, hatchStyleOf, displayOf, isCorner, isDerived, isShaded, lineGroupOf, page, profileOf, DRAWING_PROFILES, type DrawingProfile, type LineGroup, resolveDimStyle, resolveTitleStyle, sectionEndDirections, sheetTemplateOf, standardOf, type HatchStyle, type CropDrawingView, type DetailDrawingView, type DimStyle, type DrawingDoc, type DrawingSheet, type DrawingView, type Id, type Scale, type LocalSectionDrawingView, type SectionDrawingView, type TitleField, type ViewFeature, normalizedViewAxes, rightOf, sheetUp, type ViewAxes } from '@3db/model';
+import { axesOf, baseDimStyle, DIM_STYLE_DEFAULT, docViews, hatchPartsOf, hatchStyleOf, displayOf, isCorner, isDerived, isShaded, lineGroupOf, page, profileOf, DRAWING_PROFILES, type DrawingProfile, type LineGroup, resolveDimStyle, resolveTitleStyle, sectionEndDirections, sheetTemplateOf, standardOf, type HatchStyle, type CropDrawingView, type DetailDrawingView, type DimStyle, type DrawingDoc, type DrawingSheet, type DrawingView, type Id, type Scale, type LocalSectionDrawingView, type SectionDrawingView, type TitleField, type ViewFeature, normalizedViewAxes, rightOf, sheetUp, type ViewAxes } from '@3db/model';
 import type { ShadeImage } from './shade';
 import { boltCircleOf } from './boltCircle';
 import { centreItems, holeRows, holeTableBox, holeTableItems, threadItems, type HoleRow } from './annotation';
 import { annotationItems } from './gdt';
 import { balloonSpots, bomTableBox, bomTableItems, spotItems, type BalloonSpot, type ViewBom } from './bomTable';
 import { evaluateDimension, type DimensionOutcome, type DimensionTextPart, type ElementsResult } from './dimension';
-import { circlePolyline, clipToOutline, clipToBand, hatch, outlinePoints, type Polyline } from './geometry';
+import { circlePolyline, outlinePoints, type Polyline } from './geometry';
+import { hatchLines, onSheetPieces } from './sectionHatch';
 import { layoutViews, ratio, resolveLines, scaleOf, toSheet, type PlacedView, type ViewLines } from './layout';
 import { fittedTitleHeight, INDUSTRIAL_TITLE_BLOCK, sheetMetrics, textWidthMm, TITLE_FIT_MIN, titleCells, wrapPaperText, type Rect, type SheetMetrics } from './sheet';
 import { surfaceFinishItems } from './surfaceFinish';
@@ -523,18 +524,10 @@ function breakItems(placed: PlacedView, box: ViewLines['box']): ScenePolyline[] 
 /** A view's lines moved and scaled to where the view is on the sheet; for a section, the hatching of the faces it cut. */
 export function viewItems(view: DrawingView, lines: ViewLines | null | undefined, placed: PlacedView, hatchStyle: Readonly<HatchStyle> = hatchStyleOf(view), hatchParts: ReadonlyMap<string, Readonly<Partial<HatchStyle>>> = hatchPartsOf(view)): ScenePolyline[] {
   if (!lines) return [];
-  const move = (line: readonly number[]): number[] => {
-    const out: number[] = [];
-    for (let i = 0; i < line.length; i += 2) out.push(...toSheet(placed, line[i]!, line[i + 1]!));
-    return out;
-  };
   const items: ScenePolyline[] = [];
   const display = displayOf(view);
-  // a broken view (B2.7) leaves its band out, so a line that crosses it is cut at the band's ends rather than drawn across the gap
-  const brk = placed.break;
-  const cut = (l: readonly number[]): readonly (readonly number[])[] => (brk ? clipToBand(l, brk.axis, brk.from, brk.to) : [l]);
   const draw = (ls: readonly Polyline[] | undefined, style: LineStyle): void => {
-    for (const l of ls ?? []) for (const piece of cut(l)) items.push({ kind: 'polyline', points: move(piece), style });
+    for (const l of ls ?? []) for (const points of onSheetPieces(placed, l)) items.push({ kind: 'polyline', points, style });
   };
   // the display style (ADR 0146): a wireframe draws the hidden edges as the visible ones; a shaded view without edges, neither
   if (showsHidden(view)) draw(lines.hidden, display === 'wireframe' ? 'visible' : 'hidden');
@@ -545,15 +538,7 @@ export function viewItems(view: DrawingView, lines: ViewLines | null | undefined
   // the hidden ones (ADR 0146 §7) only where the hidden lines are drawn: dashed with them, or thin in a wireframe, which draws every edge alike. Drawn in
   // any other style they would be lines across the faces in front of them — on a shaded view, lines that the shading says are not there
   if (showsHidden(view) && view.showTangentEdges !== false) draw(lines.tangentHidden, display === 'wireframe' ? 'thin' : 'hidden');
-  if (lines.cut) {
-    const regions = lines.cutRegions ?? [{ component: '', order: 0, cut: lines.cut }];
-    for (const region of regions) {
-      const { angle, spacing } = { ...autoHatchStyle(hatchStyle, region.order), ...hatchParts.get(region.component) };
-      let strokes = hatch(region.cut, spacing / placed.scale, angle * Math.PI / 180);
-      for (const outline of lines.hatchClip ?? []) strokes = strokes.flatMap(l => clipToOutline(l, outline));
-      draw(strokes, 'thin');
-    }
-  }
+  for (const points of hatchLines(lines, placed, hatchStyle, hatchParts)) items.push({ kind: 'polyline', points, style: 'thin' });
   items.push(...breakItems(placed, lines.box));
   return items;
 }

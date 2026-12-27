@@ -3,6 +3,7 @@
  * inference, smart dimensions, applicable relations and dimension layout. Pure TypeScript with no
  * solver, so the UI thread can use it; everything works on solved (derived) geometry.
  */
+import { runsOn } from './curvatureJoin';
 import { SKETCH_AXIS_H, SKETCH_AXIS_V, SKETCH_ORIGIN, constraintRefs, entityPoints, isDimension, isSketchAxis, sketchAxisDir, type DimensionConstraint, type Id, type SketchConstraint, type SketchFeature } from '@3db/model';
 import { textContours } from './font';
 import type { ModelItem } from './ops';
@@ -1009,7 +1010,10 @@ export function endpointTangentOffer(geometry:Geometry,a:Id,b:Id):Extract<Relati
   const ends=(g:SolvedGeometry):P2[]=>g.type==='line'?[g.a,g.b]:g.type==='arc'?[polar(g.c,g.r,g.a0),polar(g.c,g.r,g.a1)]:g.type==='spline'?[g.points[0]!,g.points[g.points.length-1]!]:[];
   const ea=ends(ga),eb=ends(gb);let ai=0,bi=0,best=Infinity;for(let i=0;i<2;i++)for(let j=0;j<2;j++){const d=dist(ea[i]!,eb[j]!);if(d<best){best=d;ai=i;bi=j;}}
   const normal=(g:SolvedGeometry,p:P2):P2=>g.type==='line'?perp(sub(g.b,g.a)):g.type==='arc'?sub(g.c,p):g.type==='spline'?perp(dist(p,g.points[0]!)<1e-9?sub(g.points[1]!,g.points[0]!):sub(g.points[g.points.length-1]!,g.points[g.points.length-2]!)):[0,0];
-  return {type:'endpointTangent',a,b,aEnd:ai===0?'start':'end',bEnd:bi===0?'start':'end',opposed:dot(normal(ga,ea[ai]!),normal(gb,eb[bi]!))<0};
+  const aEnd=ai===0?'start':'end',bEnd=bi===0?'start':'end';
+  // between lines and arcs `opposed` keeps the way already; a spline has no normal of its own to keep it by
+  const smooth=(ga.type==='spline'||gb.type==='spline')&&runsOn(ga,aEnd,gb,bEnd);
+  return {type:'endpointTangent',a,b,aEnd,bEnd,...(smooth?{smooth}:{}),opposed:dot(normal(ga,ea[ai]!),normal(gb,eb[bi]!))<0};
 }
 
 /** The same join with equal curvature as well (ADR 0317), when one of the two is a spline drawn by its poles and has a curvature to match. */

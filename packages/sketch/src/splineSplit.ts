@@ -74,18 +74,47 @@ function pieceOf(c: Curve): SplinePiece {
 function parameterAt(g: Spline, p: P2, same: number): number | null {
   const near = splineNearestAt(g, p);
   if (!(apart(near.p, p) <= same)) return null; // nor a place that is no number
-  if (g.bezier) return near.u;
   const u = g.nurbs ? g.nurbs.knots[0]! + near.u * (g.nurbs.knots.at(-1)! - g.nurbs.knots[0]!) : near.u;
-  const knots = g.nurbs ? g.nurbs.knots : Array.from({ length: g.points.length + (g.closed ? 1 : 0) }, (_, i) => i);
+  return onKnot(g, u, same);
+}
+
+/** `u`, or the knot beside it when that is as good as there: the whole stretch between is shorter than two places can be told apart. */
+export function onKnot(g: Spline, u: number, same: number): number {
+  const n = g.points.length;
+  const knots = g.bezier ? [0, 1] : g.nurbs ? g.nurbs.knots : Array.from({ length: n + (g.closed ? 1 : 0) }, (_, i) => i);
   const knot = knots.reduce((a, b) => (Math.abs(b - u) < Math.abs(a - u) ? b : a));
   if (knot === u) return u;
-  // as good as there: the whole stretch between is shorter than two places can be told apart
   const c = curveOf(g), [lo, hi] = [Math.min(u, knot), Math.max(u, knot)];
   const inside = (v: number) => v > c.knots[0]! && v < c.knots.at(-1)!;
   let stretch = c;
   if (inside(hi)) stretch = cut(stretch, hi)[0];
   if (inside(lo)) stretch = cut(stretch, lo)[1];
   return stretch.poles.every((q) => apart(at(q), at(stretch.poles[0]!)) <= same) ? knot : u;
+}
+
+/** The place nearest to `p` as a parameter of `curveOf`. */
+export function nearestParameter(g: Spline, p: P2): number {
+  const { u } = splineNearestAt(g, p);
+  return g.nurbs ? g.nurbs.knots[0]! + u * (g.nurbs.knots.at(-1)! - g.nurbs.knots[0]!) : u;
+}
+
+/** The stretch of a spline from `u` to `v` (undefined: from its start, to its end), of a closed one from `u` on round to `v`. Null when it has no length. */
+export function stretchOf(g: Spline, u: number | undefined, v: number | undefined, same: number): SplinePiece | null {
+  let c: Curve;
+  if (g.closed) {
+    if (u === undefined || v === undefined) return null;
+    const n = g.points.length, from = Math.floor(u) % n, u0 = from + (u - Math.floor(u)), v0 = u0 + ((((v - u0) % n) + n) % n);
+    if (!(v0 > u0)) return null;
+    c = cut(curveOf(g, from), v0)[0];
+    if (u0 > from) c = cut(c, u0)[1];
+  } else {
+    c = curveOf(g);
+    const [lo, hi] = [c.knots[0]!, c.knots.at(-1)!];
+    if ((u !== undefined && !(u > lo && u < hi)) || (v !== undefined && !(v > (u ?? lo) && v < hi))) return null;
+    if (v !== undefined) c = cut(c, v)[0];
+    if (u !== undefined) c = cut(c, u)[1];
+  }
+  return c.poles.some((q) => apart(at(q), at(c.poles[0]!)) > same) ? pieceOf(c) : null;
 }
 
 /** The two pieces of a spline cut at `first` (a closed one at `second` too: from the first to the second, and on round). Null where a piece would have no length. */

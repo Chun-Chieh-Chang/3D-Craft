@@ -17,6 +17,7 @@ import { AnnotationPanel } from './AnnotationPanel';
 import { DimensionPanel } from './DimensionPanel';
 import { Icon, type IconName } from './Icon';
 import { PMGroup } from './PMGroup';
+import { RepeatedDimensions } from './RepeatedDimensions';
 import { currentDrawingRevision, viewCaptionHasSwitch, viewCaptionShown } from '@3db/model';
 import { DrawingRevisionHistory } from './DrawingRevisionHistory';
 
@@ -73,10 +74,10 @@ function HatchNumberInput({ value, field, onCommit }: { value: number; field: st
 /** The hatching of one part of the assembly a section cuts, in this section view alone (ADR 0311). */
 function PartHatch({ view }: { view: DrawingView }) {
   const d = store.drawingStore!;
-  const [chosen, setChosen] = useState('');
+  const chosen = useStore((s) => s.drw?.hatchPart);
   const parts = d.cutParts(view.id);
   if (parts.length < 2) return null;
-  const part = parts.find((p) => p.id === chosen) ?? parts[0]!;
+  const part = parts.find((p) => chosen?.view === view.id && p.id === chosen.component) ?? parts[0]!;
   const views = allViews(d.getState().doc);
   const set = hatchPartsOf(view, views);
   const style = { ...autoHatchStyle(hatchStyleOf(view, views), part.order), ...set.get(part.id) };
@@ -86,7 +87,7 @@ function PartHatch({ view }: { view: DrawingView }) {
     <div title={t('drawingUi.hatchPartTip')} data-group="hatchPart">
       <label className="pm-row">
         <span>{t('drawingUi.hatchPart')}</span>
-        <select data-field="hatchPart" value={part.id} onChange={(e) => setChosen(e.target.value)}>
+        <select data-field="hatchPart" value={part.id} onChange={(e) => d.selectHatchPart(view.id, e.target.value)}>
           {parts.map((p) => <option key={p.id} value={p.id}>{p.name}{set.has(p.id) ? ' *' : ''}</option>)}
         </select>
       </label>
@@ -467,7 +468,28 @@ function ModelDrawingPanel() {
     finish: ['annotations'],
     table: ['annotations'],
   };
+  // a part chosen by its hatching (ADR 0321): its fields are brought in sight, whichever tab or group was open. After the effect above, which closes what was opened by hand
+  const showPart = useRef(false);
+  useEffect(() => {
+    showPart.current = !!drw.hatchPart;
+    if (!drw.hatchPart) return;
+    setTab('props');
+    setManual((m) => ({ ...m, view: true }));
+  }, [drw.hatchPart]);
+  // 「重複的尺寸」 asked for (ADR 0322): its list is brought in sight
+  const [repeatsOpen, setRepeatsOpen] = useState(true);
+  useEffect(() => {
+    if (!drw.repeatsShown) return;
+    setTab('props');
+    setRepeatsOpen(true);
+  }, [drw.repeatsShown]);
   const isOpen = (g: string) => manual[g] ?? opens[context].includes(g);
+  // what is hidden cannot be scrolled to: once the tab and the group are really shown
+  useEffect(() => {
+    if (!showPart.current || tab !== 'props' || !isOpen('view')) return;
+    showPart.current = false;
+    document.querySelector('[data-group="hatchPart"]')?.scrollIntoView({ block: 'nearest' });
+  });
   const toggle = (g: string) => setManual((m) => ({ ...m, [g]: !isOpen(g) }));
   const onSheetGroups = context === 'sheet' || context === 'format';
   const header: { icon: IconName; title: string; sub: string } =
@@ -572,6 +594,11 @@ function ModelDrawingPanel() {
         )}
         {drw.computing && <div className="sw-message busy">{t('drawingUi.computing')}</div>}
 
+        {drw.repeatsShown && (
+          <PMGroup title={t('drawingUi.repeats')} icon="dimension" group="repeats" open={repeatsOpen} onToggle={() => setRepeatsOpen(!repeatsOpen)}>
+            <RepeatedDimensions />
+          </PMGroup>
+        )}
         <PMGroup title={t('drawingUi.sheet')} icon="sheet" open={isOpen('sheet')} onToggle={() => toggle('sheet')} hidden={!onSheetGroups}>
           <label className="pm-row">
             <span>{t('drawingUi.size')}</span>

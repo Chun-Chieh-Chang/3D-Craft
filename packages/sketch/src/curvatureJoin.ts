@@ -60,5 +60,15 @@ export function brokenJoin(constraints: readonly SketchConstraint[], geometry: R
   return null;
 }
 
+/** Whether two curves run on into each other at these ends, rather than turn back; false when either has no way there. */
+export function runsOn(a: SolvedGeometry | undefined, aEnd: 'start' | 'end', b: SolvedGeometry | undefined, bEnd: 'start' | 'end'): boolean {
+  const [x, y] = [wayIn(a, aEnd), wayIn(b, bEnd)];
+  return x !== null && y !== null && x[0] * y[0] + x[1] * y[1] < 0;
+}
+
+/** Whether a tangency that was made smooth (ADR 0318) is met by curves that turn back on each other. */
+export const turnedBack = (constraints: readonly SketchConstraint[], geometry: ReadonlyMap<Id, SolvedGeometry>): boolean =>
+  constraints.some((c) => c.type === 'endpointTangent' && c.smooth === true && !runsOn(geometry.get(c.a), c.aEnd, geometry.get(c.b), c.bEnd));
+
 /** How long the handles of a spline joined at both ends are tried, in lengths of its chord, when where they are leads nowhere. */
 export const HANDLE_TRIES: readonly (readonly [number, number])[] = [[1 / 3, 1 / 3], [0.15, 0.15], [0.6, 0.6], [0.15, 0.5], [0.5, 0.15], [1, 1]];
