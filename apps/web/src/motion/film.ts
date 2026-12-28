@@ -3,6 +3,7 @@ import { t } from '@3db/i18n';
 import { safeFileName, writeMp4, type Mp4Sample, type Mp4Track } from '@3db/io';
 import { download } from '../files';
 import { store } from '../state/store';
+import { FILM_COLOUR, toFilmYuv } from './filmColour';
 import { filmFrames } from './frames';
 
 export interface FilmOptions { width: number; height: number; fps: number; seconds: number }
@@ -63,6 +64,8 @@ export async function exportMotionFilm({ width, height, fps, seconds }: FilmOpti
     });
     encoder.configure(config);
     const shoot = viewer.film(width, height);
+    const flat = new OffscreenCanvas(width, height).getContext('2d', { alpha: false, willReadFrequently: true });
+    if (!flat) throw new Error(t('motion.filmUnsupported', { size: `${width}×${height}`, fps }));
     for (let i = 0; i < frames.length; i++) {
       while (encoder.encodeQueueSize > 4 && !broken && live()) await breathe();
       await breathe();
@@ -70,7 +73,9 @@ export async function exportMotionFilm({ width, height, fps, seconds }: FilmOpti
       if (!live()) return void store.notify(t('motion.filmStopped'));
       // the pose goes to the view through the page (what is hidden, coloured or in contact is decided there); this has it all done when it returns
       flushSync(() => assembly.setMotionFilm({ job, done: i, total: frames.length }, frames[i]!));
-      const picture = shoot((canvas) => new VideoFrame(canvas, { timestamp: Math.round((i * 1e6) / fps), duration: Math.round(1e6 / fps) }));
+      shoot((canvas) => flat.drawImage(canvas, 0, 0));
+      const yuv = toFilmYuv(flat.getImageData(0, 0, width, height).data, width, height);
+      const picture = new VideoFrame(yuv, { format: 'I420', codedWidth: width, codedHeight: height, colorSpace: FILM_COLOUR, timestamp: Math.round((i * 1e6) / fps), duration: Math.round(1e6 / fps) });
       try { encoder.encode(picture, { keyFrame: i % fps === 0 }); } finally { picture.close(); }
     }
     await encoder.flush();

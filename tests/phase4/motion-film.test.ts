@@ -1,6 +1,7 @@
 // The film of a motion study (ADR 0313): which solved frame each picture shows, and the MP4 file, read back box by box.
 import { expect, it } from 'vitest';
 import { writeMp4, type Mp4Sample } from '@3db/io';
+import { toFilmYuv } from '../../apps/web/src/motion/filmColour';
 import { filmFrames, filmSeconds, nearestFrame } from '../../apps/web/src/motion/frames';
 
 const avcC = Uint8Array.of(1, 0x64, 0, 0x1f, 0xff, 0xe1, 0, 2, 0x67, 0x64, 1, 0, 1, 0x68);
@@ -92,4 +93,36 @@ it('200 random studies: the film starts on the first frame, ends on the last, an
 it('a length outside 1 to 60 seconds is refused, not changed', () => {
   expect(['1', '60', ' 2.5 ', '1e1'].map(filmSeconds)).toEqual([1, 60, 2.5, 10]);
   for (const bad of ['', ' ', '0', '-4', '0.99', '60.1', 'NaN', 'Infinity', '4s', '四']) expect(filmSeconds(bad), bad).toBeNull();
+});
+
+/** One colour as the film codes it, on a picture of 2 x 2. */
+const coded = (r: number, g: number, b: number) => [...toFilmYuv(Array.from({ length: 4 }, () => [r, g, b, 255]).flat(), 2, 2)].slice(3);
+
+it('codes the colours as BT.709 in 16..235: the bars of the standard', () => {
+  // [Y, Cb, Cr] of the 100 % bars, ITU-R BT.709 (8 bits)
+  expect(coded(255, 255, 255)).toEqual([235, 128, 128]);
+  expect(coded(0, 0, 0)).toEqual([16, 128, 128]);
+  expect(coded(255, 0, 0)).toEqual([63, 102, 240]);
+  expect(coded(0, 255, 0)).toEqual([173, 42, 26]);
+  expect(coded(0, 0, 255)).toEqual([32, 240, 118]);
+  expect(coded(255, 255, 0)).toEqual([219, 16, 138]);
+});
+
+it('gives 500 random colours back within the rounding of 8 bits, by the equations of the standard', () => {
+  for (let n = 0; n < 500; n++) {
+    const rgb = [0, 0, 0].map(() => Math.floor(rnd() * 256));
+    const [Y, Cb, Cr] = coded(rgb[0]!, rgb[1]!, rgb[2]!) as [number, number, number];
+    const y = (Y - 16) / 219, r = y + (1.5748 * (Cr - 128)) / 224, b = y + (1.8556 * (Cb - 128)) / 224, g = (y - 0.2126 * r - 0.0722 * b) / 0.7152;
+    [r, g, b].forEach((v, i) => expect(Math.abs(v * 255 - rgb[i]!)).toBeLessThan(2));
+  }
+});
+
+it('puts each pixel and each 2 x 2 of the picture where it belongs, and refuses a size that does not fit', () => {
+  // 4 x 2: left half red over blue, right half white
+  const red = [255, 0, 0, 255], blue = [0, 0, 255, 255], white = [255, 255, 255, 255];
+  const got = [...toFilmYuv([red, red, white, white, blue, blue, white, white].flat(), 4, 2)];
+  expect(got.slice(0, 8)).toEqual([63, 63, 235, 235, 32, 32, 235, 235]);
+  expect(got.slice(8)).toEqual([171, 128, 179, 128]); // the mean of red and blue, then white
+  for (const [w, h] of [[3, 2], [2, 3], [0, 2], [2.5, 2], [NaN, 2], [-2, 2]] as const) expect(() => toFilmYuv(new Uint8Array(24), w, h)).toThrow(RangeError);
+  expect(() => toFilmYuv(new Uint8Array(15), 2, 2)).toThrow(RangeError);
 });

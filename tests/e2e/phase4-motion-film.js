@@ -107,8 +107,12 @@ window.__motionFilm = {
     await seek(p, 0.01); const before = red(pixels(p, 960, 540)); await seek(p, 59.5 / 60); const after = red(pixels(p, 960, 540));
     const truth = store.viewer.film(1920, 1080)((c) => red(pixels(c, 960, 540))); // the timeline is on the contact
     must(truth > 500 && Math.abs(after - truth) < 0.1 * truth && before < 0.1 * truth, `the contact is red at the end: ${before} -> ${after}, the timeline shows ${truth}`);
+    // and it is the same red: a film whose colours are coded one way and read another is off by 8 or more here
+    const shown = store.viewer.film(1920, 1080)((c) => pixels(c, 960, 540)), got = pixels(p, 960, 540), off = [0, 0, 0]; let of = 0;
+    for (let i = 0; i < shown.length; i += 4) if (shown[i] > 140 && shown[i] > 1.5 * shown[i + 1] && shown[i] > 1.5 * shown[i + 2]) { of++; for (let k = 0; k < 3; k++) off[k] += got[i + k] - shown[i + k]; }
+    must(of === truth && off.every((d) => Math.abs(d / of) < 3), `the red of the film is off by ${off.map((d) => (d / of).toFixed(1))}`);
     await none('closed', () => button('closeMotion').click(), '已停止輸出影片');
     must(!panel(), 'the panel is closed');
-    return { pass: true, before, after, truth };
+    return { pass: true, before, after, truth, off: off.map((d) => +(d / of).toFixed(2)) };
   },
 };
