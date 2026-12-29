@@ -28,7 +28,7 @@ node scripts/verify-mcp-acceptance.mjs <launcher 路徑> <工作資料夾> [報�
 
 launcher 是安裝後的 `3d-craft-mcp.exe`。腳本會在呼叫端指定的工作資料夾下建立一個隨機的臨時目錄，並以空 `PATH` 啟動 sidecar，因此不依賴系統 Node.js，也不依賴使用者的家目錄；中文與空格的路徑條件由呼叫端指定的工作資料夾提供（2026-12-01 的手動層用的是倉庫外、中文＋空格的工作區）。
 
-CI：`workflow_dispatch` 觸發 `.github/workflows/windows-release-package.yml`，在既有的安裝步驟之後接三步——安裝後的端到端驗收、已安裝 payload 與暫存 payload 的位元比對、靜默解除安裝後確認檔案已移除。報告隨 `windows-release-package` 產物保存 14 天。
+CI：`workflow_dispatch` 觸發 `.github/workflows/windows-release-package.yml`，在既有的安裝步驟之後接三步——安裝後的端到端驗收、已安裝 payload 與暫存 payload 的位元比對、靜默解除安裝後確認檔案已移除。2026-12-29 起再裝一次到含中文與空格的資料夾，工作資料夾也在中文路徑下，重跑啟動檢查、五步驗收、逐檔比對與解除安裝（`report-cjk.json`、`payload-cjk.json`）。報告隨 `windows-release-package` 產物保存 14 天。
 
 ## 驗收項目
 
@@ -46,7 +46,7 @@ CI：`workflow_dispatch` 觸發 `.github/workflows/windows-release-package.yml`�
 
 以下是**尚未**被證明的部分，不得當成已驗收：
 
-1. **CI runner 是短命的**：它證明安裝檔與 sidecar 在一台乾淨的 Windows 機器上可用，不代表一般使用者機器上的使用者名稱、OneDrive 重新導向或防火牆都不影響。
+1. **CI runner 是短命的**：它證明安裝檔與 sidecar 在一台乾淨的 Windows 機器上可用，不代表一般使用者機器上的 OneDrive 重新導向或防火牆都不影響。中文資料夾已驗，但是以 `/D` 指定的；Windows 帳號本身是中文的情況（`%LOCALAPPDATA%`、`%TEMP%` 也在中文路徑下）未驗。
 2. **安裝檔以 `currentUser` 模式安裝**：安在 runner 的 `LOCALAPPDATA`，等於驗的是使用者層安裝，不是機器層安裝；機器層安裝未驗。
 3. **Windows 以外未驗**：macOS 與 Linux 的 sidecar 打包方式不同，本文件只涵蓋 Windows。
 4. **真實使用者流程未驗**：以 AI 代理（Claude Desktop／Claude Code 等）實際操作零件的完整旅程，仍以 `docs/manual-verification.html` 的人工清單為準。
@@ -60,6 +60,7 @@ CI：`workflow_dispatch` 觸發 `.github/workflows/windows-release-package.yml`�
 | 2026-12-01 | 發布暫存 payload 檔數 | 1585 檔（`apps/desktop/src-tauri/resources/mcp`） |
 | 2026-12-01 | **乾淨 Windows CI 驗收**（release run `46656656743`，來源 commit `65e71f18`；官方安裝檔靜默安裝於 ephemeral runner，`PATH` 為空、無系統 Node、`locale=zh-TW`、live 關閉） | 5/5 步、18 件產物、0 失敗；伺服器 0.8.0、39 個工具、堆基準 134217728 B；零件體積 12000、組合件 2 元件 1 配對且干涉 clear、工程圖 3 尺寸 |
 | 2026-12-01 | **CI 的 payload 位元比對、升級與解除安裝檢查**（同 run） | payload 1585 檔、missing 0／extra 0／differing 0；0.7.1 → 0.8.0 原地升級、sidecar 重啟 2 輪埠位均釋放；靜默解除安裝後三個關鍵檔案已移除 |
+| 2026-12-29 | **3D-Craft 0.1.0 乾淨 Windows CI 驗收**（run `52518108471`，來源 commit `e4d35129`） | 預設路徑與「王小明 的電腦」路徑各 5/5 步、18 件產物、0 失敗；payload 各 1990 檔、missing 0／extra 0／differing 0；兩次解除安裝後關鍵檔案已移除；3D-Builder 0.19.0 不受影響 |
 
 CI 首跑（run `46653686379`，來源 commit `0cbfd8bc`）曾在 payload 位元比對紅燈：原地升級殘留 0.7.1 的舊資產 2 檔（`{"ok":false,"files":1585,"missing":0,"extra":2,"differing":0}`），根因是 NSIS 升級不刪除新包中已不存在的舊檔；`65e71f18` 以 `NSIS_HOOK_PREINSTALL` 清掉 `$INSTDIR\mcp` 後重派即全綠。此處記錄是為了說明**新關卡第一次就抓到了真實產品缺陷**，而非僅記綠燈。
 
