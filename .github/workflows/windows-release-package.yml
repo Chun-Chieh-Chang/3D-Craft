@@ -145,6 +145,14 @@ jobs:
           (Get-FileHash -LiteralPath $installer.FullName -Algorithm SHA256).Hash.ToLowerInvariant() + '  ' + $installer.Name |
             Set-Content -LiteralPath out/windows-release/SHA256SUMS.txt -Encoding utf8
           $env:GITHUB_SHA | Set-Content -LiteralPath out/windows-release/SOURCE_COMMIT.txt -Encoding utf8
+      # the file version checked above says nothing about whether the program opens
+      - name: Open the installed desktop program
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $version = (Get-Content -LiteralPath 'apps/desktop/src-tauri/tauri.conf.json' -Raw | ConvertFrom-Json).version
+          node scripts/verify-installed-desktop.mjs (Join-Path $env:LOCALAPPDATA '3D-Craft/desktop.exe') $version out/windows-release/desktop-start.json
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - name: Verify the installed native worker starts
         shell: pwsh
         run: |
