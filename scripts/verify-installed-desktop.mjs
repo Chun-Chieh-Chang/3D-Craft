@@ -50,7 +50,8 @@ const freePort = () => new Promise((res, rej) => {
   });
 });
 
-export async function verifyInstalledDesktop(exe, version, debugPort = null) {
+/** Opens the program, waits until it has started, gives `use` what it needs to work in the page (CDP `send`, the events, the state), and closes it. */
+export async function withInstalledDesktop(exe, version, debugPort, use) {
   const port = debugPort ?? (await freePort());
   const profile = mkdtempSync(join(tmpdir(), '3d-craft-start-'));
   const env = { ...process.env, WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS: `--remote-debugging-port=${port}`, WEBVIEW2_USER_DATA_FOLDER: profile };
@@ -58,6 +59,7 @@ export async function verifyInstalledDesktop(exe, version, debugPort = null) {
   let failure = null;
   child.on('error', (e) => (failure = e.message));
   const errors = [];
+  const events = [];
   let state = null;
   let ws;
   let id = 0;
@@ -81,7 +83,8 @@ export async function verifyInstalledDesktop(exe, version, debugPort = null) {
           socket.onmessage = ({ data }) => {
             const m = JSON.parse(data);
             if (m.id) { waiting.get(m.id)?.(m); waiting.delete(m.id); }
-            else if (m.method === 'Runtime.exceptionThrown') errors.push(m.params.exceptionDetails.exception?.description ?? m.params.exceptionDetails.text);
+            else events.push(m);
+            if (m.method === 'Runtime.exceptionThrown') errors.push(m.params.exceptionDetails.exception?.description ?? m.params.exceptionDetails.text);
           };
           ws = socket;
           await send('Runtime.enable');
@@ -93,8 +96,9 @@ export async function verifyInstalledDesktop(exe, version, debugPort = null) {
       }
       await sleep(250);
     }
+    const result = await use({ send, events, state });
     assert.deepEqual(errors, [], 'the page threw errors');
-    return state;
+    return result;
   } finally {
     ws?.close();
     // with its WebView2 processes, or the uninstaller would find files in use
@@ -104,6 +108,8 @@ export async function verifyInstalledDesktop(exe, version, debugPort = null) {
     }
   }
 }
+
+export const verifyInstalledDesktop = (exe, version, debugPort = null) => withInstalledDesktop(exe, version, debugPort, async ({ state }) => state);
 
 async function main() {
   const [exe, version, reportPath, portArg] = process.argv.slice(2);

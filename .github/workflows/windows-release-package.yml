@@ -158,6 +158,11 @@ jobs:
           try {
             node scripts/verify-installed-desktop.mjs (Join-Path $env:LOCALAPPDATA '3D-Craft/desktop.exe') $version out/windows-release/desktop-start.json 9447
             $code = $LASTEXITCODE
+            if ($code -eq 0) {
+              # a part, a drawing with Chinese text, a PDF in the regular-script font and a STEP file, made with the mouse and keyboard
+              node scripts/verify-desktop-operations.mjs (Join-Path $env:LOCALAPPDATA '3D-Craft/desktop.exe') $version out/desktop-operations 9447
+              $code = $LASTEXITCODE
+            }
           } finally {
             Remove-Item -Path $policy -Recurse -Force
           }
@@ -288,5 +293,6 @@ jobs:
           path: |
             out/windows-release/
             out/mcp-acceptance/
+            out/desktop-operations/
           if-no-files-found: error
           retention-days: 14
