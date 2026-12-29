@@ -236,8 +236,9 @@ describe('keeping the storage', () => {
     vi.stubGlobal('navigator', { storage: { getDirectory: async () => root } });
     expect(await keepStorage()).toBeNull();
   });
-  it('reminds to export a project never exported, and one exported longer ago than the reminder', () => {
+  it('reminds to export a project a week after it is first seen without an export, and one exported longer ago than the reminder', () => {
     const now = Date.UTC(2026, 10, 3);
+    expect(exportDue('治具', now - (EXPORT_REMINDER_DAYS + 1) * 86400000)).toBe(false);
     expect(exportDue('治具', now)).toBe(true);
     noteExport('治具', now - (EXPORT_REMINDER_DAYS - 1) * 86400000);
     expect(exportDue('治具', now)).toBe(false);

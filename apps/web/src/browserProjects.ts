@@ -253,12 +253,13 @@ function forgetExport(name: string): void {
   }
 }
 
-/** Remembers from when an unexported project counts: when it was made, or for one made before this was kept, the first time it is asked about. */
-function noteStart(name: string, at = Date.now()): void {
+/** Remembers from when an unexported project counts: when it was made, or for one made before this was kept, the first time it is asked about. False when it cannot be kept. */
+function noteStart(name: string, at = Date.now()): boolean {
   try {
     localStorage.setItem(STARTED + name, String(at));
+    return true;
   } catch {
-    // no local storage: nothing to count from, so no reminder
+    return false;
   }
 }
 
@@ -276,9 +277,7 @@ export const EXPORT_REMINDER_DAYS = 7;
 
 export function exportDue(name: string, now = Date.now()): boolean {
   const at = lastExport(name) ?? startOf(name);
-  if (at === null) {
-    noteStart(name, now);
-    return false;
-  }
+  // where no date can be kept (a private window) the project is the most likely to be lost: always reminded
+  if (at === null) return !noteStart(name, now);
   return now - at > EXPORT_REMINDER_DAYS * 86400000;
 }
