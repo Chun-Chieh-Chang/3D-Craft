@@ -219,6 +219,44 @@ jobs:
           foreach ($left in @('3d-craft-mcp.exe', 'craft-worker.exe', 'mcp/node.exe', 'mcp/dist/server.mjs', 'engine/engine.mjs')) {
             if (Test-Path -LiteralPath (Join-Path $installDir $left)) { throw "The uninstall left $left behind" }
           }
+      # A Windows account named in Chinese puts both the program and the user's files under such a path; the steps above only had ASCII ones.
+      - name: Install, open and accept under a path with Chinese characters and spaces
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $version = (Get-Content -LiteralPath 'apps/desktop/src-tauri/tauri.conf.json' -Raw | ConvertFrom-Json).version
+          $installer = Get-Item -LiteralPath "apps/desktop/src-tauri/target/release/bundle/nsis/3D-Craft_${version}_x64-setup.exe"
+          $home2 = Join-Path $env:RUNNER_TEMP '王小明 的電腦'
+          $dir = Join-Path $home2 '3D-Craft'
+          # /D must be the last argument and unquoted
+          $install = Start-Process -FilePath $installer.FullName -ArgumentList '/S', "/D=$dir" -WindowStyle Hidden -Wait -PassThru
+          if ($install.ExitCode -ne 0) { throw "Installer exit code: $($install.ExitCode)" }
+          if (-not (Test-Path -LiteralPath (Join-Path $dir 'desktop.exe'))) { throw "Not installed in $dir" }
+          if (Test-Path -LiteralPath (Join-Path $env:LOCALAPPDATA '3D-Craft/desktop.exe')) { throw 'Installed in the default folder instead, so this step would prove nothing' }
+          $policy = 'HKLM:\SOFTWARE\Policies\Microsoft\Edge\WebView2\AdditionalBrowserArguments'
+          New-Item -Path $policy -Force | Out-Null
+          New-ItemProperty -Path $policy -Name 'desktop.exe' -Value '--remote-debugging-port=9447' -Force | Out-Null
+          try {
+            node scripts/verify-installed-desktop.mjs (Join-Path $dir 'desktop.exe') $version out/windows-release/desktop-start-cjk.json 9447
+            $code = $LASTEXITCODE
+          } finally {
+            Remove-Item -Path $policy -Recurse -Force
+          }
+          if ($code -ne 0) { exit $code }
+          $env:MCP_ACCEPTANCE_MODE = 'ci-clean-windows-runner-cjk-path'
+          $env:MCP_ACCEPTANCE_NOTE = 'Official installer installed silently into a folder with Chinese characters and a space; the workspace is under one too.'
+          $env:MCP_ACCEPTANCE_LIMITATIONS = '["The folder is chosen with /D; the Windows account itself is not named in Chinese."]'
+          node scripts/verify-mcp-acceptance.mjs (Join-Path $dir '3d-craft-mcp.exe') (Join-Path $home2 '我的 零件') out/mcp-acceptance/report-cjk.json
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          node scripts/verify-installed-mcp-payload.mjs $dir 'apps/desktop/src-tauri/resources/mcp' out/mcp-acceptance/payload-cjk.json
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $uninstaller = Get-ChildItem -LiteralPath $dir -Filter '*uninstall*.exe' -File | Select-Object -First 1
+          if (-not $uninstaller) { throw "No uninstaller found in $dir" }
+          $process = Start-Process -FilePath $uninstaller.FullName -ArgumentList '/S' -WindowStyle Hidden -Wait -PassThru
+          if ($process.ExitCode -ne 0) { throw "Uninstaller exit code: $($process.ExitCode)" }
+          foreach ($left in @('desktop.exe', '3d-craft-mcp.exe', 'craft-worker.exe', 'mcp/node.exe', 'engine/engine.mjs')) {
+            if (Test-Path -LiteralPath (Join-Path $dir $left)) { throw "The uninstall left $left behind" }
+          }
       - name: Verify 3D-Builder survived the 3D-Craft install and uninstall
         shell: pwsh
         run: |
