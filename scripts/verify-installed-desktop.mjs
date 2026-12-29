@@ -2,7 +2,10 @@
  * Opens an installed desktop.exe and checks that the program really starts: its own page (not a dev server's), the version it shows, the 3D
  * canvas, and the geometry kernel loaded with no error. The window opens and closes. The file version of an exe says nothing about any of this.
  *
- *   node scripts/verify-installed-desktop.mjs <desktop.exe> <x.y.z> [report.json]
+ *   node scripts/verify-installed-desktop.mjs <desktop.exe> <x.y.z> [report.json] [port]
+ *
+ * The page is read over WebView2's debugging port, asked for in the environment. Run as an administrator (a GitHub runner), WebView2 does not take that
+ * from the environment or HKCU, only from the machine's policy; the release workflow sets the policy for `port` and removes it afterwards.
  */
 import assert from 'node:assert/strict';
 import { execFileSync, spawn } from 'node:child_process';
@@ -47,8 +50,8 @@ const freePort = () => new Promise((res, rej) => {
   });
 });
 
-export async function verifyInstalledDesktop(exe, version) {
-  const port = await freePort();
+export async function verifyInstalledDesktop(exe, version, debugPort = null) {
+  const port = debugPort ?? (await freePort());
   const profile = mkdtempSync(join(tmpdir(), '3d-craft-start-'));
   const env = { ...process.env, WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS: `--remote-debugging-port=${port}`, WEBVIEW2_USER_DATA_FOLDER: profile };
   const child = spawn(exe, [], { env, cwd: dirname(exe), stdio: 'ignore' });
@@ -69,7 +72,7 @@ export async function verifyInstalledDesktop(exe, version) {
     const end = Date.now() + START_MS;
     while (true) {
       if (failure || child.exitCode !== null) throw new Error(`the program closed by itself (${failure ?? `exit code ${child.exitCode}`})`);
-      if (Date.now() > end) throw new Error(`not started after ${START_MS / 1000} s: ${state ? startProblems(state, version).join('; ') : 'no page'}`);
+      if (Date.now() > end) throw new Error(`not started after ${START_MS / 1000} s: ${state ? startProblems(state, version).join('; ') : `no page to read on port ${port} (as an administrator the port must be set by policy)`}`);
       if (!ws) {
         const page = await fetch(`http://127.0.0.1:${port}/json`).then((r) => r.json()).then((l) => l.find((p) => p.type === 'page' && p.url.startsWith('http')), () => null);
         if (page) {
@@ -103,11 +106,13 @@ export async function verifyInstalledDesktop(exe, version) {
 }
 
 async function main() {
-  const [exe, version, reportPath] = process.argv.slice(2);
-  assert.ok(exe && /^\d+\.\d+\.\d+$/.test(version ?? ''), 'Usage: node scripts/verify-installed-desktop.mjs <desktop.exe> <x.y.z> [report.json]');
+  const [exe, version, reportPath, portArg] = process.argv.slice(2);
+  assert.ok(exe && /^\d+\.\d+\.\d+$/.test(version ?? ''), 'Usage: node scripts/verify-installed-desktop.mjs <desktop.exe> <x.y.z> [report.json] [port]');
+  const port = portArg === undefined ? null : Number(portArg);
+  assert.ok(port === null || (Number.isInteger(port) && port > 1023 && port < 65536), `not a port: ${portArg}`);
   const report = { exe: resolve(exe), version, ok: false };
   try {
-    report.state = await verifyInstalledDesktop(report.exe, version);
+    report.state = await verifyInstalledDesktop(report.exe, version, port);
     report.ok = true;
   } catch (error) {
     report.error = error.message;

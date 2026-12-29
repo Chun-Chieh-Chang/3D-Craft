@@ -6,4 +6,4 @@ export interface StartState {
   kernelMs: number | null;
 }
 export function startProblems(state: StartState, version: string): string[];
-export function verifyInstalledDesktop(exe: string, version: string): Promise<StartState>;
+export function verifyInstalledDesktop(exe: string, version: string, debugPort?: number | null): Promise<StartState>;

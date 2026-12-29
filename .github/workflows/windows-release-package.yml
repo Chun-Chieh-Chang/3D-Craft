@@ -151,8 +151,17 @@ jobs:
         run: |
           $ErrorActionPreference = 'Stop'
           $version = (Get-Content -LiteralPath 'apps/desktop/src-tauri/tauri.conf.json' -Raw | ConvertFrom-Json).version
-          node scripts/verify-installed-desktop.mjs (Join-Path $env:LOCALAPPDATA '3D-Craft/desktop.exe') $version out/windows-release/desktop-start.json
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          # The runner is an administrator, for whom WebView2 takes its arguments from the machine's policy only (not the environment, not HKCU).
+          $policy = 'HKLM:\SOFTWARE\Policies\Microsoft\Edge\WebView2\AdditionalBrowserArguments'
+          New-Item -Path $policy -Force | Out-Null
+          New-ItemProperty -Path $policy -Name 'desktop.exe' -Value '--remote-debugging-port=9447' -Force | Out-Null
+          try {
+            node scripts/verify-installed-desktop.mjs (Join-Path $env:LOCALAPPDATA '3D-Craft/desktop.exe') $version out/windows-release/desktop-start.json 9447
+            $code = $LASTEXITCODE
+          } finally {
+            Remove-Item -Path $policy -Recurse -Force
+          }
+          if ($code -ne 0) { exit $code }
       - name: Verify the installed native worker starts
         shell: pwsh
         run: |
