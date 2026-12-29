@@ -5018,7 +5018,7 @@ class AppStore {
     if ((await keepStorage()) === false) setTimeout(() => this.notify(t('bproj.keepDenied'), 'error'), 1500);
   }
 
-  /** After a save into a browser project not exported for a while (or ever): once a session, a reminder to export it. */
+  /** After a save into a browser project not exported for a week (counted from when it was made, when never): once a session, a reminder to export it. */
   private async remindExport(): Promise<void> {
     const name = await browserProjectName(this.project);
     if (name === null || this.exportReminded.has(name) || !exportDue(name)) return;

@@ -177,9 +177,10 @@ code { font-family: Consolas, 'Cascadia Mono', monospace; font-size: var(--fs-xs
 .ribbon-group.menu-group:first-child { padding-left: 2px; }
 .ribbon-group.menu-group:last-child { border-right: 0; }
 .ribbon-group-tools { display: flex; align-items: stretch; gap: 2px; }
-.ribbon-tile.with-icon { flex-direction: column; justify-content: center; align-items: center; gap: 2px; height: 39px; min-height: 39px; min-width: 48px; max-width: 82px; padding: 2px 5px; text-align: center; }
+/* named with the bar: .command-bar .with-icon and .command-bar .tool-label come later, and their gap and wrapping cut the words */
+.ribbon-bar .ribbon-tile.with-icon { flex-direction: column; justify-content: center; align-items: center; gap: 2px; height: 44px; min-height: 44px; min-width: 48px; max-width: 82px; padding: 2px 3px; text-align: center; }
 .ribbon-tile .action-icon { flex: 0 0 20px; width: 20px; height: 20px; }
-.ribbon-tile .tool-label { font-size: var(--fs-xs); line-height: 1.1; text-align: center; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 100%; }
+.ribbon-bar .ribbon-tile .tool-label { flex: 0 0 auto; font-size: var(--fs-xs); line-height: 1.3; text-align: center; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 100%; }
 .ribbon-tile.accent-tool { background: var(--accent-soft); border-color: var(--accent-line); color: var(--accent-strong); font-weight: 600; }
 .ribbon-group-trigger, .ribbon-group-label { display: flex; align-items: center; justify-content: center; gap: 3px; width: 100%; padding: 1px 4px; border: 0; border-radius: var(--r-xs); background: transparent; color: var(--muted); }
 .ribbon-group-trigger:hover, .ribbon-group-trigger.open { background: var(--surface-2); color: var(--text); }
@@ -987,7 +988,7 @@ html[lang="en"] .view-cube .cube-label { font-size: var(--fs-md); }
 .sw-chevron { width: 12px; height: 12px; color: var(--faint); transition: transform 0.15s ease; }
 .sw-group.open .sw-chevron { transform: rotate(90deg); }
 .sw-group-icon { width: 16px; height: 16px; color: var(--accent); }
-.sw-group-body { padding: 8px 10px 10px; display: grid; gap: 2px; }
+.sw-group-body { padding: 8px 10px 10px; display: grid; grid-template-columns: minmax(0, 1fr); gap: 2px; }
 .sw-group-body h4 { margin: 8px 0 4px; font-size: var(--fs-sm); color: var(--text-2); letter-spacing: 0.02em; border-top: 1px solid var(--line); padding-top: 8px; }
 .sw-group-body h4:first-child { border-top: 0; padding-top: 0; margin-top: 0; }
 .sw-panel .pm-row { min-height: 28px; }

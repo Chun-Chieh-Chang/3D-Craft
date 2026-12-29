@@ -72,7 +72,9 @@ export async function createBrowserProject(name: string): Promise<FileSystemDire
   const why = nameProblem(name);
   if (why) throw new Error(why);
   if ((await listBrowserProjects()).includes(name)) throw new Error(t('bproj.taken', { name }));
-  return (await container()).getDirectoryHandle(name, { create: true });
+  const folder = await (await container()).getDirectoryHandle(name, { create: true });
+  noteStart(name);
+  return folder;
 }
 
 /** Deletes the project and everything in it (the user confirmed it). */
@@ -222,6 +224,7 @@ export async function storageState(): Promise<StorageState> {
 }
 
 const EXPORTED = '3db-exported:';
+const STARTED = '3db-started:';
 
 /** When the project was last exported (ms), or null: kept in the page's local storage, which goes with the projects when the site's data is cleared. */
 export function lastExport(name: string): number | null {
@@ -244,15 +247,37 @@ export function noteExport(name: string, at = Date.now()): void {
 function forgetExport(name: string): void {
   try {
     localStorage.removeItem(EXPORTED + name);
+    localStorage.removeItem(STARTED + name);
   } catch {
     // nothing kept
   }
 }
 
-/** Days after the last export (or since never) before saving into the project reminds the user to export it again. */
+/** Remembers from when an unexported project counts: when it was made, or for one made before this was kept, the first time it is asked about. False when it cannot be kept. */
+function noteStart(name: string, at = Date.now()): boolean {
+  try {
+    localStorage.setItem(STARTED + name, String(at));
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+function startOf(name: string): number | null {
+  try {
+    const v = Number(localStorage.getItem(STARTED + name));
+    return Number.isFinite(v) && v > 0 ? v : null;
+  } catch {
+    return null;
+  }
+}
+
+/** Days after the last export (or after the project was made, when it never was) before saving into the project reminds the user to export it again. */
 export const EXPORT_REMINDER_DAYS = 7;
 
 export function exportDue(name: string, now = Date.now()): boolean {
-  const at = lastExport(name);
-  return at === null || now - at > EXPORT_REMINDER_DAYS * 86400000;
+  const at = lastExport(name) ?? startOf(name);
+  // where no date can be kept (a private window) the project is the most likely to be lost: always reminded
+  if (at === null) return !noteStart(name, now);
+  return now - at > EXPORT_REMINDER_DAYS * 86400000;
 }
