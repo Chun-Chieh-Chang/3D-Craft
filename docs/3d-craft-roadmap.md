@@ -1,5 +1,7 @@
 # 3D-Craft 系統演進與開發計畫（方案二：Rust + 原生 64-bit C++ 漸進式後端）
 
+> **本專案已於 2027-01-02 停止開發。** 後續開發在 [3D-Builder](https://github.com/Chun-Chieh-Chang/3D-Builder) 進行。實測顯示以 Rust 與原生 OCCT 重寫沒有讓桌面版變快；與 Rust 無關的改善已搬回 3D-Builder（[PR](https://github.com/Chun-Chieh-Chang/3D-Builder/pull/93)）。以下計畫保留為歷史紀錄，不再執行。詳見[決策報告](design/rust-rewrite-decision.md)。
+
 > **專案定位**：自 `3D-Builder` 獨立演進之原生桌面與高速無頭（CLI / MCP）參數式 CAD 系統（位於 `D:\Self-developed_Apps\3D-Craft`）。
 > **核心路線（方案二）**：完整保留現有成熟的 **React 19 + Three.js** 前端 UI、狀態互動與黃金測試驗證網；在 [apps/web/src/worker/protocol.ts](../apps/web/src/worker/protocol.ts) 的**粗粒度 RPC 邊界**之後，利用既有 Tauri v2 桌面宿主（[apps/desktop/src-tauri](../apps/desktop/src-tauri/Cargo.toml)），以 **Rust + 原生 64-bit C++（OCCT `V8_0_1` + PlaneGCS）** 透過**絞殺者模式（Strangler Fig）**分階段接管後端幾何運算，並以獨立子行程 `craft-worker` 根治 OCCT B-spline 記憶體滯留與不可中斷死迴圈問題。
 

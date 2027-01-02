@@ -1,5 +1,7 @@
 # 3D-Craft
 
+> **本專案已於 2027-01-02 停止開發。** 後續開發在 [3D-Builder](https://github.com/Chun-Chieh-Chang/3D-Builder) 進行。實測顯示以 Rust 與原生 OCCT 重寫沒有讓桌面版變快；與 Rust 無關的改善已搬回 3D-Builder（[PR](https://github.com/Chun-Chieh-Chang/3D-Builder/pull/93)）。詳見[決策報告](docs/design/rust-rewrite-decision.md)。
+
 參數式3D CAD：Web先行，Rust 主機 + 原生 64-bit C++ OCCT 後端（OCCT 8.0.1 / PlaneGCS 於協議邊界）。設計意圖存在文件模型，B-Rep、網格與STEP由原生核心重建；參考以持久名稱連結。Web-first 設計保留，目前已知限制已文檔說明。
 
 目前交付、能力邊界與待辦見[產品現況](docs/project-state.md)。已有公開真實STEP與外部FreeCAD／DXF／PDF探針，仍不能據此宣稱SolidWorks特徵樹相容或製造認證。歷史階段通過數不代表目前版本全部驗證通過。

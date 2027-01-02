@@ -765,6 +765,7 @@ Cargo.lock：423個package條目（含本專案）；`native/Cargo.lock`：51個
 - [STEP 特徵辨識與重建（藍圖 F2.4）](<design/feature-recognition/plan.md>)
 - [`D:\3DB實機確認` 全量 STEP → `.3dbx` 100% 原生特徵樹轉換推進計畫與驗證規格書](<design/feature-recognition/step-100-plan.md>)
 - [3D-Builder 選單與工具圖示重新規劃](<design/menu-redesign/plan.md>)
+- [3D-Craft（Rust＋原生重寫）要不要繼續：決策資料](<design/rust-rewrite-decision.md>)
 - [樣條間隙：偵測後拒絕、雙圓弧擬合與兩段式偏移](<design/section-clearance/biarc-and-refusal.md>)
 - [樣條間隙：明示圓弧近似與表示誤差包絡](<design/section-clearance/bounded-offset.md>)
 - [樣條間隙：偏移結果的逐邊間隙證明](<design/section-clearance/clearance-certificate.md>)
