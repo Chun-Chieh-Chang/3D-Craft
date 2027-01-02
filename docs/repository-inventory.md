@@ -357,6 +357,8 @@ Cargo.lock：423個package條目（含本專案）；`native/Cargo.lock`：51個
 - [交接快照封存：截至2026-10-26](<archive/handoff-through-2026-10-26.md>)
 - [交接快照封存：截至2026-11-08](<archive/handoff-through-2026-11-08.md>)
 - [交接快照封存：截至 2026-11-30](<archive/handoff-through-2026-11-30.md>)
+- [Agent 照片建模接入](<archive/multi-agent-plan.md>)
+- [牙孔流程整合與驗證計畫](<archive/threaded-hole-workflow-plan.md>)
 
 ### 工作規則
 
@@ -758,7 +760,6 @@ Cargo.lock：423個package條目（含本專案）；`native/Cargo.lock`：51個
 ### 設計提案
 
 - [AI 組合件 MCP 實施計畫](<design/ai-cad-control/assembly-mcp-plan.md>)
-- [Agent 照片建模接入](<design/ai-cad-control/multi-agent-plan.md>)
 - [工程圖標註與配置通則](<design/drawing-rules-cns.md>)
 - [自由曲面特徵化通則：調查結果與推進計畫](<design/feature-recognition/freeform-generalization.md>)
 - [STEP 特徵辨識與重建（藍圖 F2.4）](<design/feature-recognition/plan.md>)
@@ -806,7 +807,6 @@ Cargo.lock：423個package條目（含本專案）；`native/Cargo.lock`：51個
 - [草圖吸附與推斷計畫（參照 SolidWorks；已實作並提交）](<sketch-snapping-plan.md>)
 - [曲面互相修剪（P-3）：小驗證與計畫](<surface-trim-plan.md>)
 - [螺牙（真實螺紋實體）：計畫與驗證方案](<thread-plan.md>)
-- [牙孔流程整合與驗證計畫](<threaded-hole-workflow-plan.md>)
 - [usd-brep 獨立幾何核心驗收與能力基準計畫](<usd-brep-verification-plan.md>)
 
 ### 驗證操作
