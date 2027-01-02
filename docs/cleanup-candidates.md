@@ -1,6 +1,28 @@
 # 清理盤點與保留政策
 
-更新日期：2026-12-07。舊盤點已封存於[2026-10-07至10-20紀錄](archive/cleanup-through-2026-10-20.md)，其中當時的刪除限制、數量和本機路徑不作今天的清理判定。
+更新日期：2027-01-02。舊盤點已封存於[2026-10-07至10-20紀錄](archive/cleanup-through-2026-10-20.md)，其中當時的刪除限制、數量和本機路徑不作今天的清理判定。
+
+## 2027-01-02：分級清理測試暫存、編譯產物與舊分支
+
+使用者看過風險分級後，核准刪除低風險與中風險項目。D 槽可用空間由 301.6 GB 增為 322.5 GB；逐項量測合計約 17 GB，差額未查。
+
+| 風險 | 項目 | 大小 | 理由或代價 |
+|---|---|---|---|
+| 低 | `out/csp`、`out/big-run` | 2.3 GB | 一次性測試產物，沒有引用 |
+| 低 | `out/m1-go` | 1.4 GB | M1 驗收的編譯結果，結論在 [DEV_LOG](../DEV_LOG.md)；重跑 `scripts/verify-m1-resilience.mjs` 前要重新編譯 |
+| 低 | `out/e2e-webview2-profile`、`…profile2`、`…profile3`、`out/e2e-profile-fresh` | 0.96 GB | 測試用瀏覽器暫存，會自動重建 |
+| 低 | `out/ops-ci`、`out/engine` 的兩個 `.exe` | 167 MB | 從 CI 取回的安裝檔與報告、舊執行檔；`out/engine` 的量測紀錄保留 |
+| 中 | `apps/desktop/src-tauri/target`、`native/target`、`native/fuzz/target` | 9.1 GB | 編譯快取；下次建置要從頭編譯 |
+| 中 | `.claude/worktrees/m4-speed`、`mf-probe`（空殼） | 3.4 GB | M4 已停；量測原始輸出在 `scratch/m4-windows/out`，刪除前比對相同 |
+
+- **刪除的本機分支**（Git 清掉舊物件之前，可用 `git branch <名稱> <編號>` 還原）：
+  - 內容已在 `main`：`verify/heap-release`（`ef0599dc`）、`verify/thread-views`（`27aef95b`）、`m4-windows-check`（`9f621af2`）、`backup/before-rebase-2026-12-21`（`05a009a0`，以補丁比對相同）。
+  - `verify/recognition-volume`（`2afee4ff`）：程式碼已在 `main`，只有三份文件的舊版不同。
+  - `wip/probe-iges-local-2026-12-23`（`671df79e`）：已由 `c80bdb49` 取代，**這個版本沒有其他備份**。
+- **封存的文件**：[M1 收尾決定頁](archive/m1b-decisions.html)、[牙孔流程計畫](archive/threaded-hole-workflow-plan.md)（功能已由 [ADR 0235](adr/0235-integrated-tapped-holes.md) 完成）、[Agent 照片建模接入](archive/multi-agent-plan.md)（其中「其餘 Agent 等待實機測試」未查證）。
+- **保留**：`native/.deps`、`node_modules`、`apps/mcp/dist`、`out/agent`、`out/agent-bench`（錄製只有這台電腦有）、`out/big-step`、`out/section-clearance`、`out/dashboard`、`scratch/`（部分受追蹤，ADR 1006、1008 引用）。
+- **刪 worktree 前先拆連結**：`m4-speed` 的 `native/.deps` 是指向主資料夾正本的 junction。先以 `dir /al /s /b` 列出所有連結，用不加 `/s` 的 `rmdir` 逐一拆除，確認剩 0 個後才刪資料夾；`native/.deps` 前後都是 15433 個檔、400568176 位元組。
+- **驗證**：清理後型別檢查與 `lint:repo` 通過；未跑完整測試，也未重新建置桌面版。
 
 ## 2026-12-07：分級清理本機暫存、建置快取與歷史文件封存
 
